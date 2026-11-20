@@ -10,6 +10,9 @@ $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 Set-Location -LiteralPath $projectRoot
 $pythonExe = Join-Path $projectRoot '.venv-win/Scripts/python.exe'
 $bundledPg = Join-Path $projectRoot '.runtime/review-20261118/postgres/pgsql'
+if (!(Test-Path -LiteralPath (Join-Path $bundledPg 'bin/pg_ctl.exe') -PathType Leaf)) {
+    $bundledPg = Join-Path $projectRoot 'vendor/postgresql/pgsql'
+}
 $demoRoot = Join-Path $env:LOCALAPPDATA $DemoProfile
 $pgLink = Join-Path $demoRoot 'pgsql'
 $pgData = Join-Path $demoRoot 'postgres-data'
@@ -20,8 +23,8 @@ $dbName = 'study_assistant_demo'
 if (!(Test-Path -LiteralPath $pythonExe)) {
     throw 'Python environment missing. Run powershell -File scripts/setup.ps1, then retry.'
 }
-if (!(Test-Path -LiteralPath (Join-Path $bundledPg 'bin/pg_ctl.exe'))) {
-    throw 'Bundled PostgreSQL is missing: .runtime/review-20261118/postgres/pgsql. Restore this project dependency, or follow README.md to configure your own PostgreSQL and use scripts/run.ps1.'
+if (!(Test-Path -LiteralPath (Join-Path $bundledPg 'bin/pg_ctl.exe') -PathType Leaf)) {
+    throw 'Bundled PostgreSQL is missing from vendor/postgresql/pgsql and the legacy .runtime directory. Restore it from the repository or follow README.md to use your own PostgreSQL.'
 }
 
 # PostgreSQL's Windows tools work reliably through this ASCII-only junction.
@@ -31,7 +34,7 @@ if (!(Test-Path -LiteralPath $pgLink)) {
 } else {
     $linkItem = Get-Item -LiteralPath $pgLink -Force
     if ($linkItem.LinkType -ne 'Junction' -or [IO.Path]::GetFullPath($linkItem.Target[0]) -ne $bundledPg) {
-        throw 'The demo PostgreSQL junction belongs to another installation. Resolve %LOCALAPPDATA%/ZhiXuDemo/pgsql manually; nothing was replaced.'
+        throw "The demo PostgreSQL junction at $pgLink belongs to another installation. Use a different -DemoProfile and -PgPort for this copy."
     }
 }
 $pgBin = Join-Path $pgLink 'bin'

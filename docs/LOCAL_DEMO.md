@@ -11,7 +11,7 @@
 
 ## 环境与隔离
 
-此入口适用于随项目保留了 `.venv-win` 和 `.runtime/review-20261118/postgres/pgsql` 的当前 Windows 环境。Python 环境缺失时先执行 `powershell -File scripts/setup.ps1`。便携 PostgreSQL 缺失时，入口给出具体提示；另一台电脑可按 README 配置自己的 PostgreSQL，再使用原 `启动知序.cmd`。
+本机演示入口使用 `.venv-win` 和随仓库提供的便携 PostgreSQL `vendor/postgresql/pgsql`，也兼容旧版的 `.runtime/review-20261118/postgres/pgsql`。首次从 GitHub 克隆后，按[同学运行说明](../先看这里_同学运行说明.md)双击同学版启动脚本，由脚本创建 Python 环境和本机数据库。
 
 入口仅为子进程设置数据库地址，不修改真实 `.env`。它使用独立集群 `%LOCALAPPDATA%\ZhiXuDemo\postgres-data`、本机端口 `55433`、账户 `zhixu_demo` 和数据库 `study_assistant_demo`，只监听 `127.0.0.1`。它不会连接原配置中的学习库，也不会更改验收用 `55432` 服务。启动前核对服务的数据目录，端口被其他数据库占用时会退出。
 

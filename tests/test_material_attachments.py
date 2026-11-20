@@ -113,6 +113,28 @@ def test_original_bytes_mime_pdf_inline_and_range_preserve_original_files(client
             assert client.get(original['download_url'] + '?inline=true').headers['content-disposition'].startswith('attachment;')
 
 
+def test_repository_originals_are_available_only_to_builtin_materials(client, original_files, monkeypatch, tmp_path):
+    manifest, originals = publish_manifest(original_files)
+    repo_files = tmp_path / 'course_attachments'
+    repo_files.mkdir()
+    monkeypatch.setattr(attachments, 'COURSE_ORIGINALS', repo_files)
+    for entry in manifest['sources'] + manifest['attachments']:
+        attachments.managed_path(entry['storage_key']).rename(repo_files / entry['filename'])
+        assert attachments.available_path(entry) is None
+    _, cid = register_student(client, 'repository_originals')
+    install(client, cid)
+    for row in rows(client, cid):
+        original = row['original_file']
+        assert original['available'] is True
+        source_id = row['task']['parameters']['source_id']
+        assert client.get(original['download_url']).content == originals[source_id]
+        if row['attachment_only']:
+            assert client.get(A + f'/materials/{row["id"]}/file').content == originals[source_id]
+            (repo_files / original['filename']).write_bytes(b'version https://git-lfs.github.com/spec/v1\n')
+            assert client.get(original['download_url']).status_code == 404
+            assert not client.get(A + f'/materials/{row["id"]}').json()['original_file']['available']
+
+
 def test_original_endpoints_require_login_and_course_ownership(client, original_files):
     publish_manifest(original_files)
     _, cid = register_student(client, 'attachment_owner')

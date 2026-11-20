@@ -4,16 +4,18 @@
 
 ## 第一次参与
 
-1. 接受仓库邀请，安装 Git 和 Python 3.12。开发运行使用 PostgreSQL 17；前端是普通 HTML/CSS/JavaScript，运行网站不用安装 Node.js。Node.js 22 仅用于前端测试。
+1. 接受仓库邀请，安装 Git（含 Git LFS）和 Python 3.12。开发运行使用 PostgreSQL 17。Node.js 22 仅用于前端测试。
 2. 在 GitHub 仓库点击 **Code** 复制地址，然后克隆：
 
 ```sh
-git clone <仓库地址>
-cd <仓库目录>
+git lfs install
+git clone https://github.com/Taylor-Chan-ICS/zhixu-study-assistant.git
+cd zhixu-study-assistant
+git lfs pull
 ```
 
 3. 按 README 创建 Python 虚拟环境和自己的 PostgreSQL 数据库，再进行迁移。`.env.example` 可以复制为 `.env` 后在本机填写；不要提交 `.env`，也不要把同学的学习库当作自己的测试库。
-4. 若想直接体验完整功能，下载仓库 Releases 中的完整版 ZIP。31份原课件附件、便携 PostgreSQL 和 Windows 离线依赖随完整版提供，避免把大文件放进每次 Git 克隆。只克隆源码时可配置自己的 PostgreSQL；没有原附件缓存时页面会明确提示原附件不可用，文字资料和代码仍可使用。
+4. Windows x64 同学可以直接双击 **`双击启动_同学版.cmd`**，使用仓库内的便携 PostgreSQL 和离线依赖。[同学运行说明](先看这里_同学运行说明.md)
 
 ## 日常修改
 
@@ -66,6 +68,8 @@ GitHub 的 **Checks** 会在推送和 Pull Request 时自动运行后端及前�
 | `tests/` | 后端和前端回归测试 |
 | `docs/` | 接口、数据库、功能及使用说明 |
 | `data/` | 预置文字、资料元数据和明确标记的演示样例 |
+| `data/course_attachments/` | 以原文件名保存的课件与扫描教材 |
+| `vendor/` | 便携版 PostgreSQL 及 Windows 离线依赖 |
 | `materials/待导入题库/` | 可导入的核验题库文件 |
 
 数据库结构变化应添加新的迁移，不要修改已经共同使用的旧迁移。讨论问题时尽量附上复现步骤和错误信息；截图或日志先检查是否带有个人信息、密码或密钥。

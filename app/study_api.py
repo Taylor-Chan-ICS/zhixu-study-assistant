@@ -169,7 +169,7 @@ def material_file(mid:int,user:User=Depends(current_user),db:DBSession=Depends(g
     parameters=(task.parameters or {}) if task else {}
     if parameters.get('attachment_only'):
         metadata=attachments.original_metadata(m,parameters)
-        path=attachments.available_path(metadata)
+        path=attachments.available_path(metadata,builtin=parameters.get('builtin') is True)
         if path is None:raise HTTPException(404,'原文件不可用')
         return FileResponse(path,filename=metadata['filename'],media_type=attachments.MIME_TYPES[Path(metadata['filename']).suffix.lower()])
     try:path=attachments.managed_path(m.storage_key)
@@ -181,8 +181,9 @@ def material_file(mid:int,user:User=Depends(current_user),db:DBSession=Depends(g
 def original_file(mid:int,inline:bool=Query(False),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     m=own_material(db,user,mid)
     task=db.scalar(select(StudyTask).where(StudyTask.material_id==mid,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
-    metadata=attachments.original_metadata(m,(task.parameters or {}) if task else {})
-    path=attachments.available_path(metadata)
+    parameters=(task.parameters or {}) if task else {}
+    metadata=attachments.original_metadata(m,parameters)
+    path=attachments.available_path(metadata,builtin=parameters.get('builtin') is True)
     if path is None:raise HTTPException(404,'原文件附件不可用')
     suffix=Path(metadata['filename']).suffix.lower()
     return FileResponse(path,filename=metadata['filename'],media_type=attachments.MIME_TYPES[suffix],

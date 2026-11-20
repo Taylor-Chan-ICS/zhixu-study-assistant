@@ -1,0 +1,22 @@
+{
+  "packaged_at": "2026-11-20",
+  "package": "classmate_frontend_backend_full",
+  "database_schema": "006",
+  "business_tables": 17,
+  "latest_backend_tests": 270,
+  "latest_frontend_tests": 62,
+  "original_attachments": 31,
+  "attachment_bytes": 323435606,
+  "python_required": "3.12 x64",
+  "postgresql_bundled": "17.7 Windows x64",
+  "offline_dependency_wheels": 31,
+  "personal_database_included": false,
+  "api_keys_included": false,
+  "features": [
+    "自主注册及账号课程隔离",
+    "默认数据库课程与预置课件原附件",
+    "五种回答偏好与真实模型选择",
+    "标准陈氏ER图及SVG/PNG导出",
+    "根据真实作答记忆推荐专项练习"
+  ]
+}

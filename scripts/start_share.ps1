@@ -8,6 +8,12 @@ param(
 $ErrorActionPreference='Stop'
 $shareRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 Set-Location -LiteralPath $shareRoot
+$legacyPgCtl = Join-Path $shareRoot '.runtime/review-20261118/postgres/pgsql/bin/pg_ctl.exe'
+$repoPgCtl = Join-Path $shareRoot 'vendor/postgresql/pgsql/bin/pg_ctl.exe'
+if (!(Test-Path -LiteralPath $legacyPgCtl -PathType Leaf) -and (Test-Path -LiteralPath $repoPgCtl -PathType Leaf)) {
+    if (!$PSBoundParameters.ContainsKey('DemoProfile')) { $DemoProfile = 'ZhiXuGitDemo' }
+    if (!$PSBoundParameters.ContainsKey('PgPort')) { $PgPort = 55436 }
+}
 if ([Environment]::Is64BitOperatingSystem -ne $true) { throw 'Windows x64 is required for the bundled runtime.' }
 $venvPython=Join-Path $shareRoot '.venv-win/Scripts/python.exe'
 if (!(Test-Path -LiteralPath $venvPython)) {
@@ -49,7 +55,7 @@ if (!$ready) {
     [IO.File]::WriteAllText($readyPath,$lockHash,[Text.Encoding]::ASCII)
 }
 & $venvPython -c "import sys,struct; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8; import fastapi,sqlalchemy,psycopg2,pypdf; from zoneinfo import ZoneInfo; ZoneInfo('Asia/Shanghai')"
-if ($LASTEXITCODE -ne 0) { throw 'Local environment check failed. Run scripts/setup.ps1 or use a clean extraction.' }
+if ($LASTEXITCODE -ne 0) { throw 'Local environment check failed. Run scripts/setup.ps1 or use a fresh copy of the project.' }
 if (!$CheckOnly) {
     $busy=[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object {$_.Port -eq $Port}
     if ($busy) { throw "Web port $Port is in use. Close the other instance or run scripts/start_share.ps1 -Port 8005. No existing process was stopped." }

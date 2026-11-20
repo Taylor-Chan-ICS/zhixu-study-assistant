@@ -9,7 +9,11 @@ __pycache__/
 *.pyc
 .DS_Store
 ~$*
-vendor/
+/vendor/*
+!/vendor/README.md
+!/vendor/licenses/
+!/vendor/postgresql/
+!/vendor/wheels-win-py312/
 *.zip
 *.7z
 *.rar

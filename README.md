@@ -4,9 +4,9 @@
 
 源码仓库：[Taylor-Chan-ICS/zhixu-study-assistant](https://github.com/Taylor-Chan-ICS/zhixu-study-assistant)。克隆后按本文配置开发环境，分支与Pull Request操作见[协作说明](CONTRIBUTING.md)。
 
-需要完整Windows运行环境时，到[Releases](https://github.com/Taylor-Chan-ICS/zhixu-study-assistant/releases)下载完整版ZIP，包含31份原附件、便携PostgreSQL和Python离线依赖。Git仓库保留全部前后端、迁移、测试、预置文字和题库；这些大资源通过Release分发。Python解释器需安装3.12 x64，在线AI使用各自的本机密钥。
+仓库可直接浏览[前端](web/)、[后端](app/)、[31 份课程原附件](data/course_attachments/)、[便携 PostgreSQL](vendor/postgresql/pgsql/)和 [Windows Python 离线依赖](vendor/wheels-win-py312/)。扫描版教材通过 Git LFS 随克隆获取。
 
-只克隆源码时可配置自己的PostgreSQL，按下方步骤启动；也可用`python scripts/import_share_bundle.py --archive 完整包路径.zip`把Release里的附件和运行依赖导入当前仓库，再用`powershell -File scripts/start_share.ps1`启动。导入只复制运行资源，不覆盖源码或已有数据库。
+Windows 同学安装 Git（含 Git LFS）及 Python 3.12 x64，克隆后双击 **`双击启动_同学版.cmd`**。第一次运行会安装随仓库提供的依赖并初始化本机演示数据库。操作见[同学运行说明](先看这里_同学运行说明.md)。
 
 当前实现包含原附件、标准陈氏ER图与PNG/SVG导出、基于真实作答记忆的推荐练习。2026-11-19最新回归为270项后端、62项前端测试通过；下文及旧日期文档中的较早测试数字是历史批次。
 
@@ -108,7 +108,7 @@ AI_MODE=deepseek
 
 本地整理目录中的知识性文件形成31个来源、1337个文本片段，共225271字符，包含第1—9章教师课件、课堂练习、4份实验说明及1份脱敏SQL模式示例。正式课件优先，预习版补入实质新增内容，关系代数练习采用更新答案。进入默认课程时自动按来源哈希去重收录，复用现有资料、片段和任务表，不新增数据库表，也不复制演示账号的学习记录。清单见 [课程资料整理清单](docs/课程资料整理清单.md)。
 
-预置资料仅在本机进行文字提取和入库，状态标为“本地文字已收录”，没有执行批量AI整理。问答时从当前课程全部片段中按字面相关度选择最多4段，实际发送的资料上下文不超过14000字符；引用保留文件和幻灯片/段落位置。文字提取版与原附件分开下载，Git克隆版需从完整Release导入原附件缓存；原SQL仅提供脱敏文字。
+预置资料仅在本机进行文字提取和入库，状态标为“本地文字已收录”，没有执行批量AI整理。问答时从当前课程全部片段中按字面相关度选择最多4段，实际发送的资料上下文不超过14000字符；引用保留文件和幻灯片/段落位置。文字提取版与原附件分开下载，课件原件可在仓库的课程附件目录浏览。原SQL仅提供脱敏文字。
 
 其中3个片段的公式或否定符号提取存在歧义，保留供查看并暂停自动问答和出题引用；详情提示回看原PPT。当前自动使用范围为1334片段、224641字符，存储总量仍为1337片段、225271字符。
 

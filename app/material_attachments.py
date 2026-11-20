@@ -1,4 +1,4 @@
-"""Private original attachments, stored only in the managed material cache."""
+"""Resolve uploaded attachments and original files from the built-in course."""
 import hashlib
 import json
 import os
@@ -7,7 +7,10 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from . import config
 
+
+COURSE_ORIGINALS = config.ROOT / 'data' / 'course_attachments'
 MAX_ATTACHMENT_BYTES = int(os.getenv('MATERIAL_ATTACHMENT_MAX_BYTES', str(250 * 1024 * 1024)))
 if MAX_ATTACHMENT_BYTES < 1:
     raise RuntimeError('Material attachment limit must be positive')
@@ -98,13 +101,20 @@ def original_metadata(material, parameters):
         return None
 
 
-def available_path(metadata):
+def available_path(metadata, *, builtin=False):
     if metadata is None:
         return None
     try:
         path = managed_path(metadata['storage_key'])
         if path.is_file() and path.stat().st_size == metadata['size']:
             return path
+        if (builtin and metadata['storage_key'] == 'shared-attachment-' + metadata['sha256']
+                and valid_filename(metadata['filename'])):
+            root = COURSE_ORIGINALS.resolve()
+            path = (root / metadata['filename']).resolve()
+            # A Git LFS pointer has a different size from the original attachment.
+            if path.parent == root and path.is_file() and path.stat().st_size == metadata['size']:
+                return path
     except (ValueError, OSError, RuntimeError):
         pass
     return None
@@ -116,7 +126,7 @@ def original_descriptor(material, parameters):
         return None
     url = f'/api/v1/materials/{material.id}/original'
     return {'filename': metadata['filename'], 'size': metadata['size'],
-            'available': available_path(metadata) is not None, 'download_url': url,
+            'available': available_path(metadata, builtin=parameters.get('builtin') is True) is not None, 'download_url': url,
             'preview_url': url + '?inline=true' if Path(metadata['filename']).suffix.lower() == '.pdf' else None}
 
 
