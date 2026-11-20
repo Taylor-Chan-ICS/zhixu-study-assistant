@@ -1,0 +1,623 @@
+import os
+import json
+import logging
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional, List
+from urllib.parse import urlparse
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.openapi.utils import get_openapi
+from sqlalchemy import select, func, delete, update, or_, and_
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session as DBSession
+from . import config, ai, imports, study, material_attachments, chen, model_settings
+from .study_api import router as study_router
+from .ai_status import router as ai_status_router
+from .db import get_db
+from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
+                     MessageReference, QuestionBank, Question, QuestionKnowledgePoint, AnswerAttempt, now)
+from .schemas import AIAnswer, Login, Register, ModelSettings, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs
+from .security import current_user, signer, verify_password, hash_password
+from .history import history_query, valid_tags
+from .courses import own_course, ensure_default_course
+from .preferences import effective_model
+from .model_catalog import validate_model_selection
+
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app):
+    import os
+    stop = study.start_worker() if os.getenv('STUDY_WORKER', 'true').lower() == 'true' else None
+    try:
+        yield
+    finally:
+        if stop:
+            stop.set()
+
+app = FastAPI(title='知序 · 个人学习助手', version='0.2.0', description='自建课程、课件知识整理、学习记忆与历史考察。', lifespan=lifespan)
+if os.getenv('STUDY_LOCAL_ONLY') == '1':
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost'])
+API = '/api/v1'
+app.include_router(study_router)
+app.include_router(ai_status_router)
+
+@app.middleware('http')
+async def same_origin(request, call_next):
+    if request.url.path.startswith(API) and request.method in ('POST', 'PATCH', 'PUT', 'DELETE'):
+        origin = request.headers.get('origin')
+        if request.headers.get('x-requested-with') != 'StudyAssistant' or (origin and urlparse(origin).netloc != request.headers.get('host')):
+            return JSONResponse({'error': {'code': 'csrf', 'message': '请求来源校验失败'}}, status_code=403)
+    response = await call_next(request)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'same-origin'
+    if request.url.path not in ('/docs', '/redoc'):
+        response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    if request.url.path.startswith(API):
+        response.headers['Cache-Control'] = 'private, no-store' if request.url.path.endswith('/diagram.svg') else 'no-store'
+    elif request.url.path == '/' or request.url.path.startswith('/static/'):
+        response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+@app.exception_handler(HTTPException)
+async def http_error(request, exc):
+    return JSONResponse({'error': {'code': str(exc.status_code), 'message': exc.detail}}, status_code=exc.status_code)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    return JSONResponse({'error': {'code': 'validation', 'message': '请求参数不合法',
+                         'details': [{'location': list(e['loc']), 'message': e['msg']} for e in exc.errors()]}}, status_code=422)
+
+@app.exception_handler(IntegrityError)
+async def integrity_error(request, exc):
+    return JSONResponse({'error': {'code': 'conflict', 'message': '记录冲突或违反数据库约束，请刷新后重试'}}, status_code=409)
+
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc):
+    logging.getLogger(__name__).error('Request failed: %s', type(exc).__name__)
+    return JSONResponse({'error': {'code': 'internal', 'message': '操作未完成，请稍后重试'}}, status_code=500)
+
+def own_conv(db, user, cid, lock=False):
+    q = select(Conversation).where(Conversation.id == cid, Conversation.user_id == user.id)
+    if lock:
+        q = q.with_for_update()
+    row = db.scalar(q)
+    if not row:
+        raise HTTPException(404, '会话不存在')
+    return row
+
+def own_message(db, user, mid):
+    m = db.scalar(select(Message).join(Conversation).where(Message.id == mid, Conversation.user_id == user.id))
+    if not m:
+        raise HTTPException(404, '消息不存在')
+    return m
+
+def own_bank(db, user, bid, lock=False):
+    q = select(QuestionBank).where(QuestionBank.id == bid, QuestionBank.user_id == user.id)
+    if lock:
+        q = q.with_for_update()
+    b = db.scalar(q)
+    if not b:
+        raise HTTPException(404, '题库不存在')
+    return b
+
+def own_question(db, user, qid):
+    q = db.scalar(select(Question).join(QuestionBank).where(Question.id == qid, QuestionBank.user_id == user.id))
+    if not q:
+        raise HTTPException(404, '题目不存在')
+    return q
+
+def page_result(db, query, serializer, page, size):
+    total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
+    rows = db.scalars(query.offset((page - 1) * size).limit(size)).all()
+    return {'items': [serializer(r) for r in rows], 'total': total, 'page': page, 'page_size': size}
+
+def message_data(db, m):
+    tags = db.scalars(select(KnowledgePoint).join(MessageKnowledgePoint).where(MessageKnowledgePoint.message_id == m.id)).all()
+    refs = db.scalars(select(MessageReference.source_message_id).where(MessageReference.answer_message_id == m.id)).all()
+    retry_after = max(0, int((m.updated_at + timedelta(seconds=config.GENERATION_LEASE) - now()).total_seconds()) + 1) if m.status == 'pending' else 0
+    material_refs = [r for t in (m.tool_trace or []) if t.get('tool') == 'course_materials' for r in t.get('records', [])]
+    assessment = next((t['task_id'] for t in (m.tool_trace or []) if t.get('tool') == 'assessment'), None)
+    recommendation = next((t.get('recommendation') for t in (m.tool_trace or []) if t.get('tool') == 'learning_recommendation'), None)
+    return dict(material_references=material_refs, assessment_task_id=assessment, recommendation=recommendation, diagram=chen.diagram_descriptor(m), id=m.id, conversation_id=m.conversation_id, role=m.role, content=m.content, status=m.status, retry_after_seconds=retry_after,
+                reply_to_id=m.reply_to_id, created_at=m.created_at, error=m.error, mode=m.mode,
+                knowledge_points=[dict(id=p.id, name=p.name) for p in tags], reference_ids=list(refs), tool_trace=m.tool_trace or [])
+
+def bank_data(db, b):
+    return dict(id=b.id, name=b.name, course_id=b.course_id, source_filename=b.source_filename, created_at=b.created_at,
+                question_count=db.scalar(select(func.count()).select_from(Question).where(Question.bank_id == b.id)))
+
+def question_data(db, q):
+    tags = db.scalars(select(KnowledgePoint).join(QuestionKnowledgePoint).where(QuestionKnowledgePoint.question_id == q.id)).all()
+    return dict(id=q.id, bank_id=q.bank_id, question_type=q.question_type, stem=q.stem, options=q.options,
+                knowledge_points=[dict(id=p.id, name=p.name) for p in tags])
+
+def attempt_data(a):
+    return dict(id=a.id, question_id=a.question_id, submitted_answer=a.submitted_answer, is_correct=a.is_correct, answered_at=a.answered_at)
+
+@app.get(API + '/health')
+def health(db: DBSession = Depends(get_db)):
+    db.execute(select(1))
+    return {'status': 'ok', 'ai_mode': config.MODE, 'model': config.MODEL, 'timezone': 'Asia/Shanghai',
+            'limits': {'upload_bytes': config.MAX_UPLOAD_BYTES, 'questions': config.MAX_QUESTIONS, 'material_bytes': study.materials.MAX_BYTES, 'material_attachment_bytes': material_attachments.MAX_ATTACHMENT_BYTES, 'material_text': study.materials.MAX_TEXT, 'material_parts': study.materials.MAX_PARTS}}
+
+@app.post(API + '/auth/login')
+def login(body: Login, response: Response, db: DBSession = Depends(get_db)):
+    u = db.scalar(select(User).where(User.login_name == body.login_name))
+    if not u and body.login_name != body.login_name.lower():
+        u = db.scalar(select(User).where(User.login_name == body.login_name.lower()))
+    if not u or not verify_password(body.password, u.password_hash):
+        raise HTTPException(401, '账号或密码错误')
+    ensure_default_course(db, u)
+    db.commit()
+    response.set_cookie('study_session', signer.dumps({'user_id': u.id}), httponly=True, secure=config.COOKIE_SECURE, samesite='strict', max_age=86400)
+    return {'id': u.id, 'login_name': u.login_name, 'answer_style': u.answer_style, 'ai_model': effective_model(u)}
+
+@app.post(API + '/auth/register', status_code=201)
+def register(body: Register, request: Request, response: Response, db: DBSession = Depends(get_db)):
+    try:
+        signed_in = current_user(request, db)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        signed_in = None
+    if signed_in:
+        raise HTTPException(409, '请先退出当前账号，再注册新账号')
+    duplicate = '该账号已被使用，请换一个账号'
+    if db.scalar(select(User.id).where(func.lower(User.login_name) == body.login_name)) is not None:
+        raise HTTPException(409, duplicate)
+    user = User(login_name=body.login_name, password_hash=hash_password(body.password), answer_style='basic')
+    # Canonical usernames and the existing UNIQUE constraint resolve concurrent
+    # registrations; the savepoint also keeps the surrounding session usable.
+    try:
+        with db.begin_nested():
+            db.add(user)
+            db.flush()
+            ensure_default_course(db, user)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, duplicate) from None
+    response.set_cookie('study_session', signer.dumps({'user_id': user.id}), httponly=True,
+                        secure=config.COOKIE_SECURE, samesite='strict', max_age=86400)
+    return {'id': user.id, 'login_name': user.login_name, 'answer_style': user.answer_style, 'ai_model': effective_model(user)}
+
+@app.get(API + '/me/model-settings')
+def get_model_settings(user: User = Depends(current_user)):
+    settings = model_settings.resolve(user.model_settings)
+    return {key: settings[key] for key in ('mode', 'base_url', 'model', 'tools')} | {
+        'has_key': bool(user.model_settings and settings['api_key'])
+    }
+
+
+@app.put(API + '/me/model-settings')
+def set_model_settings(body: ModelSettings, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    url = body.base_url.rstrip('/')
+    if not model_settings.allowed_url(url):
+        raise HTTPException(400, '服务地址须为已允许的 HTTPS 基础地址')
+    previous = user.model_settings or {}
+    key = '' if body.clear_key else body.api_key
+    if not body.clear_key and not key and previous.get('base_url') == url:
+        key = previous.get('api_key', '')
+    if any(c in key for c in '\r\n\x00'):
+        raise HTTPException(400, '密钥格式无效')
+    if body.mode == 'deepseek' and (not body.model or not key):
+        raise HTTPException(400, '真实模式需填写模型和 API 密钥')
+    user.model_settings = {'mode': body.mode, 'base_url': url, 'model': body.model, 'api_key': key, 'tools': body.tools}
+    db.commit()
+    return get_model_settings(user)
+
+
+@app.post(API + '/auth/logout')
+def logout(response: Response):
+    response.delete_cookie('study_session')
+    return {'ok': True}
+
+@app.get(API + '/me')
+def me(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    # A valid session from the earlier empty-account flow should also open the
+    # default course without requiring the learner to log out first.
+    ensure_default_course(db, user)
+    db.commit()
+    return {'id': user.id, 'login_name': user.login_name, 'answer_style': user.answer_style, 'ai_model': effective_model(user)}
+
+@app.patch(API + '/me/preferences')
+def preferences(body: Preference, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    # Verify every requested change before mutating the account. A model catalogue
+    # failure must not partially save a style submitted in the same request.
+    with model_settings.using(user.model_settings):
+        selected_model = validate_model_selection(body.ai_model) if 'ai_model' in body.model_fields_set else None
+    if 'answer_style' in body.model_fields_set:
+        user.answer_style = body.answer_style
+    if 'ai_model' in body.model_fields_set:
+        if user.model_settings:
+            user.model_settings = dict(user.model_settings, model=selected_model)
+        else:
+            user.ai_model = selected_model
+    db.commit()
+    return {'answer_style': user.answer_style, 'ai_model': effective_model(user)}
+
+@app.get(API + '/courses')
+def courses(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    return [{'id': c.id, 'name': c.name, 'description': c.description} for c in db.scalars(select(Course).where(Course.user_id == user.id).order_by(Course.id))]
+
+@app.get(API + '/knowledge-points')
+def knowledge_points(course_id: Optional[int] = None, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
+    counts = (select(MessageKnowledgePoint.knowledge_point_id.label('point_id'), func.count().label('message_count'))
+              .join(Message, Message.id == MessageKnowledgePoint.message_id).join(Conversation)
+              .where(Conversation.user_id == user.id, Conversation.course_id == course_id, Message.status == 'success')
+              .group_by(MessageKnowledgePoint.knowledge_point_id).subquery())
+    rows = db.execute(select(KnowledgePoint, func.coalesce(counts.c.message_count, 0))
+                      .outerjoin(counts, counts.c.point_id == KnowledgePoint.id)
+                      .where(KnowledgePoint.course_id == course_id).order_by(KnowledgePoint.id)).all()
+    return [dict(id=p.id, name=p.name, chapter=p.chapter, aliases=p.aliases, description=p.description, history_count=count) for p, count in rows]
+
+def expire_stale_generations(db, cid):
+    db.execute(update(Message).where(Message.conversation_id == cid, Message.status == 'pending',
+               Message.updated_at < now() - timedelta(seconds=config.GENERATION_LEASE))
+               .values(status='failed', error='上次回答生成已中断，可重新尝试。', generation_token=None))
+
+@app.get(API + '/conversations')
+def conversations(course_id: Optional[int] = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                  user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
+    q = select(Conversation).where(Conversation.user_id == user.id, Conversation.course_id == course_id).order_by(Conversation.created_at.desc(), Conversation.id.desc())
+    return page_result(db, q, lambda c: dict(id=c.id, title=c.title, course_id=c.course_id, created_at=c.created_at), page, page_size)
+
+@app.post(API + '/conversations', status_code=201)
+def create_conversation(body: NewConversation, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    course = own_course(db, user, body.course_id)
+    c = Conversation(user_id=user.id, **{**body.model_dump(), 'course_id': course.id})
+    db.add(c)
+    db.commit()
+    return {'id': c.id, 'title': c.title}
+
+@app.patch(API + '/conversations/{cid}')
+
+def rename_conversation(cid: int, body: NewConversation, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+
+    conversation = own_conv(db, user, cid, lock=True)
+
+    conversation.title = body.title
+
+    db.commit()
+
+    return {'id': conversation.id, 'title': conversation.title}
+
+
+
+
+
+@app.delete(API + '/conversations/{cid}')
+def delete_conversation(cid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    c = own_conv(db, user, cid, lock=True)
+    expire_stale_generations(db, cid)
+    if db.scalar(select(Message.id).where(Message.conversation_id == cid, Message.status == 'pending')):
+        raise HTTPException(409, '会话正在生成回答，请稍后删除')
+    db.delete(c)
+    db.commit()
+    return {'ok': True}
+
+@app.get(API + '/conversations/{cid}/messages')
+def messages(cid: int, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), anchor_id: Optional[int] = Query(None, gt=0),
+             user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    own_conv(db, user, cid)
+    if anchor_id is not None:
+        anchor = db.scalar(select(Message).where(Message.id == anchor_id, Message.conversation_id == cid))
+        if not anchor:
+            raise HTTPException(404, '引用消息不属于此会话或已删除')
+        before = db.scalar(select(func.count()).select_from(Message).where(Message.conversation_id == cid,
+                         or_(Message.created_at < anchor.created_at, and_(Message.created_at == anchor.created_at, Message.id < anchor.id))))
+        page = before // page_size + 1
+    q = select(Message).where(Message.conversation_id == cid).order_by(Message.created_at, Message.id)
+    return page_result(db, q, lambda m: message_data(db, m), page, page_size)
+
+@app.get(API + '/messages/{mid}')
+def message_detail(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    return message_data(db, own_message(db, user, mid))
+
+@app.get(API + '/messages/{mid}/diagram.svg')
+def message_diagram(mid: int, download: bool = Query(False), user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    message = own_message(db, user, mid)
+    descriptor = chen.diagram_descriptor(message)
+    if descriptor is None:
+        raise HTTPException(404, '这条消息没有可显示的陈氏 ER 图')
+    diagram = chen.diagram_from_trace(message.tool_trace or [])
+    if diagram is None:
+        raise HTTPException(404, '这条消息没有可显示的陈氏 ER 图')
+    disposition = 'attachment' if download else 'inline'
+    return Response(content=chen.render_svg(diagram), media_type='image/svg+xml', headers={
+        'Content-Disposition': f'{disposition}; filename="chen-er-{message.id}.svg"',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+    })
+
+@app.put(API + '/messages/{mid}/knowledge-points')
+def update_tags(mid: int, body: Tags, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    m = own_message(db, user, mid)
+    if m.status == 'pending':
+        raise HTTPException(409, '生成完成后可修改知识点')
+    c = own_conv(db, user, m.conversation_id)
+    ids = valid_tags(db, c.course_id, body.knowledge_point_ids)
+    db.execute(delete(MessageKnowledgePoint).where(MessageKnowledgePoint.message_id == mid))
+    db.add_all([MessageKnowledgePoint(message_id=mid, knowledge_point_id=i, source='manual') for i in ids])
+    m.tool_trace=[t for t in (m.tool_trace or []) if t.get('tool')!='manual_tags']+[{'tool':'manual_tags'}]
+    db.commit()
+    return message_data(db, m)
+
+def generation_result(db, q):
+    a = db.scalar(select(Message).where(Message.reply_to_id == q.id, Message.role == 'assistant'))
+    return {'question': message_data(db, q), 'answer': message_data(db, a) if a else None}
+
+def do_generate(db, user, c, q):
+    token = q.generation_token
+    try:
+        context = list(reversed(db.scalars(select(Message).where(Message.conversation_id == c.id,
+                    Message.id <= q.id, Message.status.in_(['success', 'pending'])).order_by(Message.created_at.desc(), Message.id.desc()).limit(16)).all()))
+        # Release the read transaction before the external network call.
+        db.commit()
+        from .recommendation_service import is_recommendation_request, create_recommended_task
+        if is_recommendation_request(q.content):
+            from .study_api import RecommendedQuizInput
+            from .recommendations import performance_summary
+            try:
+                task=create_recommended_task(db,user,c.course_id,RecommendedQuizInput(request_id='chat-recommend-'+str(q.id)))
+                recommendation=task.parameters['recommendation']
+                answer=AIAnswer(content=recommendation['reason']+'\n\n已据此创建“'+recommendation['topic']+'”推荐练习，生成后可点击下方入口作答。',
+                                knowledge_point_ids=recommendation.get('knowledge_point_ids',[]))
+                trace=[{'tool':'assessment','task_id':task.id},{'tool':'learning_recommendation','recommendation':recommendation}]
+            except HTTPException as exc:
+                if exc.status_code!=409:raise
+                summary=performance_summary(db,user,c.course_id)
+                candidate=next(iter(summary['recommendations']),None)
+                reason=candidate['reason']+'\n\n' if candidate else ''
+                answer=AIAnswer(content=reason+str(exc.detail)+'\n\n可先在“考察练习”完成本课程的客观题，或查看已有错题的解析；未评分题不计入正确率。')
+                trace=[{'tool':'learning_recommendation','recommendation':candidate}]
+            allowed=set()
+        elif re.search(r'考考我|(?:根据|基于).{0,80}(?:历史|聊过|聊天).{0,30}出题', q.content):
+            from .study_api import make_history_job, QuizInput
+            task = make_history_job(db, user, c.course_id, QuizInput(request_id='chat-quiz-' + str(q.id)), 'quiz')
+            answer = AIAnswer(content='已根据本课程历史创建考察。题目生成后，可以点击下方入口逐题作答并查看解析。')
+            trace, allowed = [{'tool': 'assessment', 'task_id': task['id']}], set()
+        else:
+            answer, trace, allowed = ai.generate(db, user, c, q, context)
+        db.scalar(select(Course).where(Course.id == c.course_id).with_for_update())
+        current = db.scalar(select(Message).where(Message.id == q.id).with_for_update().execution_options(populate_existing=True))
+        if current.status != 'pending' or current.generation_token != token:
+            db.rollback()
+            raise HTTPException(409, '生成任务已被其他请求接管，请刷新')
+        ids = valid_tags(db, c.course_id, answer.knowledge_point_ids)
+        refs = set(answer.reference_ids)
+        if not refs.issubset(allowed):
+            raise ai.AIError('引用不属于本轮工具结果')
+        actual = set(db.scalars(select(Message.id).join(Conversation).where(Message.id.in_(refs), Conversation.user_id == user.id,
+                      Conversation.course_id == c.course_id, Message.status == 'success')).all())
+        if refs != actual:
+            raise ai.AIError('引用源已失效，请重新检索')
+        # The model supplies bounded semantic data, never executable SVG/HTML.
+        # Reuse the durable JSONB trace, so old conversations need no migration.
+        trace = [entry for entry in trace if entry.get('tool') != 'chen_diagram']
+        if answer.diagram is not None:
+            diagram = chen.ChenDiagram.model_validate(answer.diagram.model_dump(mode='json'))
+            trace.append({'tool': 'chen_diagram', 'diagram': diagram.model_dump(mode='json')})
+        a = Message(conversation_id=c.id, role='assistant', content=answer.content, status='success', reply_to_id=q.id,
+                    mode=model_settings.resolve(user.model_settings)['mode'], tool_trace=trace)
+        db.add(a)
+        db.flush()
+        # Preserve manually assigned tags if any arrived during generation.
+        manual = db.scalar(select(MessageKnowledgePoint.message_id).where(MessageKnowledgePoint.message_id == q.id, MessageKnowledgePoint.source == 'manual').limit(1))
+        if not manual and not any(t.get('tool')=='manual_tags' for t in (q.tool_trace or [])):
+            db.execute(delete(MessageKnowledgePoint).where(MessageKnowledgePoint.message_id == q.id))
+            db.add_all([MessageKnowledgePoint(message_id=q.id, knowledge_point_id=i, source='ai') for i in ids])
+        db.add_all([MessageKnowledgePoint(message_id=a.id, knowledge_point_id=i, source='ai') for i in ids])
+        db.add_all([MessageReference(answer_message_id=a.id, source_message_id=i) for i in refs])
+        q.status, q.error, q.generation_token = 'success', None, None
+        if not any(t.get('tool') in {'assessment','learning_recommendation'} for t in trace):
+            study.create_task(db, c.course_id, 'memory', 'auto-memory-' + str(q.id), {'message_ids': [q.id, a.id]})
+        db.commit()
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        current = db.scalar(select(Message).where(Message.id == q.id).with_for_update().execution_options(populate_existing=True))
+        if current and current.generation_token == token:
+            current.status = 'failed'
+            current.generation_token = None
+            current.error = str(e) if isinstance(e, ai.AIError) else '回答生成或保存失败，请重试。'
+            db.commit()
+        else:
+            db.rollback()
+        if not isinstance(e, ai.AIError):
+            logging.getLogger(__name__).error('Generation failed: %s', type(e).__name__)
+    return generation_result(db, q)
+
+@app.post(API + '/conversations/{cid}/messages')
+def send_message(cid: int, body: SendMessage, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    c = own_conv(db, user, cid, lock=True)
+    expire_stale_generations(db, cid)
+    old = db.scalar(select(Message).where(Message.conversation_id == cid, Message.request_id == body.request_id))
+    if old:
+        if old.content != body.content:
+            raise HTTPException(409, '相同请求标识不能用于不同问题')
+        return generation_result(db, old)
+    if db.scalar(select(Message.id).where(Message.conversation_id == cid, Message.status == 'pending')):
+        raise HTTPException(409, '此会话仍有正在生成的回答，请先等待或重试原问题')
+    q = Message(conversation_id=cid, role='user', content=body.content, status='pending', request_id=body.request_id,
+                generation_token=uuid.uuid4().hex, mode=model_settings.resolve(user.model_settings)['mode'])
+    db.add(q)
+    db.commit()
+    return do_generate(db, user, c, q)
+
+@app.post(API + '/messages/{mid}/retry')
+def retry_message(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    q = own_message(db, user, mid)
+    c = own_conv(db, user, q.conversation_id, lock=True)
+    expire_stale_generations(db, c.id)
+    db.refresh(q)
+    if q.role != 'user':
+        raise HTTPException(422, '只能重试用户问题')
+    if q.status == 'success':
+        return generation_result(db, q)
+    if q.status == 'pending':
+        raise HTTPException(409, '回答正在生成，请稍后刷新')
+    if db.scalar(select(Message.id).where(Message.conversation_id == c.id, Message.status == 'pending', Message.id != q.id)):
+        raise HTTPException(409, '此会话有另一个问题正在生成，请稍后重试')
+    q.status, q.error, q.generation_token, q.updated_at = 'pending', None, uuid.uuid4().hex, now()
+    db.commit()
+    return do_generate(db, user, c, q)
+
+@app.get(API + '/history')
+def search_history(course_id: Optional[int] = None, keyword: Optional[str] = Query(None, max_length=200),
+                   start_time: Optional[datetime] = None, end_time: Optional[datetime] = None,
+                   knowledge_point_ids: List[int] = Query(default=[]), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                   user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
+    try:
+        args = SearchArgs(start_time=start_time, end_time=end_time, keyword=keyword, knowledge_point_ids=knowledge_point_ids)
+    except ValueError:
+        raise HTTPException(422, '时间必须包含时区，且筛选参数需合法')
+    q = history_query(db, user.id, course_id, args)
+    result = page_result(db, q, lambda m: message_data(db, m), page, page_size)
+    result['filters'] = args.model_dump(mode='json')
+    return result
+
+@app.post(API + '/question-banks/preview')
+def preview(file: UploadFile = File(...), course_id: Optional[int] = Query(None, gt=0), user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
+    content = file.file.read(imports.MAX_BYTES + 1)
+    filename = file.filename or ''
+    items, errors = imports.parse_upload(db, course_id, filename, content)
+    preview_id = imports.save_preview(user.id, course_id, filename, items) if not errors else None
+    return dict(preview_id=preview_id, valid_count=len(items), errors=errors, items=items[:20], expires_in=900 if preview_id else None)
+
+@app.post(API + '/question-banks/confirm', status_code=201)
+def confirm(body: ConfirmImport, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    # Serialize confirmation per user to make the idempotency check atomic.
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
+    existing = db.scalar(select(QuestionBank).where(QuestionBank.user_id == user.id, QuestionBank.import_request_id == body.preview_id))
+    if existing:
+        return bank_data(db, existing)
+    payload = imports.load_preview(body.preview_id, user.id)
+    own_course(db, user, payload['course_id'])
+    for item in payload['items']:
+        valid_tags(db, payload['course_id'], item['knowledge_point_ids'])
+    b = QuestionBank(user_id=user.id, course_id=payload['course_id'], name=body.name,
+                     source_filename=payload['filename'], import_request_id=body.preview_id)
+    try:
+        db.add(b)
+        db.flush()
+        for item in payload['items']:
+            fields = {k: v for k, v in item.items() if k != 'knowledge_point_ids'}
+            q = Question(bank_id=b.id, **fields)
+            db.add(q)
+            db.flush()
+            db.add_all([QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=i, source='upload') for i in item['knowledge_point_ids']])
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return bank_data(db, b)
+
+@app.get(API + '/question-banks')
+def banks(course_id: Optional[int] = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+          user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
+    q = select(QuestionBank).where(QuestionBank.user_id == user.id, QuestionBank.course_id == course_id).order_by(QuestionBank.created_at.desc(), QuestionBank.id.desc())
+    return page_result(db, q, lambda b: bank_data(db, b), page, page_size)
+
+@app.get(API + '/question-banks/{bid}')
+def bank_detail(bid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    return bank_data(db, own_bank(db, user, bid))
+
+@app.delete(API + '/question-banks/{bid}')
+def delete_bank(bid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    b = own_bank(db, user, bid, lock=True)
+    if db.scalar(select(AnswerAttempt.id).join(Question).where(Question.bank_id == bid).limit(1)):
+        raise HTTPException(409, '题库已有作答记录，不能删除')
+    db.delete(b)
+    db.commit()
+    return {'ok': True}
+
+@app.get(API + '/questions')
+def questions(course_id: Optional[int] = None, bank_id: Optional[int] = None, question_type: Optional[str] = None,
+              keyword: Optional[str] = Query(None, max_length=200), knowledge_point_ids: List[int] = Query(default=[]),
+              page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=100),
+              user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
+    ids = valid_tags(db, course_id, knowledge_point_ids)
+    q = select(Question).join(QuestionBank).where(QuestionBank.user_id == user.id, QuestionBank.course_id == course_id)
+    if bank_id is not None:
+        own_bank(db, user, bank_id)
+        q = q.where(Question.bank_id == bank_id)
+    if question_type:
+        if question_type not in imports.TYPES:
+            raise HTTPException(422, '无效题型')
+        q = q.where(Question.question_type == question_type)
+    if keyword:
+        q = q.where(Question.stem.contains(keyword, autoescape=True))
+    if ids:
+        q = q.where(Question.id.in_(select(QuestionKnowledgePoint.question_id).where(QuestionKnowledgePoint.knowledge_point_id.in_(ids))))
+    return page_result(db, q.order_by(Question.id), lambda r: question_data(db, r), page, page_size)
+
+@app.get(API + '/questions/{qid}')
+def question_detail(qid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    return question_data(db, own_question(db, user, qid))
+
+@app.get(API + '/questions/{qid}/reference')
+def reference(qid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    q = own_question(db, user, qid)
+    return {'answer': q.answer, 'explanation': q.explanation, 'source': '上传文件原始内容'}
+
+@app.post(API + '/questions/{qid}/attempts', status_code=201)
+def submit_attempt(qid: int, body: Attempt, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    q = own_question(db, user, qid)
+    own_bank(db, user, q.bank_id, lock=True)
+    old = db.scalar(select(AnswerAttempt).where(AnswerAttempt.user_id == user.id, AnswerAttempt.request_id == body.request_id))
+    if old:
+        if old.question_id != qid or old.submitted_answer != body.submitted_answer:
+            raise HTTPException(409, '相同请求标识不能用于不同作答')
+        return attempt_data(old)
+    a = AnswerAttempt(user_id=user.id, question_id=qid, submitted_answer=body.submitted_answer, request_id=body.request_id, is_correct=None)
+    db.add(a)
+    db.commit()
+    return attempt_data(a)
+
+@app.get(API + '/questions/{qid}/attempts')
+def attempts(qid: int, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+             user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    own_question(db, user, qid)
+    q = select(AnswerAttempt).where(AnswerAttempt.question_id == qid, AnswerAttempt.user_id == user.id).order_by(AnswerAttempt.answered_at.desc(), AnswerAttempt.id.desc())
+    return page_result(db, q, attempt_data, page, page_size)
+
+@app.get('/')
+def home():
+    return FileResponse(config.ROOT / 'web/index.html')
+
+app.mount('/static', StaticFiles(directory=str(config.ROOT / 'web')), name='static')
+
+@app.get('/samples/{filename}')
+def sample_download(filename: str):
+    # Never expose history_seed/practice_seed through the public download endpoint.
+    if filename not in {'question_bank_template.csv', 'question_bank_sample.json', 'question_bank_invalid.json', 'knowledge_points.csv'}:
+        raise HTTPException(404, '文件不存在')
+    return FileResponse(config.ROOT / 'data' / filename, filename=filename)
+
+def openapi_schema():
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(title=app.title, version=app.version, routes=app.routes, description=app.description)
+    for path in schema['paths'].values():
+        for method, operation in path.items():
+            if method in ('post', 'put', 'patch', 'delete'):
+                operation.setdefault('parameters', []).append({'name': 'X-Requested-With', 'in': 'header', 'required': True,
+                    'schema': {'type': 'string', 'default': 'StudyAssistant'}, 'description': '同源写请求校验标识'})
+    app.openapi_schema = schema
+    return schema
+
+app.openapi = openapi_schema

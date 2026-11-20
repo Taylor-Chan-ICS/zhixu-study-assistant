@@ -1,0 +1,383 @@
+import uuid
+from pathlib import Path
+from typing import Optional, Literal, List
+from datetime import datetime, timedelta
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
+from fastapi.responses import FileResponse
+from pydantic import Field, model_validator
+from sqlalchemy import select, func, delete, update
+from sqlalchemy.orm import Session as DBSession
+from sqlalchemy.dialects.postgresql import insert
+from . import config, study, materials, model_settings, material_attachments as attachments
+from .db import get_db
+from .security import current_user
+from .courses import own_course
+from .history import valid_tags
+from .schemas import Input, Attempt, SearchArgs
+from .models import (User, Course, Conversation, Message, Material, MaterialChunk, StudyTask, KnowledgePoint,
+    KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, AssessmentQuestion, AssessmentAttempt, now)
+
+router=APIRouter(prefix='/api/v1')
+
+class CourseInput(Input):
+    name: str=Field(min_length=1,max_length=160)
+    description: str=Field(default='',max_length=3000)
+
+class MemoryInput(SearchArgs):
+    request_id: str=Field(min_length=8,max_length=80)
+
+class QuizInput(MemoryInput):
+    basis: Literal['history','materials']='history'
+    count: int=Field(default=5,ge=1,le=10)
+    difficulty: Literal['基础','适中','进阶']='适中'
+
+class RecommendedQuizInput(Input):
+    request_id: str=Field(min_length=8,max_length=80)
+    count: int=Field(default=5,ge=1,le=10)
+    difficulty: Literal['基础','适中','进阶']='适中'
+    topic_key: Optional[str]=Field(default=None,min_length=1,max_length=160)
+
+class PointEdit(Input):
+    name: str=Field(min_length=1,max_length=100)
+    chapter: str=Field(min_length=1,max_length=100)
+    description: str=Field(min_length=1,max_length=3000)
+    merge_into: Optional[int]=Field(default=None,gt=0)
+
+
+def task_data(t):
+    result=t.result or {}
+    parameters={key:value for key,value in (t.parameters or {}).items() if key not in {'original_attachment','recommendation_sources','recommendation_prior_stems'}}
+    return dict(id=t.id,course_id=t.course_id,material_id=t.material_id,kind=t.kind,status=t.status,progress=t.progress,
+        error=t.error,mode=t.mode,created_at=t.created_at,updated_at=t.updated_at,parameters=parameters,
+        ai_model=(t.parameters or {}).get('ai_model') if t.mode!='local' else None,
+        summaries=result.get('summaries',[]),covered_source_ids=result.get('covered_source_ids',[]),
+        title=result.get('title'),question_count=result.get('question_count',0),requested_count=result.get('requested_count'),
+        selected_sources=result.get('selected_sources',[]),available_source_count=result.get('available_source_count'),notice=result.get('notice'),
+        recommendation=(t.parameters or {}).get('recommendation'))
+
+
+def own_task(db,user,tid):
+    row=db.scalar(select(StudyTask).join(Course).where(StudyTask.id==tid,Course.user_id==user.id))
+    if not row:raise HTTPException(404,'任务不存在')
+    return row
+
+
+def material_data(db,m):
+    from .builtin_library import extraction_warnings
+    t=db.scalar(select(StudyTask).where(StudyTask.material_id==m.id,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
+    parameters=(t.parameters or {}) if t else {}
+    original=attachments.original_descriptor(m,parameters)
+    attachment_only=bool(parameters.get('attachment_only'))
+    return dict(id=m.id,filename=m.filename,course_id=m.course_id,size=m.size,created_at=m.created_at,task=task_data(t) if t else None,
+                display_name=original['filename'] if original else m.filename,original_file=original,attachment_only=attachment_only,
+                text_file_url=f'/api/v1/materials/{m.id}/file' if parameters.get('builtin') and not attachment_only else None,
+                extraction_warnings=extraction_warnings(m.filename) if t and t.mode=='local' else [])
+
+
+def own_material(db,user,mid):
+    row=db.scalar(select(Material).join(Course).where(Material.id==mid,Course.user_id==user.id))
+    if not row:raise HTTPException(404,'资料不存在')
+    return row
+
+
+@router.post('/courses',status_code=201)
+def create_course(body:CourseInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    c=Course(user_id=user.id,**body.model_dump());db.add(c);db.commit()
+    return dict(id=c.id,name=c.name,description=c.description)
+
+@router.get('/courses/{cid}')
+def course_detail(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    c=own_course(db,user,cid)
+    return dict(id=c.id,name=c.name,description=c.description)
+
+@router.patch('/courses/{cid}')
+def rename_course(cid:int,body:CourseInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    c=own_course(db,user,cid);c.name,c.description=body.name,body.description;db.commit()
+    return dict(id=c.id,name=c.name,description=c.description)
+
+@router.post('/courses/{cid}/materials',status_code=202)
+async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool=Form(False),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    own_course(db,user,cid)
+    filename=Path((file.filename or '').replace('\\','/')).name
+    supported=attachments.EXTENSIONS if attachment_only else materials.EXTENSIONS
+    if not attachments.valid_filename(filename) or Path(filename).suffix.lower() not in supported:
+        await file.close()
+        detail='仅保存附件支持 PDF、PPT、PPTX、DOC、DOCX、TXT、Markdown' if attachment_only else '提取正文支持 PDF、PPTX、DOCX、TXT、Markdown、CSV'
+        raise HTTPException(422,detail+'，文件名最长255字符')
+    key=uuid.uuid4().hex
+    path=attachments.managed_path(key)
+    try:
+        checksum,size=await attachments.save_upload(file,path,attachments.MAX_ATTACHMENT_BYTES if attachment_only else materials.MAX_BYTES)
+        db.scalar(select(Course).where(Course.id==cid).with_for_update())
+        old=db.scalar(select(Material).where(Material.course_id==cid,Material.checksum==checksum))
+        if old:
+            previous=db.scalar(select(StudyTask).where(StudyTask.material_id==old.id,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
+            if not attachment_only and previous and (previous.parameters or {}).get('attachment_only'):
+                # A later extraction request upgrades an ordinary saved attachment,
+                # while retaining its material ID, original file and checksum.
+                cached=attachments.available_path(attachments.original_metadata(old,previous.parameters or {}))
+                if (Path(old.filename).suffix.lower() not in materials.EXTENSIONS
+                        or cached is None or cached!=attachments.managed_path(old.storage_key)):
+                    raise HTTPException(409,'该附件暂不能直接整理，请转换为可提取文字的 PDF、PPTX、DOCX 或文本文件后再上传')
+                study.create_task(db,cid,'material','material-'+key,material_id=old.id)
+            path.unlink(missing_ok=True)
+            db.commit()
+            return material_data(db,old)
+        m=Material(course_id=cid,filename=filename,storage_key=key,checksum=checksum,size=size)
+        db.add(m);db.flush()
+        if attachment_only:
+            metadata={'filename':filename,'storage_key':key,'sha256':checksum,'size':size}
+            db.add(StudyTask(course_id=cid,material_id=m.id,kind='material',request_id='material-'+key,
+                             status='success',progress=100,mode='local',
+                             parameters={'attachment_only':True,'original_attachment':metadata},
+                             result={'summaries':[attachments.ATTACHMENT_NOTICE],'covered_source_ids':[],
+                                     'notice':attachments.ATTACHMENT_NOTICE}))
+        else:
+            study.create_task(db,cid,'material','material-'+key,material_id=m.id)
+        db.commit()
+    except BaseException:
+        db.rollback();path.unlink(missing_ok=True);raise
+    return material_data(db,m)
+
+@router.post('/courses/{cid}/builtin-library')
+def initialize_builtin_library(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    from .builtin_library import install_library
+    result=install_library(db,own_course(db,user,cid))
+    db.commit()
+    return result
+
+@router.get('/courses/{cid}/materials')
+def list_materials(cid:int,page:int=Query(1,ge=1),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    own_course(db,user,cid)
+    q=select(Material).where(Material.course_id==cid)
+    total=db.scalar(select(func.count()).select_from(q.subquery()))
+    return dict(items=[material_data(db,m) for m in db.scalars(q.order_by(Material.id.desc()).offset((page-1)*20).limit(20))],total=total,page=page,page_size=20)
+
+@router.get('/materials/{mid}')
+def material_detail(mid:int,page:int=Query(1,ge=1),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    m=own_material(db,user,mid)
+    result=material_data(db,m)
+    result['chunks']=[dict(id=c.id,location=c.location,content=c.content) for c in db.scalars(select(MaterialChunk).where(MaterialChunk.material_id==mid).order_by(MaterialChunk.position).offset((page-1)*20).limit(20))]
+    result['page']=page
+    result['total']=db.scalar(select(func.count()).select_from(MaterialChunk).where(MaterialChunk.material_id==mid))
+    return result
+
+@router.get('/materials/{mid}/file')
+def material_file(mid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    m=own_material(db,user,mid)
+    task=db.scalar(select(StudyTask).where(StudyTask.material_id==mid,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
+    parameters=(task.parameters or {}) if task else {}
+    if parameters.get('attachment_only'):
+        metadata=attachments.original_metadata(m,parameters)
+        path=attachments.available_path(metadata)
+        if path is None:raise HTTPException(404,'原文件不可用')
+        return FileResponse(path,filename=metadata['filename'],media_type=attachments.MIME_TYPES[Path(metadata['filename']).suffix.lower()])
+    try:path=attachments.managed_path(m.storage_key)
+    except (ValueError,OSError,RuntimeError):raise HTTPException(404,'原文件不可用')
+    if not path.is_file():raise HTTPException(404,'原文件不可用')
+    return FileResponse(path,filename=m.filename,media_type='application/octet-stream')
+
+@router.get('/materials/{mid}/original')
+def original_file(mid:int,inline:bool=Query(False),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    m=own_material(db,user,mid)
+    task=db.scalar(select(StudyTask).where(StudyTask.material_id==mid,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
+    metadata=attachments.original_metadata(m,(task.parameters or {}) if task else {})
+    path=attachments.available_path(metadata)
+    if path is None:raise HTTPException(404,'原文件附件不可用')
+    suffix=Path(metadata['filename']).suffix.lower()
+    return FileResponse(path,filename=metadata['filename'],media_type=attachments.MIME_TYPES[suffix],
+                        content_disposition_type='inline' if inline and suffix=='.pdf' else 'attachment')
+
+@router.get('/study-tasks/{tid}')
+def get_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    return task_data(own_task(db,user,tid))
+
+@router.post('/study-tasks/{tid}/retry',status_code=202)
+def retry_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    own_task(db,user,tid)
+    t=db.scalar(select(StudyTask).where(StudyTask.id==tid).with_for_update().execution_options(populate_existing=True))
+    if t.status=='running' and t.updated_at>now()-timedelta(seconds=study.LEASE):
+        raise HTTPException(409,'任务仍在处理，请稍后刷新')
+    if t.status=='success':return task_data(t)
+    mode = model_settings.resolve(user.model_settings)['mode']
+    if t.mode!=mode:
+        t.mode=mode;t.result={};t.progress=0
+    t.status,t.token,t.error,t.updated_at='pending',None,None,now();db.commit()
+    return task_data(t)
+
+
+def make_history_job(db,user,cid,body,kind):
+    own_course(db,user,cid)
+    valid_tags(db,cid,body.knowledge_point_ids)
+    if body.start_time and body.end_time and body.start_time>=body.end_time:
+        raise HTTPException(422,'开始时间必须早于结束时间')
+    params=body.model_dump(mode='json',exclude={'request_id','limit'})
+    if params.get('basis')=='materials' and (body.knowledge_point_ids or body.start_time or body.end_time):
+        raise HTTPException(422,'课件出题不使用聊天时间/知识点筛选，请清空筛选后重试')
+    # Preserve the cutoff across repeated requests even if new messages have arrived.
+    old=db.scalar(select(StudyTask).where(StudyTask.course_id==cid,StudyTask.request_id==body.request_id))
+    cutoff=(old.parameters.get('cutoff_id') if old else None)
+    if cutoff is None:
+        cutoff=db.scalar(select(func.max(Message.id)).join(Conversation).where(Conversation.course_id==cid,Message.status=='success')) or 0
+    params['cutoff_id']=cutoff
+    task=study.create_task(db,cid,kind,body.request_id,params);db.commit()
+    return task_data(task)
+
+@router.post('/courses/{cid}/memory',status_code=202)
+def organize_memory(cid:int,body:MemoryInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    return make_history_job(db,user,cid,body,'memory')
+
+@router.post('/courses/{cid}/assessments',status_code=202)
+def create_assessment(cid:int,body:QuizInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    return make_history_job(db,user,cid,body,'quiz')
+
+@router.get('/courses/{cid}/recommendations')
+def recommendations(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    from .recommendations import performance_summary
+    return performance_summary(db,user,cid)
+
+@router.post('/courses/{cid}/recommended-assessments',status_code=202)
+def create_recommended_assessment(cid:int,body:RecommendedQuizInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    from .recommendation_service import create_recommended_task
+    task=create_recommended_task(db,user,cid,body)
+    db.commit()
+    return task_data(task)
+
+@router.get('/courses/{cid}/assessments')
+def assessments(cid:int,page:int=Query(1,ge=1),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    own_course(db,user,cid)
+    q=select(StudyTask).where(StudyTask.course_id==cid,StudyTask.kind=='quiz')
+    total=db.scalar(select(func.count()).select_from(q.subquery()))
+    return dict(items=[task_data(t) for t in db.scalars(q.order_by(StudyTask.id.desc()).offset((page-1)*20).limit(20))],total=total,page=page,page_size=20)
+
+@router.get('/courses/{cid}/notebook')
+def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    own_course(db,user,cid)
+    points=db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id==cid).order_by(KnowledgePoint.id)).all()
+    evidence=db.scalars(select(KnowledgeEvidence).join(KnowledgePoint).where(KnowledgePoint.course_id==cid).order_by(KnowledgeEvidence.id)).all()
+    keywords={}
+    for e in evidence:
+        for word in e.keywords:
+            keywords.setdefault(word,set()).add(e.knowledge_point_id)
+    return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,manually_edited=p.manually_edited,
+                    evidence_count=sum(e.knowledge_point_id==p.id for e in evidence)) for p in points],
+        keywords=[dict(name=k,knowledge_point_ids=sorted(v)) for k,v in keywords.items()],
+        tasks=[task_data(t) for t in db.scalars(select(StudyTask).where(StudyTask.course_id==cid,StudyTask.kind!='quiz').order_by(StudyTask.id.desc()).limit(40))])
+
+@router.get('/knowledge-points/{pid}/sources')
+def point_sources(pid:int,page:int=Query(1,ge=1),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    p=db.get(KnowledgePoint,pid)
+    if not p:raise HTTPException(404,'知识点不存在')
+    own_course(db,user,p.course_id)
+    q=select(KnowledgeEvidence).where(KnowledgeEvidence.knowledge_point_id==pid)
+    items=[]
+    for e in db.scalars(q.order_by(KnowledgeEvidence.id.desc()).offset((page-1)*20).limit(20)):
+        chunk=db.get(MaterialChunk,e.chunk_id) if e.chunk_id else None
+        message=db.get(Message,e.message_id) if e.message_id else None
+        items.append(dict(id=e.id,task_id=e.task_id,message_id=e.message_id,conversation_id=message.conversation_id if message else None,
+            material_id=chunk.material_id if chunk else None,location=chunk.location if chunk else '历史消息快照',
+            content=e.source_snapshot,keywords=e.keywords))
+    return dict(items=items,page=page,page_size=20,total=db.scalar(select(func.count()).select_from(q.subquery())))
+
+@router.post('/courses/{cid}/knowledge-points', status_code=201)
+
+def create_point(cid: int, body: PointEdit, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+
+    own_course(db, user, cid)
+
+    if body.merge_into is not None:
+
+        raise HTTPException(422, '新增知识点时不能指定合并目标')
+
+    point = KnowledgePoint(course_id=cid, name=body.name, chapter=body.chapter,
+
+                           description=body.description, manually_edited=True)
+
+    db.add(point)
+
+    db.commit()
+
+    return {'id': point.id, 'name': point.name}
+
+
+
+
+
+@router.delete('/knowledge-points/{pid}')
+
+def delete_point(pid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+
+    point = db.get(KnowledgePoint, pid)
+
+    if point is None:
+
+        raise HTTPException(404, '知识点不存在')
+
+    own_course(db, user, point.course_id)
+
+    db.delete(point)
+
+    db.commit()
+
+    return {'ok': True}
+
+
+
+
+
+@router.patch('/knowledge-points/{pid}')
+def edit_point(pid:int,body:PointEdit,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    p=db.get(KnowledgePoint,pid)
+    if not p:raise HTTPException(404,'知识点不存在')
+    own_course(db,user,p.course_id)
+    db.scalar(select(Course).where(Course.id==p.course_id).with_for_update())
+    if body.merge_into:
+        target=db.get(KnowledgePoint,body.merge_into)
+        if not target or target.course_id!=p.course_id or target.id==p.id:raise HTTPException(422,'合并目标必须是同课程的其他知识点')
+        for model,key in [(MessageKnowledgePoint,'message_id'),(QuestionKnowledgePoint,'question_id')]:
+            rows=db.scalars(select(model).where(model.knowledge_point_id==p.id)).all()
+            for row in rows:
+                db.execute(insert(model).values(**{key:getattr(row,key),'knowledge_point_id':target.id,'source':row.source}).on_conflict_do_nothing())
+            db.execute(delete(model).where(model.knowledge_point_id==p.id))
+        db.execute(update(KnowledgeEvidence).where(KnowledgeEvidence.knowledge_point_id==p.id).values(knowledge_point_id=target.id))
+        target.aliases=list(dict.fromkeys(target.aliases+[p.name]+p.aliases))
+        target.manually_edited=True;db.delete(p);db.commit()
+        return dict(id=target.id,name=target.name)
+    if p.name != body.name:
+        p.aliases=list(dict.fromkeys(p.aliases+[p.name]))
+    p.name,p.chapter,p.description,p.manually_edited=body.name,body.chapter,body.description,True
+    db.commit();return dict(id=p.id,name=p.name)
+
+@router.get('/assessments/{tid}/questions')
+def assessment_questions(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    task=own_task(db,user,tid)
+    if task.kind!='quiz':raise HTTPException(404,'考察不存在')
+    items=[]
+    for q in db.scalars(select(AssessmentQuestion).where(AssessmentQuestion.task_id==tid).order_by(AssessmentQuestion.position)):
+        attempts=db.scalars(select(AssessmentAttempt).where(AssessmentAttempt.question_id==q.id).order_by(AssessmentAttempt.id)).all()
+        row=dict(id=q.id,position=q.position,question_type=q.question_type,stem=q.stem,options=q.options,knowledge_points=q.knowledge_points,
+            attempts=[dict(id=a.id,submitted_answer=a.submitted_answer,is_correct=a.is_correct,answered_at=a.answered_at) for a in attempts])
+        if attempts:
+            row.update(answer=q.answer,explanation=q.explanation,sources=q.sources)
+        else:
+            row['source_count']=len(q.sources)
+        items.append(row)
+    return dict(task=task_data(task),items=items)
+
+@router.post('/assessment-questions/{qid}/attempts',status_code=201)
+def submit_assessment(qid:int,body:Attempt,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    q=db.get(AssessmentQuestion,qid)
+    if not q:raise HTTPException(404,'题目不存在')
+    task=own_task(db,user,q.task_id)
+    db.scalar(select(AssessmentQuestion).where(AssessmentQuestion.id==qid).with_for_update())
+    old=db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.question_id==qid,AssessmentAttempt.request_id==body.request_id))
+    if old:
+        if old.submitted_answer!=body.submitted_answer:raise HTTPException(409,'相同请求标识不能用于不同作答')
+        a=old
+    else:
+        if q.question_type=='single_choice' and body.submitted_answer not in q.options:raise HTTPException(422,'请选择有效选项')
+        if q.question_type=='true_false' and body.submitted_answer not in ('正确','错误'):raise HTTPException(422,'请选择正确或错误')
+        correct=None if q.question_type=='short_answer' or task.mode=='mock' else body.submitted_answer==q.answer
+        a=AssessmentAttempt(question_id=qid,submitted_answer=body.submitted_answer,request_id=body.request_id,is_correct=correct)
+        db.add(a);db.commit()
+    return dict(id=a.id,is_correct=a.is_correct,submitted_answer=a.submitted_answer,answer=q.answer,explanation=q.explanation,sources=q.sources)

@@ -1,0 +1,665 @@
+{
+  "base_date": "2026-11-10T10:00:00+08:00",
+  "messages": [
+    {
+      "user": "demo_a",
+      "conversation_id": 1,
+      "message_id": 1,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-09T10:00:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 1,
+      "message_id": 2,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-09T10:01:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 1,
+      "message_id": 3,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-09T10:02:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 1,
+      "message_id": 4,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-09T10:03:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 1,
+      "message_id": 5,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-09T10:04:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 1,
+      "message_id": 6,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-09T10:05:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 2,
+      "message_id": 7,
+      "role": "user",
+      "content": "连接查询是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-10T10:00:00+08:00",
+      "knowledge_point_ids": [
+        10
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 2,
+      "message_id": 8,
+      "role": "assistant",
+      "content": "连接查询使用 JOIN 和 ON 按条件组合多张表。",
+      "created_at": "2026-11-10T10:01:00+08:00",
+      "knowledge_point_ids": [
+        10
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 2,
+      "message_id": 9,
+      "role": "user",
+      "content": "连接查询是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-10T10:02:00+08:00",
+      "knowledge_point_ids": [
+        10
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 2,
+      "message_id": 10,
+      "role": "assistant",
+      "content": "连接查询使用 JOIN 和 ON 按条件组合多张表。",
+      "created_at": "2026-11-10T10:03:00+08:00",
+      "knowledge_point_ids": [
+        10
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 2,
+      "message_id": 11,
+      "role": "user",
+      "content": "连接查询是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-10T10:04:00+08:00",
+      "knowledge_point_ids": [
+        10
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 2,
+      "message_id": 12,
+      "role": "assistant",
+      "content": "连接查询使用 JOIN 和 ON 按条件组合多张表。",
+      "created_at": "2026-11-10T10:05:00+08:00",
+      "knowledge_point_ids": [
+        10
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 3,
+      "message_id": 13,
+      "role": "user",
+      "content": "事务是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-11T10:00:00+08:00",
+      "knowledge_point_ids": [
+        17
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 3,
+      "message_id": 14,
+      "role": "assistant",
+      "content": "事务的 ACID 是原子性、一致性、隔离性和持久性。",
+      "created_at": "2026-11-11T10:01:00+08:00",
+      "knowledge_point_ids": [
+        17
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 3,
+      "message_id": 15,
+      "role": "user",
+      "content": "事务是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-11T10:02:00+08:00",
+      "knowledge_point_ids": [
+        17
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 3,
+      "message_id": 16,
+      "role": "assistant",
+      "content": "事务的 ACID 是原子性、一致性、隔离性和持久性。",
+      "created_at": "2026-11-11T10:03:00+08:00",
+      "knowledge_point_ids": [
+        17
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 3,
+      "message_id": 17,
+      "role": "user",
+      "content": "事务是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-11T10:04:00+08:00",
+      "knowledge_point_ids": [
+        17
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 3,
+      "message_id": 18,
+      "role": "assistant",
+      "content": "事务的 ACID 是原子性、一致性、隔离性和持久性。",
+      "created_at": "2026-11-11T10:05:00+08:00",
+      "knowledge_point_ids": [
+        17
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 4,
+      "message_id": 19,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-12T10:00:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 4,
+      "message_id": 20,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-12T10:01:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 4,
+      "message_id": 21,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-12T10:02:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 4,
+      "message_id": 22,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-12T10:03:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 4,
+      "message_id": 23,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-12T10:04:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 4,
+      "message_id": 24,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-12T10:05:00+08:00",
+      "knowledge_point_ids": [
+        6
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 5,
+      "message_id": 25,
+      "role": "user",
+      "content": "索引是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-13T10:00:00+08:00",
+      "knowledge_point_ids": [
+        15
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 5,
+      "message_id": 26,
+      "role": "assistant",
+      "content": "索引可以帮助定位记录，但普通 B-tree 不保证加速任意子串匹配。",
+      "created_at": "2026-11-13T10:01:00+08:00",
+      "knowledge_point_ids": [
+        15
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 5,
+      "message_id": 27,
+      "role": "user",
+      "content": "索引是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-13T10:02:00+08:00",
+      "knowledge_point_ids": [
+        15
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 5,
+      "message_id": 28,
+      "role": "assistant",
+      "content": "索引可以帮助定位记录，但普通 B-tree 不保证加速任意子串匹配。",
+      "created_at": "2026-11-13T10:03:00+08:00",
+      "knowledge_point_ids": [
+        15
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 5,
+      "message_id": 29,
+      "role": "user",
+      "content": "索引是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-13T10:04:00+08:00",
+      "knowledge_point_ids": [
+        15
+      ]
+    },
+    {
+      "user": "demo_a",
+      "conversation_id": 5,
+      "message_id": 30,
+      "role": "assistant",
+      "content": "索引可以帮助定位记录，但普通 B-tree 不保证加速任意子串匹配。",
+      "created_at": "2026-11-13T10:05:00+08:00",
+      "knowledge_point_ids": [
+        15
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 6,
+      "message_id": 31,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-09T10:00:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 6,
+      "message_id": 32,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-09T10:01:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 6,
+      "message_id": 33,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-09T10:02:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 6,
+      "message_id": 34,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-09T10:03:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 6,
+      "message_id": 35,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-09T10:04:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 6,
+      "message_id": 36,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-09T10:05:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 7,
+      "message_id": 37,
+      "role": "user",
+      "content": "连接查询是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-10T10:00:00+08:00",
+      "knowledge_point_ids": [
+        34
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 7,
+      "message_id": 38,
+      "role": "assistant",
+      "content": "连接查询使用 JOIN 和 ON 按条件组合多张表。",
+      "created_at": "2026-11-10T10:01:00+08:00",
+      "knowledge_point_ids": [
+        34
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 7,
+      "message_id": 39,
+      "role": "user",
+      "content": "连接查询是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-10T10:02:00+08:00",
+      "knowledge_point_ids": [
+        34
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 7,
+      "message_id": 40,
+      "role": "assistant",
+      "content": "连接查询使用 JOIN 和 ON 按条件组合多张表。",
+      "created_at": "2026-11-10T10:03:00+08:00",
+      "knowledge_point_ids": [
+        34
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 7,
+      "message_id": 41,
+      "role": "user",
+      "content": "连接查询是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-10T10:04:00+08:00",
+      "knowledge_point_ids": [
+        34
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 7,
+      "message_id": 42,
+      "role": "assistant",
+      "content": "连接查询使用 JOIN 和 ON 按条件组合多张表。",
+      "created_at": "2026-11-10T10:05:00+08:00",
+      "knowledge_point_ids": [
+        34
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 8,
+      "message_id": 43,
+      "role": "user",
+      "content": "事务是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-11T10:00:00+08:00",
+      "knowledge_point_ids": [
+        41
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 8,
+      "message_id": 44,
+      "role": "assistant",
+      "content": "事务的 ACID 是原子性、一致性、隔离性和持久性。",
+      "created_at": "2026-11-11T10:01:00+08:00",
+      "knowledge_point_ids": [
+        41
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 8,
+      "message_id": 45,
+      "role": "user",
+      "content": "事务是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-11T10:02:00+08:00",
+      "knowledge_point_ids": [
+        41
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 8,
+      "message_id": 46,
+      "role": "assistant",
+      "content": "事务的 ACID 是原子性、一致性、隔离性和持久性。",
+      "created_at": "2026-11-11T10:03:00+08:00",
+      "knowledge_point_ids": [
+        41
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 8,
+      "message_id": 47,
+      "role": "user",
+      "content": "事务是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-11T10:04:00+08:00",
+      "knowledge_point_ids": [
+        41
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 8,
+      "message_id": 48,
+      "role": "assistant",
+      "content": "事务的 ACID 是原子性、一致性、隔离性和持久性。",
+      "created_at": "2026-11-11T10:05:00+08:00",
+      "knowledge_point_ids": [
+        41
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 9,
+      "message_id": 49,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-12T10:00:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 9,
+      "message_id": 50,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-12T10:01:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 9,
+      "message_id": 51,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-12T10:02:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 9,
+      "message_id": 52,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-12T10:03:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 9,
+      "message_id": 53,
+      "role": "user",
+      "content": "第三范式是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-12T10:04:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 9,
+      "message_id": 54,
+      "role": "assistant",
+      "content": "第三范式要求每个非平凡依赖 X → A 中，X 为超键或 A 为主属性。学生表中的系主任可拆到系表。",
+      "created_at": "2026-11-12T10:05:00+08:00",
+      "knowledge_point_ids": [
+        30
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 10,
+      "message_id": 55,
+      "role": "user",
+      "content": "索引是什么？请给出第 1 个例子。",
+      "created_at": "2026-11-13T10:00:00+08:00",
+      "knowledge_point_ids": [
+        39
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 10,
+      "message_id": 56,
+      "role": "assistant",
+      "content": "索引可以帮助定位记录，但普通 B-tree 不保证加速任意子串匹配。",
+      "created_at": "2026-11-13T10:01:00+08:00",
+      "knowledge_point_ids": [
+        39
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 10,
+      "message_id": 57,
+      "role": "user",
+      "content": "索引是什么？请给出第 2 个例子。",
+      "created_at": "2026-11-13T10:02:00+08:00",
+      "knowledge_point_ids": [
+        39
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 10,
+      "message_id": 58,
+      "role": "assistant",
+      "content": "索引可以帮助定位记录，但普通 B-tree 不保证加速任意子串匹配。",
+      "created_at": "2026-11-13T10:03:00+08:00",
+      "knowledge_point_ids": [
+        39
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 10,
+      "message_id": 59,
+      "role": "user",
+      "content": "索引是什么？请给出第 3 个例子。",
+      "created_at": "2026-11-13T10:04:00+08:00",
+      "knowledge_point_ids": [
+        39
+      ]
+    },
+    {
+      "user": "demo_b",
+      "conversation_id": 10,
+      "message_id": 60,
+      "role": "assistant",
+      "content": "索引可以帮助定位记录，但普通 B-tree 不保证加速任意子串匹配。",
+      "created_at": "2026-11-13T10:05:00+08:00",
+      "knowledge_point_ids": [
+        39
+      ]
+    }
+  ]
+}

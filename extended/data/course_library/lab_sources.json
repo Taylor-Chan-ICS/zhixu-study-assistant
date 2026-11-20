@@ -1,0 +1,111 @@
+[
+  {
+    "source_id": "lab-02",
+    "title": "实验二  DBMS软件安装及数据定义、修改、导入",
+    "path": "D:\\大三上\\数据库系统概论\\实验二  DBMS软件安装及数据定义、修改、导入.docx",
+    "sha256": "d8adbd669fce8998cd20b009b783b908ea7d486c81c81dcfacefd7623fc7121f",
+    "kind": "lab",
+    "chapter": "SQL与数据库定义",
+    "parts": [
+      {
+        "location": "第1段—第69段",
+        "content": "【第1段】\n实验二  DBMS软件安装及数据定义、修改、导入\n\n【第2段】\n一、实验目的\n\n【第3段】\n掌握常见DBMS软件安装及使用方法；\n\n【第4段】\n尝试简单的SQL定义语句。\n\n【第5段】\n理解数据库 benchmark schema（TPC-H）的结构；\n\n【第6段】\n学会在 DBMS 中导入和加载外部生成的数据。\n\n【第7段】\n二、实验内容和要求\n\n【第8段】\n实验内容：\n\n【第9段】\n安装常见的DBMS软件，包括但不限于OpenGauss，MySQL，金仓数据库、PostgreSQL等。查阅帮助，了解其基本的使用方法。注意，可以在本地（机房电脑或自己的电脑）安装，也可以使用发放的代金券在华为云上购买云服务器或云数据库。如果使用华为云，注意了解计费规则，最好是在每次实验结束及时关机或释放实例，以节省费用。\n\n【第10段】\n在 DBMS 中创建 TPC-H 的 schema：包括以下 8 张表：region、nation、supplier、customer、part、partsupp、orders、lineitem。具体的 DDL语句见附录。\n\n【第11段】\n修改 TPC-H 中的表的定义如下（具体语句见附录）：\n1）在 REGION 表 中，添加主键约束，保证 R_REGIONKEY 唯一。\n2）在 NATION 表 中，添加主键约束，保证 N_NATIONKEY 唯一。 添加外键约束，要求 N_REGIONKEY 必须引用 REGION(R_REGIONKEY)，保证每个国家属于某个地区。\n\n【第12段】\n3）在 PART 表 中，添加主键约束，保证 P_PARTKEY 唯一。\n\n【第13段】\n4）在 SUPPLIER 表 中，添加主键约束，保证 S_SUPPKEY 唯一。 添加外键约束，要求 S_NATIONKEY 必须引用 NATION(N_NATIONKEY)，保证供应商属于某个国家。\n\n【第14段】\n5）在 PARTSUPP 表 中，添加复合主键 (PS_PARTKEY, PS_SUPPKEY)，保证每个零件与供应商的组合唯一。并添加两个外键，分别要求 PS_PARTKEY 引用 PART(P_PARTKEY)，PS_SUPPKEY 引用 SUPPLIER(S_SUPPKEY)。\n\n【第15段】\n6）在CUSTOMER 表中，添加主键约束（C_CUSTKEY），并添加外键约束，要求 C_NATIONKEY 引用 NATION(N_NATIONKEY)。\n\n【第16段】\n7）在ORDERS 表中，添加主键约束（O_ORDERKEY），并添加外键约束，要求 O_CUSTKEY 引用 CUSTOMER(C_CUSTKEY)。\n\n【第17段】\n8）在LINEITEM 表中，添加复合主键 (L_ORDERKEY, L_LINENUMBER)，并添加两个外键：L_ORDERKEY 引用 ORDERS(O_ORDERKEY)，(L_PARTKEY, L_SUPPKEY) 引用 PARTSUPP(PS_PARTKEY, PS_SUPPKEY)。\n\n【第18段】\n将提前生成好的数据文件（实验数据=>csv=>xxx.csv）导入到云数据库对应的表中。具体导入过程参考附录说明。注意导入顺序应为：region → nation → supplier、customer、part → partsupp、orders→ lineitem 顺序错误会触发外键冲突。\n\n【第19段】\n进行简单的数据验证：查询各表的行数是否与 TPC-H 规范相符（附件的数据是在 scale factor= 0.01时生成的，对应的数据量应为下表所示）。然后尝试执行几条简单的 SELECT 以及带 Join 的 SQL语句，观察结果。\n\n【第1表（原行列顺序）】\n第1行：表 | 行数\n第2行：region | 5\n第3行：nation | 25\n第4行：supplier | 100\n第5行：customer | 1,500\n第6行：part | 2,000\n第7行：partsupp | 8,000\n第8行：orders | 15,000\n第9行：lineitem | 60,175\n\n【第40段】\n三、实验重点和难点\n\n【第41段】\n实验重点：安装使用DBMS软件、学会数据库的数据模式的创建、修改以及数据导入。\n\n【第57段】\n五、附录\n\n【第58段】\n1. 安装 DBMS 的参考链接\n\n【第59段】\n（推荐安装 MySQL PostgreSQL 金仓等数据库系统，可以安装到 Windows、MacOS、linux 等操作系统上）链接仅供参考，大家自行寻找合适的数据库和操作系统以及安装方式即可～\n\n【第60段】\nMySQL on Windows:\n\n【第61段】\nhttps://juejin.cn/post/7337186171210170383\n\n【第62段】\nhttps://www.runoob.com/w3cnote/windows10-mysql-installer.html\n\n【第63段】\nMySQL on Linux:\n\n【第64段】\nhttps://blog.csdn.net/weixin_60692635/article/details/130673486\n\n【第65段】\nhttps://www.runoob.com/mysql/mysql-install.html\n\n【第66段】\nPostgreSQL on Windows:\n\n【第67段】\nhttps://blog.csdn.net/qq_45752401/article/details/125083259\n\n【第68段】\nhttps://www.runoob.com/postgresql/windows-install-postgresql.html\n\n【第69段】\nKingbase on Windows"
+      },
+      {
+        "location": "第70段—第130段",
+        "content": "【第70段】\nhttps://bbs.kingbase.com.cn/kingbase-doc/v9/install-updata/install-windows/index.html\n\n【第72段】\n2. TPC-H 的建表语句如下\n\n【第73段】\nCREATE TABLE nation  ( N_NATIONKEY  INTEGER NOT NULL,\n\n【第74段】\nN_NAME       CHAR(25) NOT NULL,\n\n【第75段】\nN_REGIONKEY  INTEGER NOT NULL,\n\n【第76段】\nN_COMMENT    VARCHAR(152));\n\n【第78段】\nCREATE TABLE region  ( R_REGIONKEY  INTEGER NOT NULL,\n\n【第79段】\nR_NAME       CHAR(25) NOT NULL,\n\n【第80段】\nR_COMMENT    VARCHAR(152));\n\n【第82段】\nCREATE TABLE part  ( P_PARTKEY     INTEGER NOT NULL,\n\n【第83段】\nP_NAME        VARCHAR(55) NOT NULL,\n\n【第84段】\nP_MFGR        CHAR(25) NOT NULL,\n\n【第85段】\nP_BRAND       CHAR(10) NOT NULL,\n\n【第86段】\nP_TYPE        VARCHAR(25) NOT NULL,\n\n【第87段】\nP_SIZE        INTEGER NOT NULL,\n\n【第88段】\nP_CONTAINER   CHAR(10) NOT NULL,\n\n【第89段】\nP_RETAILPRICE DECIMAL(15,2) NOT NULL,\n\n【第90段】\nP_COMMENT     VARCHAR(23) NOT NULL );\n\n【第92段】\nCREATE TABLE supplier ( S_SUPPKEY     INTEGER NOT NULL,\n\n【第93段】\nS_NAME        CHAR(25) NOT NULL,\n\n【第94段】\nS_ADDRESS     VARCHAR(40) NOT NULL,\n\n【第95段】\nS_NATIONKEY   INTEGER NOT NULL,\n\n【第96段】\nS_PHONE       CHAR(15) NOT NULL,\n\n【第97段】\nS_ACCTBAL     DECIMAL(15,2) NOT NULL,\n\n【第98段】\nS_COMMENT     VARCHAR(101) NOT NULL);\n\n【第100段】\nCREATE TABLE partsupp ( PS_PARTKEY     INTEGER NOT NULL,\n\n【第101段】\nPS_SUPPKEY     INTEGER NOT NULL,\n\n【第102段】\nPS_AVAILQTY    INTEGER NOT NULL,\n\n【第103段】\nPS_SUPPLYCOST  DECIMAL(15,2)  NOT NULL,\n\n【第104段】\nPS_COMMENT     VARCHAR(199) NOT NULL );\n\n【第106段】\nCREATE TABLE customer ( C_CUSTKEY     INTEGER NOT NULL,\n\n【第107段】\nC_NAME        VARCHAR(25) NOT NULL,\n\n【第108段】\nC_ADDRESS     VARCHAR(40) NOT NULL,\n\n【第109段】\nC_NATIONKEY   INTEGER NOT NULL,\n\n【第110段】\nC_PHONE       CHAR(15) NOT NULL,\n\n【第111段】\nC_ACCTBAL     DECIMAL(15,2)   NOT NULL,\n\n【第112段】\nC_MKTSEGMENT  CHAR(10) NOT NULL,\n\n【第113段】\nC_COMMENT     VARCHAR(117) NOT NULL);\n\n【第115段】\nCREATE TABLE orders  ( O_ORDERKEY       INTEGER NOT NULL,\n\n【第116段】\nO_CUSTKEY        INTEGER NOT NULL,\n\n【第117段】\nO_ORDERSTATUS    CHAR(1) NOT NULL,\n\n【第118段】\nO_TOTALPRICE     DECIMAL(15,2) NOT NULL,\n\n【第119段】\nO_ORDERDATE      DATE NOT NULL,\n\n【第120段】\nO_ORDERPRIORITY  CHAR(15) NOT NULL,\n\n【第121段】\nO_CLERK          CHAR(15) NOT NULL,\n\n【第122段】\nO_SHIPPRIORITY   INTEGER NOT NULL,\n\n【第123段】\nO_COMMENT        VARCHAR(79) NOT NULL);\n\n【第125段】\nCREATE TABLE lineitem ( L_ORDERKEY    INTEGER NOT NULL,\n\n【第126段】\nL_PARTKEY     INTEGER NOT NULL,\n\n【第127段】\nL_SUPPKEY     INTEGER NOT NULL,\n\n【第128段】\nL_LINENUMBER  INTEGER NOT NULL,\n\n【第129段】\nL_QUANTITY    DECIMAL(15,2) NOT NULL,\n\n【第130段】\nL_EXTENDEDPRICE  DECIMAL(15,2) NOT NULL,"
+      },
+      {
+        "location": "第131段—第167段",
+        "content": "【第131段】\nL_DISCOUNT    DECIMAL(15,2) NOT NULL,\n\n【第132段】\nL_TAX         DECIMAL(15,2) NOT NULL,\n\n【第133段】\nL_RETURNFLAG  CHAR(1) NOT NULL,\n\n【第134段】\nL_LINESTATUS  CHAR(1) NOT NULL,\n\n【第135段】\nL_SHIPDATE    DATE NOT NULL,\n\n【第136段】\nL_COMMITDATE  DATE NOT NULL,\n\n【第137段】\nL_RECEIPTDATE DATE NOT NULL,\n\n【第138段】\nL_SHIPINSTRUCT CHAR(25) NOT NULL,\n\n【第139段】\nL_SHIPMODE     CHAR(10) NOT NULL,\n\n【第140段】\nL_COMMENT      VARCHAR(44) NOT NULL);\n\n【第141段】\n3. TPC-H 修改表定义\n\n【第142段】\n1）REGION 表：添加主键约束，保证 R_REGIONKEY 唯一。\n\n【第143段】\nALTER TABLE REGION ADD PRIMARY KEY (R_REGIONKEY);\n\n【第144段】\n2）NATION 表：添加主键约束（N_NATIONKEY），并添加外键约束，要求 N_REGIONKEY 引用 REGION(R_REGIONKEY)。\n\n【第145段】\nALTER TABLE NATION ADD PRIMARY KEY (N_NATIONKEY);\n\n【第146段】\nALTER TABLE NATION ADD FOREIGN KEY (N_REGIONKEY) REFERENCES REGION(R_REGIONKEY);\n\n【第147段】\n3）PART 表：添加主键约束，保证 P_PARTKEY 唯一。\n\n【第148段】\nALTER TABLE PART ADD PRIMARY KEY (P_PARTKEY);\n\n【第149段】\n4）SUPPLIER 表：添加主键约束（S_SUPPKEY），并添加外键约束，要求 S_NATIONKEY 引用 NATION(N_NATIONKEY)。\n\n【第150段】\nALTER TABLE SUPPLIER ADD PRIMARY KEY (S_SUPPKEY);\n\n【第151段】\nALTER TABLE SUPPLIER ADD FOREIGN KEY (S_NATIONKEY) REFERENCES NATION(N_NATIONKEY);\n\n【第152段】\n5）PARTSUPP 表：添加复合主键 (PS_PARTKEY, PS_SUPPKEY)，并添加两个外键，分别要求 PS_PARTKEY 引用 PART(P_PARTKEY)，PS_SUPPKEY 引用 SUPPLIER(S_SUPPKEY)。\n\n【第153段】\nALTER TABLE PARTSUPP ADD PRIMARY KEY (PS_PARTKEY, PS_SUPPKEY);\n\n【第154段】\nALTER TABLE PARTSUPP ADD FOREIGN KEY (PS_PARTKEY) REFERENCES PART(P_PARTKEY);\n\n【第155段】\nALTER TABLE PARTSUPP ADD FOREIGN KEY (PS_SUPPKEY) REFERENCES SUPPLIER(S_SUPPKEY);\n\n【第156段】\n6）CUSTOMER 表：添加主键约束（C_CUSTKEY），并添加外键约束，要求 C_NATIONKEY 引用 NATION(N_NATIONKEY)。\n\n【第157段】\nALTER TABLE CUSTOMER ADD PRIMARY KEY (C_CUSTKEY);\n\n【第158段】\nALTER TABLE CUSTOMER ADD FOREIGN KEY (C_NATIONKEY) REFERENCES NATION(N_NATIONKEY);\n\n【第159段】\n7）ORDERS 表：添加主键约束（O_ORDERKEY），并添加外键约束，要求 O_CUSTKEY 引用 CUSTOMER(C_CUSTKEY)。\n\n【第160段】\nALTER TABLE ORDERS ADD PRIMARY KEY (O_ORDERKEY);\n\n【第161段】\nALTER TABLE ORDERS ADD FOREIGN KEY (O_CUSTKEY) REFERENCES CUSTOMER(C_CUSTKEY);\n\n【第162段】\n8）LINEITEM 表：添加复合主键 (L_ORDERKEY, L_LINENUMBER)，并添加两个外键：L_ORDERKEY 引用 ORDERS(O_ORDERKEY)，(L_PARTKEY, L_SUPPKEY) 引用 PARTSUPP(PS_PARTKEY, PS_SUPPKEY)。\n\n【第163段】\nALTER TABLE LINEITEM ADD PRIMARY KEY (L_ORDERKEY, L_LINENUMBER);\n\n【第164段】\nALTER TABLE LINEITEM ADD FOREIGN KEY (L_ORDERKEY) REFERENCES ORDERS(O_ORDERKEY);\n\n【第165段】\nALTER TABLE LINEITEM ADD FOREIGN KEY (L_PARTKEY, L_SUPPKEY) REFERENCES PARTSUPP(PS_PARTKEY, PS_SUPPKEY);\n\n【第167段】\n5. 导入数据"
+      },
+      {
+        "location": "第168段—第176段",
+        "content": "【第168段】\n需要把路径(/home/torres/codes/TPC-H V3.0.1/dbgen)换成自己本地的路径\n\n【第169段】\nMySQL的导入方式：使用下列语句导入或者其他导入方式（自行上网搜索）\n\n【第170段】\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/region.tbl' INTO TABLE region FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/nation.tbl' INTO TABLE nation FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/partsupp.tbl' INTO TABLE partsupp FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/customer.tbl' INTO TABLE customer FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/lineitem.tbl' INTO TABLE lineitem FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/orders.tbl' INTO TABLE orders FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/part.tbl' INTO TABLE part FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\nLOAD DATA INFILE '/home/torres/codes/TPC-H/dbgen/supplier.tbl' INTO TABLE supplier FIELDS TERMINATED BY '|' LINES TERMINATED BY '\\n';\n\n【第171段】\n​\n\n【第172段】\nPostgreSQL/金仓的导入方式：使用下列语句导入或者其他导入方式（自行搜索）\ncopy part from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\part.tbl' with delimiter as '|' NULL '';\ncopy region from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\region.tbl' with delimiter as '|' NULL '';\ncopy nation from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\nation.tbl' with delimiter as '|' NULL '';\ncopy customer from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\customer.tbl' with delimiter as '|' NULL '';\ncopy supplier from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\supplier.tbl' with delimiter as '|' NULL '';\ncopy partsupp from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\partsupp.tbl' with delimiter as '|' NULL '';\ncopy lineitem from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\lineitem.tbl' with delimiter as '|' NULL '';\ncopy orders from 'C:\\Users\\ZhaoyangZhang\\Desktop\\tpch_data\\tbl\\orders.tbl' with delimiter as '|' NULL '';\n​\n\n【第173段】\n6. 可能遇到的问题\n\n【第174段】\n1. 导入数据的时候 可能需要修改 DBMS 的一些配置参数才能允许导入数据文件 比如https://blog.csdn.net/longwenjuan/article/details/130471335\n\n【第175段】\n2. 修改表的定义、以及导入数据的时候，有些数据库系统可能对表名/列名大小写敏感，需要注意分辨\n\n【第176段】\n3. 遇到问题可以先上网搜索/大模型辅助解决，如若还是解决不了请及时询问助教。"
+      }
+    ],
+    "limitations": [
+      "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+      "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+      "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。"
+    ]
+  },
+  {
+    "source_id": "lab-03",
+    "title": "实验三 SQL-查询",
+    "path": "D:\\大三上\\数据库系统概论\\实验三 SQL-查询.docx",
+    "sha256": "1e13bb7741882f8b9120039469410c2b8308512e54a3a79f0133267a1639a622",
+    "kind": "lab",
+    "chapter": "SQL查询",
+    "parts": [
+      {
+        "location": "第1段—第31段",
+        "content": "【第1段】\n实验三  SQL查询\n\n【第2段】\n一、实验目的\n\n【第3段】\n理解和掌握SQL 查询语句的语法，特别是各参数的具体含义和使用方法；能够熟练地使用SQL 语句完成各种查询。\n\n【第4段】\n二、实验内容和要求\n\n【第5段】\n实验内容：\n\n【第6段】\n1、针对TPC-H数据库，采用SQL语句，实现下面的查询。\n\n【第7段】\n1.1 单表查询\n\n【第8段】\n（1）查询PART表中所有品牌名称以\"BRAND\"开头且类型包含\"POLISHED\"的商品，按商品尺寸降序排列。\n\n【第9段】\n统计CUSTOMER表中每个市场区域(MKTSEGMENT)的客户数量。\n\n【第10段】\n查询SUPPLIER表中，账户余额(ACCTBAL)平均值大于9000的国家(NATIONKEY)及其平均余额。\n\n【第11段】\n查询ORDERS表中订单总金额(TOTALPRICE)最高的前10笔订单信息。\n\n【第12段】\n查询LINEITEM表中每条订单明细的实际金额（扩展价格×(1-折扣)），并显示订单号、商品号和实际金额。\n\n【第13段】\n统计PART表中包装类型(CONTAINER)以\"SM\"开头的各类包装的商品数量。\n\n【第14段】\n查询LINEITEM表中，发货模式(SHIPMODE)为\"AIR\"或\"TRUCK\"，且平均数量大于25的发货模式。\n\n【第15段】\n查询CUSTOMER表，计算每个客户的折扣余额（账户余额×0.9），并按折扣余额降序排列。\n\n【第16段】\n查询SUPPLIER表中，电话号码以\"15\"开头的供应商，按国家分组后，筛选出供应商数量超过5个的国家。\n\n【第17段】\n查询ORDERS表中订单优先级(PRIORITY)包含\"URGENT\"的订单，按订单日期升序、总金额降序排列，显示前15条。\n\n【第18段】\n查询PART表，找出品牌名称第二个字符为大写字母\"R\"，且制造商名称以\"Manufacturer\"开头的商品，计算每个尺寸组的平均零售价。\n\n【第19段】\n查询LINEITEM表，统计1995-1996年间每个季度的订单明细数量，只显示数量超过1000的季度。\n\n【第21段】\n1.2 多表查询\n\n【第22段】\n（1）查询每个国家(NATION)的客户数量，显示国家名称和客户数量。\n\n【第23段】\n查询每个地区(REGION)的供应商数量，显示地区名称和供应商数量\n\n【第24段】\n查询单个订单总金额超过10000的客户名称及其订单总金额。\n\n【第25段】\n查询至少有一个订单的客户信息。\n\n【第26段】\n查询每个国家的平均客户账户余额，结果显示国家名称和平均客户账户余额。\n\n【第27段】\n查询没有下过任何订单的客户信息。\n\n【第28段】\n查询在同一国家的客户对（不重复组合）。\n\n【第29段】\n查询订单总金额超过该客户平均订单金额的订单信息。\n\n【第30段】\n查询供应了所有类型商品的供应商信息。\n\n【第31段】\n查询总价大于所处月份平均总价的订单。"
+      }
+    ],
+    "limitations": [
+      "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+      "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+      "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。"
+    ]
+  },
+  {
+    "source_id": "lab-04",
+    "title": "实验四 使用SQL实现数据增删改",
+    "path": "D:\\大三上\\数据库系统概论\\实验四 使用SQL实现数据增删改.docx",
+    "sha256": "2d0f8b94bb2b6cbd76bf80af2057c9d59843b43656ae9168434013fcc3a2ca98",
+    "kind": "lab",
+    "chapter": "SQL更新与视图",
+    "parts": [
+      {
+        "location": "第1段—第30段",
+        "content": "【第1段】\n实验四  数据更新和视图定义\n\n【第2段】\n一、实验目的\n\n【第3段】\n理解和掌握采用SQL 语句来更新数据和建立视图的语法。\n\n【第4段】\n二、实验内容和要求\n\n【第5段】\n实验内容：\n\n【第6段】\n1、使用提供的s-c-sc.sql文件，按照教材中学生、课程和选课表的模式，在数据库创建三张表。注意可能需要根据所使用DBMS要求，修改格式。\n\n【第8段】\n自行设计多个由于违背完整性约束导致插入失败的尝试，至少包含主码、Unique、外码约束各一次。\n\n【第10段】\n建立一个新表SMajorAvgAge，保存各专业学生的平均年龄。\n\n【第12段】\n在SMajorAvgAge中插入各专业学生的平均年龄值。\n\n【第14段】\n将所有课程的学分加1。\n\n【第16段】\n修改学生表，增加一个字段，FamilyName。用来保存学生的姓。\n\n【第18段】\n修改学生表，将sname的第一个字符取出，存为该学生的FamilyName。\n\n【第20段】\n修改学生表，增加一个字段 GPA。GPA为百分制，加权（credit）平均。\n\n【第22段】\n修改学生表，计算每个学生的GPA，存入其GPA字段。\n\n【第24段】\n删除所有成绩为空值的选课记录。\n\n【第26段】\n建立一个视图，保存学生的学号、姓名和GPA。\n\n【第28段】\n从视图查询某个学生的GPA。\n\n【第30段】\n尝试向上述视图中插入一行，观察执行情况。"
+      }
+    ],
+    "limitations": [
+      "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+      "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+      "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。"
+    ]
+  },
+  {
+    "source_id": "lab-05",
+    "title": "实验五 数据库安全性与完整性",
+    "path": "D:\\大三上\\数据库系统概论\\实验五 数据库安全性与完整性.docx",
+    "sha256": "983f7d0fc80ae3202d31f4e9840602985cf6fc72075437c75ba81ac2fba41b07",
+    "kind": "lab",
+    "chapter": "数据库安全性与完整性",
+    "parts": [
+      {
+        "location": "第1段—第44段",
+        "content": "【第1段】\n实验四 安全性和完整性实验\n\n【第2段】\n实验目的\n\n【第3段】\n掌握通过SQL语句进行权限管理的方法。\n\n【第4段】\n理解不同类型触发器的作用和原理，验证触发器的有效性。\n\n【第5段】\n实验内容和要求\n\n【第6段】\n安全性实验\n\n【第8段】\n1.1 在DBMS上尝试教科书第四章例子。建立多个用户，在权限发生变化时，尝试登录，观察结果。\n\n【第10—31段（图示）】\n【抽取限制说明】此处原文含A、B、C之间的权限传递图。文本抽取未保留箭头、授权来源及空间关系，必须回看原文件图示后判断收回权限及CASCADE的效果，不能仅根据本段残留文字推断答案。\n\n【第33段】\n1.3 基于TPCH数据库，创建三个业务角色：\n\n【第34段】\n（1）供应商管理角色 (Supplier_Mgr_Role)：可以查看和更新供应商基本信息（supplier）、可以查看供应商供应的零件信息（partsupp, part）、可以查看各地区供应商分布情况（nation, region）；\n\n【第35段】\n（2）销售经理角色 (Sales_Mgr_Role)：可以查看和更新客户信息（customer）、可以查看、更新和创建订单信息（orders）、可以查看订单明细和地区信息（lineitem, nation）；\n\n【第36段】\n（3）高级分析师角色（Senior_Analyst_Role）：可以查看所有表的数据；\n\n【第37段】\n请创建测试用户并分配给相应角色，并验证每个角色的权限是否按预期工作。\n\n【第39段】\n触发器实验\n\n【第40段】\n本实验基于TPCH数据库，个人独立完成，解决下面的问题.\n\n【第41段】\n注意，在金仓数据库中，不支持referencing 关键词。可以直接用old和new来得到更改前后的行。\n\n【第42段】\n在lineitem表上定义一个UPDATE触发器，当修改订单明细（l_extendedprice, l_discount）时，自动修改订单orders的o_totalprice，以保持数据一致性。\n\n【第44段】\n在lineitem表上定义一个INSERT触发器，当增加一项订单明细时，自动修改订单orders的o_totalprice，以保持数据一致性。假设增加订单明细项时，对应订单已经存在。"
+      }
+    ],
+    "limitations": [
+      "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+      "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+      "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。",
+      "文件名为实验五，但正文首行写作“实验四 安全性和完整性实验”，保留原文并标记题头不一致。",
+      "第10—31段权限传递示意图的路径和箭头未转录，不能把残留字母顺序当作授权图。"
+    ]
+  },
+  {
+    "source_id": "schema-s-c-sc",
+    "title": "学生、课程、选课关系SQL模式示例",
+    "path": "D:\\大三上\\数据库系统概论\\s-c-sc.sql",
+    "sha256": "b9e2360f307d8d0eb97fdea05c5a71677bf3067e4e37fdaacad868b1679e3f8e",
+    "kind": "lab",
+    "chapter": "SQL与关系数据库模式",
+    "parts": [
+      {
+        "location": "第1—51行（仅表结构）",
+        "content": "【适用范围说明】以下是课程原始建表与外键示例，未执行。原脚本含character(5 char)等产品方言写法，不是可直接通用于所有DBMS的SQL。原文件的学生姓名、学号、出生日期、成绩等样例数据段未纳入知识库。\n\n-- \"sc\".\"course\" definition\r\n\r\n-- Drop table\r\n\r\n-- DROP TABLE \"sc\".\"course\";\r\n\r\nCREATE TABLE \"sc\".\"course\" (\r\n\t\"cno\" character(5 char) NOT NULL,\r\n\t\"cname\" character varying(40 char) NOT NULL,\r\n\t\"ccredit\" smallint NULL,\r\n\t\"cpno\" character(5 char) NULL,\r\n\tCONSTRAINT \"course_pkey\" PRIMARY KEY (cno),\r\n\tCONSTRAINT \"course_cpno_fkey\" FOREIGN KEY (cpno) REFERENCES sc.course(cno)\r\n);\r\n\r\n-- \"sc\".\"student\" definition\r\n\r\n-- Drop table\r\n\r\n-- DROP TABLE \"sc\".\"student\";\r\n\r\nCREATE TABLE \"sc\".\"student\" (\r\n\t\"sno\" character(8 char) NOT NULL,\r\n\t\"sname\" character varying(20 char) NULL,\r\n\t\"ssex\" character(6 char) NULL,\r\n\t\"sbirthdate\" date NULL,\r\n\t\"smajor\" character varying(40 char) NULL,\r\n\tCONSTRAINT \"student_pkey\" PRIMARY KEY (sno),\r\n\tCONSTRAINT \"student_sname_key\" UNIQUE (sname)\r\n);\r\n\r\n-- \"sc\".\"sc\" definition\r\n\r\n-- Drop table\r\n\r\n-- DROP TABLE \"sc\".\"sc\";\r\n\r\nCREATE TABLE \"sc\".\"sc\" (\r\n\t\"sno\" character(8 char) NOT NULL,\r\n\t\"cno\" character(5 char) NOT NULL,\r\n\t\"grade\" smallint NULL,\r\n\t\"semester\" character(5 char) NULL,\r\n\t\"teachingclass\" character(8 char) NULL,\r\n\tCONSTRAINT \"sc_pkey\" PRIMARY KEY (sno, cno)\r\n);\r\n\r\n\r\n-- \"sc\".\"sc\" foreign keys\r\n\r\nALTER TABLE \"sc\".\"sc\" ADD CONSTRAINT \"sc_cno_fkey\" FOREIGN KEY (cno) REFERENCES sc.course(cno);\r\nALTER TABLE \"sc\".\"sc\" ADD CONSTRAINT \"sc_sno_fkey\" FOREIGN KEY (sno) REFERENCES sc.student(sno);"
+      }
+    ],
+    "limitations": [
+      "只收录DDL和外键，不收录INSERT样例数据，不执行任何SQL。",
+      "包含character(n char)等方言类型；原日期字符串转义与方言兼容性未作执行验证。",
+      "SQL原样保留为教学来源，可能需要按选定DBMS调整后才能运行。"
+    ]
+  }
+]

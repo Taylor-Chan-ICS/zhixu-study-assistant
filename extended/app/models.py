@@ -1,0 +1,196 @@
+from datetime import datetime, timezone
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
+from sqlalchemy.dialects.postgresql import JSONB
+from .db import Base
+
+def now():
+    return datetime.now(timezone.utc)
+
+class User(Base):
+    __tablename__ = 'users'
+    id = Column(Integer, primary_key=True)
+    login_name = Column(String(64), nullable=False, unique=True)
+    password_hash = Column(Text, nullable=False)
+    answer_style = Column(String(16), nullable=False, default='basic')
+    model_settings = Column(JSONB)
+    ai_model = Column(String(128), nullable=True)
+    __table_args__ = (CheckConstraint("answer_style IN ('basic','concise','detailed','guided','review')", name='ck_users_answer_style'),)
+
+class Course(Base):
+    __tablename__ = 'courses'
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    id = Column(Integer, primary_key=True)
+    name = Column(String(160), nullable=False)
+    description = Column(Text, nullable=False, default='')
+
+class Conversation(Base):
+    __tablename__ = 'conversations'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
+    title = Column(String(160), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (Index('ix_conversation_owner', 'user_id', 'course_id'),)
+
+class Message(Base):
+    __tablename__ = 'messages'
+    id = Column(Integer, primary_key=True)
+    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False)
+    role = Column(String(16), nullable=False)
+    content = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False, default='success')
+    reply_to_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'))
+    request_id = Column(String(80))
+    generation_token = Column(String(64))
+    error = Column(Text)
+    mode = Column(String(16))
+    tool_trace = Column(JSONB)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
+    __table_args__ = (
+        UniqueConstraint('conversation_id', 'request_id'),
+        UniqueConstraint('reply_to_id'),
+        CheckConstraint("role IN ('user','assistant')"),
+        CheckConstraint("status IN ('pending','success','failed')"),
+        Index('ix_message_time', 'conversation_id', 'created_at', 'id'),
+    )
+
+class KnowledgePoint(Base):
+    __tablename__ = 'knowledge_points'
+    manually_edited = Column(Boolean, nullable=False, default=False)
+    id = Column(Integer, primary_key=True)
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
+    name = Column(String(100), nullable=False)
+    chapter = Column(String(100), nullable=False)
+    aliases = Column(JSONB, nullable=False, default=list)
+    description = Column(Text, nullable=False, default='')
+    __table_args__ = (UniqueConstraint('course_id', 'name'),)
+
+class MessageKnowledgePoint(Base):
+    __tablename__ = 'message_knowledge_points'
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), primary_key=True)
+    knowledge_point_id = Column(Integer, ForeignKey('knowledge_points.id', ondelete='RESTRICT'), primary_key=True)
+    source = Column(String(16), nullable=False)
+    __table_args__ = (CheckConstraint("source IN ('ai','manual')"), Index('ix_message_kp', 'knowledge_point_id', 'message_id'))
+
+class MessageReference(Base):
+    __tablename__ = 'message_references'
+    answer_message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), primary_key=True)
+    source_message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), primary_key=True)
+    __table_args__ = (CheckConstraint('answer_message_id <> source_message_id'),)
+
+class QuestionBank(Base):
+    __tablename__ = 'question_banks'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
+    name = Column(String(160), nullable=False)
+    source_filename = Column(String(255), nullable=False)
+    import_request_id = Column(String(80))
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (UniqueConstraint('user_id', 'import_request_id'), Index('ix_bank_owner', 'user_id', 'course_id'))
+
+class Question(Base):
+    __tablename__ = 'questions'
+    id = Column(Integer, primary_key=True)
+    bank_id = Column(Integer, ForeignKey('question_banks.id', ondelete='CASCADE'), nullable=False)
+    question_type = Column(String(24), nullable=False)
+    stem = Column(Text, nullable=False)
+    options = Column(JSONB)
+    answer = Column(Text)
+    explanation = Column(Text)
+    __table_args__ = (CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer')"), Index('ix_question_type', 'bank_id', 'question_type'))
+
+class QuestionKnowledgePoint(Base):
+    __tablename__ = 'question_knowledge_points'
+    question_id = Column(Integer, ForeignKey('questions.id', ondelete='CASCADE'), primary_key=True)
+    knowledge_point_id = Column(Integer, ForeignKey('knowledge_points.id', ondelete='RESTRICT'), primary_key=True)
+    source = Column(String(16), nullable=False, default='upload')
+    __table_args__ = (CheckConstraint("source IN ('upload','manual')"), Index('ix_question_kp', 'knowledge_point_id', 'question_id'))
+
+class AnswerAttempt(Base):
+    __tablename__ = 'answer_attempts'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
+    question_id = Column(Integer, ForeignKey('questions.id', ondelete='RESTRICT'), nullable=False)
+    submitted_answer = Column(Text, nullable=False)
+    is_correct = Column(Boolean, nullable=True)
+    request_id = Column(String(80), nullable=False)
+    answered_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (UniqueConstraint('user_id', 'request_id'), Index('ix_attempt_history', 'user_id', 'question_id', 'answered_at'))
+
+class Material(Base):
+    __tablename__ = 'materials'
+    id = Column(Integer, primary_key=True)
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False, index=True)
+    filename = Column(String(255), nullable=False)
+    storage_key = Column(String(80), nullable=False, unique=True)
+    checksum = Column(String(64), nullable=False)
+    size = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (UniqueConstraint('course_id', 'checksum'),)
+
+class MaterialChunk(Base):
+    __tablename__ = 'material_chunks'
+    id = Column(Integer, primary_key=True)
+    material_id = Column(Integer, ForeignKey('materials.id', ondelete='CASCADE'), nullable=False, index=True)
+    position = Column(Integer, nullable=False)
+    location = Column(String(120), nullable=False)
+    content = Column(Text, nullable=False)
+    __table_args__ = (UniqueConstraint('material_id', 'position'),)
+
+class StudyTask(Base):
+    __tablename__ = 'study_tasks'
+    id = Column(Integer, primary_key=True)
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False, index=True)
+    material_id = Column(Integer, ForeignKey('materials.id', ondelete='RESTRICT'))
+    kind = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, default='pending')
+    request_id = Column(String(80), nullable=False)
+    parameters = Column(JSONB, nullable=False, default=dict)
+    result = Column(JSONB, nullable=False, default=dict)
+    progress = Column(Integer, nullable=False, default=0)
+    token = Column(String(64))
+    error = Column(Text)
+    mode = Column(String(16), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
+    __table_args__ = (UniqueConstraint('course_id', 'request_id'),
+        CheckConstraint("kind IN ('material','memory','quiz')"),
+        CheckConstraint("status IN ('pending','running','success','failed')"),)
+
+class KnowledgeEvidence(Base):
+    __tablename__ = 'knowledge_evidence'
+    id = Column(Integer, primary_key=True)
+    knowledge_point_id = Column(Integer, ForeignKey('knowledge_points.id', ondelete='RESTRICT'), nullable=False, index=True)
+    task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='RESTRICT'), nullable=False, index=True)
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='SET NULL'))
+    chunk_id = Column(Integer, ForeignKey('material_chunks.id', ondelete='RESTRICT'))
+    source_snapshot = Column(Text, nullable=False)
+    keywords = Column(JSONB, nullable=False, default=list)
+
+class AssessmentQuestion(Base):
+    __tablename__ = 'assessment_questions'
+    id = Column(Integer, primary_key=True)
+    task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='RESTRICT'), nullable=False, index=True)
+    position = Column(Integer, nullable=False)
+    question_type = Column(String(24), nullable=False)
+    stem = Column(Text, nullable=False)
+    options = Column(JSONB)
+    answer = Column(Text, nullable=False)
+    explanation = Column(Text, nullable=False)
+    knowledge_points = Column(JSONB, nullable=False, default=list)
+    sources = Column(JSONB, nullable=False, default=list)
+    __table_args__ = (UniqueConstraint('task_id', 'position'),
+        CheckConstraint("question_type IN ('single_choice','true_false','short_answer')"),)
+
+class AssessmentAttempt(Base):
+    __tablename__ = 'assessment_attempts'
+    id = Column(Integer, primary_key=True)
+    question_id = Column(Integer, ForeignKey('assessment_questions.id', ondelete='RESTRICT'), nullable=False, index=True)
+    submitted_answer = Column(Text, nullable=False)
+    is_correct = Column(Boolean)
+    request_id = Column(String(80), nullable=False)
+    answered_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (UniqueConstraint('question_id', 'request_id'),)

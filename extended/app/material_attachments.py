@@ -1,0 +1,141 @@
+"""Private original attachments, stored only in the managed material cache."""
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+
+from fastapi import HTTPException
+
+
+MAX_ATTACHMENT_BYTES = int(os.getenv('MATERIAL_ATTACHMENT_MAX_BYTES', str(250 * 1024 * 1024)))
+if MAX_ATTACHMENT_BYTES < 1:
+    raise RuntimeError('Material attachment limit must be positive')
+EXTENSIONS = {'.pdf', '.ppt', '.pptx', '.doc', '.docx', '.txt', '.md'}
+ATTACHMENT_NOTICE = '仅保存原文件附件，未提取正文、未进行 AI 整理，不参与课程问答和出题。'
+MIME_TYPES = {
+    '.pdf': 'application/pdf',
+    '.ppt': 'application/vnd.ms-powerpoint',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.txt': 'text/plain',
+    '.md': 'text/markdown',
+}
+
+
+def valid_filename(filename):
+    return (isinstance(filename, str) and 0 < len(filename) <= 255
+            and '/' not in filename and '\\' not in filename
+            and not any(ord(char) < 32 for char in filename)
+            and Path(filename).suffix.lower() in EXTENSIONS)
+
+
+def managed_path(storage_key):
+    """Never follow metadata to a source path or outside the managed cache."""
+    from .study import FILES
+    if not isinstance(storage_key, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,119}', storage_key):
+        raise ValueError('附件缓存标识不正确')
+    root = FILES.resolve()
+    path = (root / storage_key).resolve()
+    if path.parent != root:
+        raise ValueError('附件缓存路径不正确')
+    return path
+
+
+def attachment_metadata(value):
+    if not isinstance(value, dict) or not valid_filename(value.get('filename')):
+        raise ValueError('附件文件名不正确')
+    checksum, size = value.get('sha256'), value.get('size')
+    if not isinstance(checksum, str) or not re.fullmatch(r'[a-f0-9]{64}', checksum):
+        raise ValueError('附件校验值不正确')
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        raise ValueError('附件大小不正确')
+    managed_path(value.get('storage_key'))
+    return {key: value[key] for key in ('filename', 'storage_key', 'sha256', 'size')}
+
+
+def load_manifest(path):
+    """A missing optional manifest preserves the earlier text-only library."""
+    if not path.is_file():
+        return {'sources': [], 'attachments': []}
+    data = json.loads(path.read_text(encoding='utf-8-sig'))
+    if data.get('schema_version') != 1:
+        raise ValueError('预置附件目录格式不正确')
+    result = {}
+    ids = set()
+    for group in ('sources', 'attachments'):
+        items = data.get(group, [])
+        if not isinstance(items, list) or len(items) > 200:
+            raise ValueError('预置附件目录数量不正确')
+        result[group] = []
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get('source_id'), str) or not item['source_id']:
+                raise ValueError('预置附件缺少来源标识')
+            if item['source_id'] in ids:
+                raise ValueError('预置附件来源重复')
+            ids.add(item['source_id'])
+            clean = attachment_metadata(item)
+            clean['source_id'] = item['source_id']
+            if group == 'attachments':
+                if not isinstance(item.get('title'), str) or not item['title'].strip():
+                    raise ValueError('预置附件缺少标题')
+                clean['title'] = item['title']
+                clean['notice'] = item.get('notice') or ATTACHMENT_NOTICE
+            result[group].append(clean)
+    return result
+
+
+def original_metadata(material, parameters):
+    try:
+        if 'original_attachment' in parameters:
+            return attachment_metadata(parameters['original_attachment'])
+        if parameters.get('builtin'):
+            return None
+        return attachment_metadata({'filename': material.filename, 'storage_key': material.storage_key,
+                                    'sha256': material.checksum, 'size': material.size})
+    except (ValueError, OSError, RuntimeError):
+        return None
+
+
+def available_path(metadata):
+    if metadata is None:
+        return None
+    try:
+        path = managed_path(metadata['storage_key'])
+        if path.is_file() and path.stat().st_size == metadata['size']:
+            return path
+    except (ValueError, OSError, RuntimeError):
+        pass
+    return None
+
+
+def original_descriptor(material, parameters):
+    metadata = original_metadata(material, parameters)
+    if metadata is None:
+        return None
+    url = f'/api/v1/materials/{material.id}/original'
+    return {'filename': metadata['filename'], 'size': metadata['size'],
+            'available': available_path(metadata) is not None, 'download_url': url,
+            'preview_url': url + '?inline=true' if Path(metadata['filename']).suffix.lower() == '.pdf' else None}
+
+
+async def save_upload(file, path, limit):
+    """Hash while writing bounded blocks; large scanned PDFs stay off the heap."""
+    checksum, size = hashlib.sha256(), 0
+    try:
+        with path.open('xb') as output:
+            while block := await file.read(1024 * 1024):
+                size += len(block)
+                if size > limit:
+                    raise HTTPException(413, f'文件不能超过 {limit / 1024 / 1024:g} MB，请拆分上传')
+                checksum.update(block)
+                output.write(block)
+        if not size:
+            raise HTTPException(422, '文件为空')
+        return checksum.hexdigest(), size
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
