@@ -1,0 +1,16 @@
+{
+  "original_project_files_changed": [],
+  "original_database_rows_preserved": true,
+  "source_records": 28,
+  "source_numbered_entries": 119,
+  "adopted_entries": 27,
+  "deferred_entries": 92,
+  "new_banks": [
+    4,
+    5
+  ],
+  "new_questions": 28,
+  "new_knowledge_points": 12,
+  "acceptance_attempt": 10,
+  "grading_null_expected": true
+}

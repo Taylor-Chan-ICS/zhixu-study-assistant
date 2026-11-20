@@ -1,0 +1,127 @@
+[
+  {
+    "question_type": "single_choice",
+    "stem": "以下哪项属于事务的 ACID 特性？",
+    "options": {
+      "A": "原子性",
+      "B": "任意性",
+      "C": "重复性",
+      "D": "可见性"
+    },
+    "answer": "A",
+    "explanation": "ACID 包含原子性、一致性、隔离性、持久性。",
+    "knowledge_points": [
+      "事务",
+      "原子性"
+    ]
+  },
+  {
+    "question_type": "multiple_choice",
+    "stem": "以下哪些可由数据库约束直接表达？",
+    "options": {
+      "A": "主键唯一",
+      "B": "外键引用有效",
+      "C": "任意业务规则",
+      "D": "字段非空"
+    },
+    "answer": "A,B,D",
+    "explanation": "主键、外键和 NOT NULL 是常见完整性约束，任意业务规则未必能直接表达。",
+    "knowledge_points": [
+      "完整性约束"
+    ]
+  },
+  {
+    "question_type": "true_false",
+    "stem": "普通 B-tree 索引一定能加速任意子串匹配。",
+    "answer": "错误",
+    "explanation": "任意子串匹配通常不能直接利用普通 B-tree 范围定位。",
+    "knowledge_points": [
+      "索引"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "解释第三范式，并给出一个需要拆表的例子。",
+    "answer": "对非平凡函数依赖 X → A，X 为超键或 A 为主属性。学生(学号,系号,系主任)存在不符合条件的传递依赖，可分解为学生与系。",
+    "explanation": "判断范式须以明确的函数依赖和候选键为前提。",
+    "knowledge_points": [
+      "第三范式",
+      "函数依赖"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "什么是候选键？",
+    "answer": "能够唯一标识元组且不包含多余属性的属性集合。",
+    "explanation": "候选键满足唯一性与最小性。",
+    "knowledge_points": [
+      "候选键"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "如何用 JOIN 关联学生表与院系表？",
+    "answer": "SELECT s.name, d.name FROM students s JOIN departments d ON s.department_id = d.id;",
+    "explanation": "ON 中明确关联条件。",
+    "knowledge_points": [
+      "连接查询"
+    ]
+  },
+  {
+    "question_type": "true_false",
+    "stem": "尚未评分的作答应自动计为错误。",
+    "answer": "错误",
+    "explanation": "NULL 表示未知或未评分，不能当作 false。",
+    "knowledge_points": [
+      "完整性约束"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "举例解释事务的原子性。",
+    "answer": "转账的扣款与入账应全部成功或全部撤销。",
+    "explanation": "不能只完成一半。",
+    "knowledge_points": [
+      "事务",
+      "原子性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "说明 GROUP BY 与聚合函数的配合方式。",
+    "answer": "GROUP BY 按指定列分组，COUNT、SUM 等对各组进行聚合。",
+    "explanation": "可用 HAVING 过滤聚合后的分组。",
+    "knowledge_points": [
+      "分组查询",
+      "聚合函数"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "隔离性主要解决什么问题？",
+    "answer": "控制并发事务相互影响，防止不符合所需隔离级别的读写异常。",
+    "explanation": "不同隔离级别提供不同保证。",
+    "knowledge_points": [
+      "隔离性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "对比脏读与不可重复读。",
+    "answer": "脏读读到未提交数据；不可重复读是在同一事务中重复读取同一行而结果发生变化。",
+    "explanation": "应结合数据库及隔离级别讨论。",
+    "knowledge_points": [
+      "脏读",
+      "不可重复读"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "自行设计一个包含幻读现象的并发时间线。",
+    "answer": null,
+    "explanation": null,
+    "knowledge_points": [
+      "幻读"
+    ]
+  }
+]

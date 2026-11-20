@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="1280" viewBox="0 0 2200 1280">
+<rect width="100%" height="100%" fill="white"/>
+<text x="1100" y="44" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="36">图 4　AI 考察与历次作答</text>
+<text x="1100" y="94" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="23">考察题归属种类为 quiz 的学习任务；答案在提交作答后由接口返回。</text>
+<line x1="276.0" y1="316.0" x2="199.99200898105835" y2="208.32201272316598" stroke="black" stroke-width="1.5"/>
+<line x1="324.0" y1="316.0" x2="400.00799101894165" y2="208.32201272316598" stroke="black" stroke-width="1.5"/>
+<line x1="956.0" y1="316.0" x2="814.8025141827047" y2="206.89285186845362" stroke="black" stroke-width="1.5"/>
+<line x1="1000.0" y1="316.0" x2="1000.0" y2="209.0" stroke="black" stroke-width="1.5"/>
+<line x1="1044.0" y1="316.0" x2="1185.1974858172953" y2="206.89285186845362" stroke="black" stroke-width="1.5"/>
+<line x1="1656.0" y1="316.0" x2="1514.8025141827047" y2="206.89285186845362" stroke="black" stroke-width="1.5"/>
+<line x1="1700.0" y1="316.0" x2="1700.0" y2="209.0" stroke="black" stroke-width="1.5"/>
+<line x1="1744.0" y1="316.0" x2="1885.1974858172953" y2="206.89285186845362" stroke="black" stroke-width="1.5"/>
+<line x1="1649.8947368421052" y1="384.0" x2="1458.8328520566902" y2="513.6491361043887" stroke="black" stroke-width="1.5"/>
+<line x1="1750.1052631578948" y1="384.0" x2="1941.1671479433098" y2="513.6491361043887" stroke="black" stroke-width="1.5"/>
+<line x1="1660.6315789473683" y1="934.0" x2="1511.583285692955" y2="1062.723525992448" stroke="black" stroke-width="1.5"/>
+<line x1="1700.0" y1="934.0" x2="1700.0" y2="1061.0" stroke="black" stroke-width="1.5"/>
+<line x1="1739.3684210526317" y1="934.0" x2="1888.416714307045" y2="1062.723525992448" stroke="black" stroke-width="1.5"/>
+<line x1="392.0" y1="350.0" x2="592.0" y2="350.0" stroke="black" stroke-width="1.5"/>
+<text x="423.0" y="369.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="708.0" y1="350.0" x2="908.0" y2="350.0" stroke="black" stroke-width="1.5"/>
+<text x="877.0" y="331.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="1092.0" y1="350.0" x2="1292.0" y2="350.0" stroke="black" stroke-width="1.5"/>
+<text x="1123.0" y="369.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="1408.0" y1="350.0" x2="1608.0" y2="350.0" stroke="black" stroke-width="1.5"/>
+<text x="1577.0" y="331.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="1700.0" y1="384.0" x2="1700.0" y2="586.0" stroke="black" stroke-width="1.5"/>
+<text x="1681.0" y="415.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="1700.0" y1="664.0" x2="1700.0" y2="866.0" stroke="black" stroke-width="1.5"/>
+<text x="1719.0" y="835.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<rect x="208.0" y="316.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="300" y="350" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">课程</text>
+<rect x="908.0" y="316.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1000" y="350" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">学习任务</text>
+<rect x="1608.0" y="316.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="350" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">考察题</text>
+<rect x="1608.0" y="866.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="900" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">考察作答</text>
+<ellipse cx="180" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="180" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">课程编号</text>
+<ellipse cx="420" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="420" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">课程名称</text>
+<ellipse cx="780" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="780" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">任务编号</text>
+<ellipse cx="1000" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1000" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">任务种类</text>
+<ellipse cx="1220" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1220" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">状态</text>
+<ellipse cx="1480" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1480" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">考察题编号</text>
+<ellipse cx="1700" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题干</text>
+<ellipse cx="1920" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1920" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题型</text>
+<ellipse cx="1420" cy="540" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1420" y="540" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">参考答案</text>
+<ellipse cx="1980" cy="540" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1980" y="540" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">来源快照</text>
+<ellipse cx="1480" cy="1090" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1480" y="1090" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">作答编号</text>
+<ellipse cx="1700" cy="1090" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="1090" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">提交答案</text>
+<ellipse cx="1920" cy="1090" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1920" y="1090" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">判定结果</text>
+<polygon points="592.0,350 650,311.0 708.0,350 650,389.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="650" y="350" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">创建</text>
+<polygon points="1292.0,350 1350,311.0 1408.0,350 1350,389.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1350" y="350" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">生成</text>
+<polygon points="1642.0,625 1700,586.0 1758.0,625 1700,664.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="625" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">对应</text>
+<text x="1100" y="1188" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="23">知识点名称与来源 JSONB 是生成时快照；实体关系、完整属性和实现取舍见数据库设计文档。</text>
+<text x="1100" y="1222" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="23">同一题允许多次作答；简答判定结果可空。用户归属通过任务所属课程推导。</text>
+</svg>

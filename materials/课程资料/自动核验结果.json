@@ -1,0 +1,322 @@
+{
+  "structure": [
+    {
+      "filename": "数据库第6版_01至06章_核验题库.json",
+      "count": 17,
+      "bytes": 9958,
+      "sha256": "f1fdd9643166be7f3b9cbafe6ccc3ff2cefabedf5407badbdea662d3d1e692b0",
+      "project_parser_errors": []
+    },
+    {
+      "filename": "数据库第6版_07至12章_核验题库.json",
+      "count": 11,
+      "bytes": 7806,
+      "sha256": "2a7996f4a67b9a32809a4be1e8fe555793915350bd1fb04d2e3c0bc5995b8e6b",
+      "project_parser_errors": []
+    }
+  ],
+  "sql": [
+    {
+      "question": "01至06章#5",
+      "result": [
+        [
+          "S1"
+        ],
+        [
+          "S3"
+        ]
+      ],
+      "case": "多零件重复、非目标工程、多个供应商"
+    },
+    {
+      "question": "01至06章#6",
+      "result": [
+        [
+          "P1",
+          "蓝"
+        ],
+        [
+          "P2",
+          "绿"
+        ],
+        [
+          "P3",
+          "蓝"
+        ],
+        [
+          "P4",
+          null
+        ]
+      ],
+      "case": "红色两行修改，绿色与 NULL 保持"
+    },
+    {
+      "question": "01至06章#7",
+      "result": [
+        [
+          "S2",
+          "P4",
+          "J6",
+          200
+        ]
+      ],
+      "case": "逐列核对 SNO/PNO/JNO/QTY"
+    },
+    {
+      "question": "01至06章#9",
+      "three_valued_logic": [
+        [
+          "TRUE",
+          "TRUE",
+          true,
+          true
+        ],
+        [
+          "TRUE",
+          "FALSE",
+          false,
+          true
+        ],
+        [
+          "TRUE",
+          "NULL",
+          null,
+          true
+        ],
+        [
+          "FALSE",
+          "TRUE",
+          false,
+          true
+        ],
+        [
+          "FALSE",
+          "FALSE",
+          false,
+          false
+        ],
+        [
+          "FALSE",
+          "NULL",
+          false,
+          null
+        ],
+        [
+          "NULL",
+          "TRUE",
+          null,
+          true
+        ],
+        [
+          "NULL",
+          "FALSE",
+          false,
+          null
+        ],
+        [
+          "NULL",
+          "NULL",
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "question": "07至12章#3",
+      "result": [
+        [
+          "DM",
+          "离散数学"
+        ],
+        [
+          "DS",
+          "数据结构"
+        ],
+        [
+          "PR",
+          "程序设计"
+        ]
+      ],
+      "case": "多直接先修、两条路径共享间接先修"
+    },
+    {
+      "question": "07至12章#3",
+      "additional_cases": "空先修集、三级先修链均通过"
+    }
+  ],
+  "dependencies": {
+    "6.4": {
+      "keys": [
+        "ABE",
+        "ADE",
+        "ACE"
+      ],
+      "prime": "ABCDE",
+      "closures": {
+        "": "",
+        "A": "A",
+        "B": "BD",
+        "C": "C",
+        "D": "D",
+        "E": "E",
+        "AB": "ABD",
+        "AC": "AC",
+        "AD": "AD",
+        "AE": "AE",
+        "BC": "BCD",
+        "BD": "BD",
+        "BE": "BCDE",
+        "CD": "CD",
+        "CE": "BCDE",
+        "DE": "BCDE",
+        "ABC": "ABCD",
+        "ABD": "ABD",
+        "ABE": "ABCDE",
+        "ACD": "ACD",
+        "ACE": "ABCDE",
+        "ADE": "ABCDE",
+        "BCD": "BCD",
+        "BCE": "BCDE",
+        "BDE": "BCDE",
+        "CDE": "BCDE",
+        "ABCD": "ABCD",
+        "ABCE": "ABCDE",
+        "ABDE": "ABCDE",
+        "ACDE": "ABCDE",
+        "BCDE": "BCDE",
+        "ABCDE": "ABCDE"
+      },
+      "in_3NF": true,
+      "in_BCNF": false,
+      "violations_3NF": [],
+      "violations_BCNF": [
+        "ABC→D",
+        "AB→D",
+        "BCE→D",
+        "BC→D",
+        "BDE→C",
+        "BE→C",
+        "BE→D",
+        "B→D",
+        "CDE→B",
+        "CE→B",
+        "CE→D",
+        "DE→B",
+        "DE→C"
+      ]
+    },
+    "6.6": {
+      "keys": [
+        "ACE",
+        "BCE",
+        "CDE"
+      ],
+      "prime": "ABCDE",
+      "closures": {
+        "": "",
+        "A": "AB",
+        "B": "B",
+        "C": "C",
+        "D": "D",
+        "E": "E",
+        "AB": "AB",
+        "AC": "ABCD",
+        "AD": "ABD",
+        "AE": "ABE",
+        "BC": "BCD",
+        "BD": "BD",
+        "BE": "BE",
+        "CD": "CD",
+        "CE": "CE",
+        "DE": "ABDE",
+        "ABC": "ABCD",
+        "ABD": "ABD",
+        "ABE": "ABE",
+        "ACD": "ABCD",
+        "ACE": "ABCDE",
+        "ADE": "ABDE",
+        "BCD": "BCD",
+        "BCE": "ABCDE",
+        "BDE": "ABDE",
+        "CDE": "ABCDE",
+        "ABCD": "ABCD",
+        "ABCE": "ABCDE",
+        "ABDE": "ABDE",
+        "ACDE": "ABCDE",
+        "BCDE": "ABCDE",
+        "ABCDE": "ABCDE"
+      },
+      "in_3NF": true,
+      "in_BCNF": false,
+      "violations_3NF": [],
+      "violations_BCNF": [
+        "ABC→D",
+        "ACD→B",
+        "AC→B",
+        "AC→D",
+        "ADE→B",
+        "AD→B",
+        "AE→B",
+        "A→B",
+        "BC→D",
+        "BDE→A",
+        "DE→A",
+        "DE→B"
+      ]
+    },
+    "6.7_counterexample": {
+      "keys": [
+        "A"
+      ],
+      "prime": "A",
+      "closures": {
+        "": "",
+        "A": "ABC",
+        "B": "BC",
+        "C": "C",
+        "AB": "ABC",
+        "AC": "ABC",
+        "BC": "BC",
+        "ABC": "ABC"
+      },
+      "in_3NF": false,
+      "in_BCNF": false,
+      "violations_3NF": [
+        "B→C"
+      ],
+      "violations_BCNF": [
+        "B→C"
+      ]
+    },
+    "6.8_counterexample": {
+      "keys": [
+        "AB",
+        "AC"
+      ],
+      "prime": "ABC",
+      "closures": {
+        "": "",
+        "A": "A",
+        "B": "B",
+        "C": "BC",
+        "AB": "ABC",
+        "AC": "ABC",
+        "BC": "BC",
+        "ABC": "ABC"
+      },
+      "in_3NF": true,
+      "in_BCNF": false,
+      "violations_3NF": [],
+      "violations_BCNF": [
+        "C→B"
+      ]
+    }
+  },
+  "duplicate_review": {
+    "exact_duplicates": 0,
+    "existing_questions_checked": 36,
+    "semantic_review": "人工逐题比较题目目标；复合 ACID 题与原有单问原子性、隔离性题有知识重叠，但无同一完整任务的重复。"
+  },
+  "postgres_version": "PostgreSQL 17.11 (Homebrew) on aarch64-apple-darwin24.6.0, compiled by Apple clang version 17.0.0 (clang-1700.6.4.2), 64-bit",
+  "status": "passed"
+}

@@ -1,0 +1,120 @@
+chapter,original_question_no,source_url,decision,reason
+1,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,本批优先覆盖模型与独立性，基本术语暂未选入
+1,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,部分或全部采纳,上传第1库#1：原8，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+1,9,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,10,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,11,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,12,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,术语与本批关系模型题有重叠；网页对码的定义欠最小性
+1,13,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,原答案将缺点误标为优点，效率结论过于笼统
+1,14,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+1,15,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,部分或全部采纳,上传第1库#2：原15，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+1,16,https://hiki-nazimis-organization.gitbook.io/database6th/di-yi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+2,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+2,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+2,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,暂缓,原答案候选码定义缺少最小性，外码定义限制过强；术语组合题暂不改写
+2,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,部分或全部采纳,上传第1库#3：原4，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+2,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,暂缓,外码可空的结论过度依赖是否主属性，缺少具体约束和 SQL 语义边界
+2,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,暂缓,依赖未提供的 SPJ 教材数据，部分公式错误；仅在第3章抽取自足 SQL 子问
+2,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,部分或全部采纳,上传第1库#4：原7，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+2,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-er-zhang.md,暂缓,基础运算表述可核验，但本批数量受限，未扩写全部等价公式
+3,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+3,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,暂缓,DROP 依赖及 CASCADE 行为具有 DBMS 差异，网页结论过强
+3,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,暂缓,所谓待转换的查询表达式已被 SQL 替代，原任务条件丢失
+3,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,部分或全部采纳,上传第1库#5：原4(1)，将 DIST 修正为 DISTINCT，将中文引号修正为 ASCII 单引号；补足自足表结构。
+3,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,部分或全部采纳,上传第1库#6：原5(8)，修正中文引号；补足类型和主键。标签改用新增 SQL 数据更新，避免误贴查询标签。；上传第1库#7：原5(11)，原网页 VALUES 按元组叙述直接插入导致 PNO/JNO 对调；修正列值顺序、中文括号和引号。
+3,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,部分或全部采纳,上传第1库#8：原6，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+3,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,暂缓,与基本表/视图题知识重叠，首批不重复采纳
+3,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,暂缓,原答案对表达式视图可更新性作绝对判断，存在 DBMS/触发器差异
+3,9,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,暂缓,三建工程依赖关系与原数据不全；SQL 含 DIST 错字
+3,10,https://hiki-nazimis-organization.gitbook.io/database6th/di-san-zhang.md,部分或全部采纳,上传第1库#9：原10，重写原网页错误真值表；明确 NULL 不等于空字符串。
+4,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+4,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+4,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+4,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,部分或全部采纳,上传第1库#10：原4，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+4,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,授权语句含点号、引号及角色授权选项错误；首批不新增授权执行题
+4,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,多处权限与题意不符、非标准语法及缺少可执行安全模型
+4,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,依赖第6题，REVOKE 与原授予行为不一致
+4,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+4,9,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,暂缓,强制访问策略示例需明确采用哪种安全模型，暂不推广为通用 DBMS 规则
+4,10,https://hiki-nazimis-organization.gitbook.io/database6th/di-si-zhang.md,部分或全部采纳,上传第1库#11：原10，修正审计无条件记录全部操作的绝对化表述；答案、解析由整理者补充。
+5,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+5,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,部分或全部采纳,上传第1库#12：原2，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+5,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+5,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,部分或全部采纳,上传第1库#13：原4，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+5,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,暂缓,依赖教材表155，原答案对参照完整性表述不精确
+5,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,暂缓,混用 SQL 方言，DATE 拼写和建表顺序错误，年龄约束缺少时间语义
+5,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,暂缓,概念可核验，与本批完整性控制功能题重叠
+5,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-wu-zhang.md,暂缓,断言语法和表定义错误；PostgreSQL 不支持 CREATE ASSERTION，暂不改换题目目标
+6,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,暂缓,大段定义公式乱码，传递依赖与范式定义需逐项重写；不整体导入
+6,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,暂缓,答案未完成函数依赖集与依赖类型分析，实体约束仍需逐项明确
+6,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,暂缓,原网页没有证明；本批优先保留候选键与范式核验
+6,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,部分或全部采纳,上传第1库#14：原4，网页缺答案；整理者补充完整闭包推导与枚举验证。
+6,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,暂缓,原网页缺答案；本批不扩展多值依赖题
+6,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,部分或全部采纳,上传第1库#15：原6(2)(3)，补足网页未明确给出的“不属于 BCNF”结论及闭包过程。
+6,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,部分或全部采纳,上传第1库#16：原7(1)，纠正原网页将该结论判为正确的错误；补充自构反例。
+6,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,部分或全部采纳,上传第1库#17：原8(1)，网页只有待证明命题；整理者补充证明与反例。
+6,9,https://hiki-nazimis-organization.gitbook.io/database6th/di-liu-zhang.md,暂缓,原答案对无损连接概念的解释错误，且引用纸书定义6.18全文缺失
+7,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,部分或全部采纳,上传第2库#1：原1，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+7,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+7,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+7,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+7,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,缺答案；概念模型在本批设计流程中仅作阶段介绍
+7,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,术语题与第1、2章主题重叠
+7,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,开放 E-R 建模题缺原参考图，语义约束需明确后再建模
+7,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,开放 E-R 建模题缺参考图，存储联系语义存在多种解释
+7,9,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,题干截断，仅有开头
+7,10,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,没有答案，本批优先选择完整设计过程
+7,11,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,依赖第7、8题 E-R 结果，原关系转换存在待核查联系
+7,12,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,依赖第7题设计；“唯一决定因素即BCNF且无异常”缺依据
+7,13,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,部分或全部采纳,上传第2库#2：原13，纠正原网页把“提高查询效率”列为无条件收益的表述。
+7,14,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,答案写成整个数据库设计流程，与物理设计题干不匹配
+7,15,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+7,16,https://hiki-nazimis-organization.gitbook.io/database6th/di-qi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+8,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-ba-zhang.md,部分或全部采纳,上传第2库#3：原1，原题缺表结构、数据和答案；保留递归查询任务，显式补充自构数据，不冒充教材原题全文。
+8,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-ba-zhang.md,暂缓,缺表结构、分数分段边界及等级阈值，且无答案
+8,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-ba-zhang.md,暂缓,缺异构数据源和产品关系定义，引用的产品题信息不完整，无法独立验收
+9,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-jiu-zhang.md,暂缓,仅有题干，文件策略需明确操作系统与缓冲前提
+9,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-jiu-zhang.md,暂缓,缺 Course 的字段类型及长度，无法算字节数
+9,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-jiu-zhang.md,部分或全部采纳,上传第2库#4：原3，原网页无答案；整理者补充，按基本存储模型核验。
+9,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-jiu-zhang.md,部分或全部采纳,上传第2库#5：原4，原网页无答案；整理者补充；以 PostgreSQL 17 官方索引及 EXPLAIN 文档交叉核验。
+9,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-jiu-zhang.md,暂缓,仅有题干，稀疏索引前提及比较范围需明确
+9,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-jiu-zhang.md,暂缓,依赖图9.12、9.13、9.14、9.20、9.23，且查询条件未列出
+10,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-zhang.md,部分或全部采纳,上传第2库#6：原1，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+10,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-zhang.md,暂缓,操作列表及属性丢失，索引层数和排序成本缺前提，答案数式异常
+10,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-zhang.md,暂缓,"SQL 有 Coures/Student,Sno 错字，学生课程模式与“信息系”含义不完整"
+10,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-zhang.md,暂缓,可选路径受数据分布影响，不能据索引存在断言最优；暂不构造统计数据
+10,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-zhang.md,暂缓,依赖第4题并要求语法树图，原网页缺答案
+10,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-zhang.md,部分或全部采纳,上传第2库#7：原6，修正原网页乱码；整理者补充语义等价前提，避免无条件下推。
+10,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-zhang.md,暂缓,首批覆盖与数量取舍；未进入最终答案核验，不表示题目有错误
+11,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,部分或全部采纳,上传第2库#8：原1，修正 OCR 错字，并补充持久性的故障模型条件。
+11,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,与本批原子性恢复题重复度较高，首批不收
+11,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,部分或全部采纳,上传第2库#9：原3，将“先写日志”精确为日志先持久化，避免误解为任何内存修改都必须等待磁盘。
+11,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,依赖缺失日志图，无法核对 UNDO/REDO
+11,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,依赖表11.2，变量乱码且答案缺第6项
+11,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,恢复策略需明确缓冲策略、备份及日志边界，首批不扩展
+11,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,检查点记录具体字段依恢复算法不同，暂不当作通用结论
+11,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,要求举例但网页未提供例子；减少与恢复题重叠
+11,9,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,算法步骤缺新事务加入 UNDO-LIST 的分支，检查点模型需限定
+11,10,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-yi-zhang.md,暂缓,镜像读写一致性与故障切换需产品条件，网页“不会等待”结论不可靠
+12,1,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,部分或全部采纳,上传第2库#10：原1，保留原题考查目标；参考答案经整理者重新表述，解析为整理者补充。
+12,2,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,部分或全部采纳,上传第2库#11：原2，修正原网页将写盘和撤销当作脏读必要条件的问题；补充实现差异。
+12,3,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,4,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,5,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,6,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,7,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,8,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,9,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,10,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,11,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,12,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,13,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,14,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,15,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案
+12,16,https://hiki-nazimis-organization.gitbook.io/database6th/di-shi-er-zhang.md,暂缓,仅编号占位，无题干答案

@@ -1,0 +1,196 @@
+{
+  "scope": "根目录四份官方实验说明及s-c-sc.sql模式；仅作知识资料读取，不执行文档步骤。",
+  "source_count": 5,
+  "part_count": 8,
+  "text_characters": 13977,
+  "sources": [
+    {
+      "source_id": "lab-02",
+      "path": "D:\\大三上\\数据库系统概论\\实验二  DBMS软件安装及数据定义、修改、导入.docx",
+      "sha256": "d8adbd669fce8998cd20b009b783b908ea7d486c81c81dcfacefd7623fc7121f",
+      "paragraph_count": 178,
+      "table_count": 2,
+      "embedded_image_count": 0,
+      "part_count": 4,
+      "text_characters": 9716,
+      "redacted_blocks": 0,
+      "excluded_blocks": [
+        {
+          "location": "第42段",
+          "reason": "实验报告填写模板"
+        },
+        {
+          "location": "第2表",
+          "reason": "实验报告填写模板"
+        }
+      ],
+      "limitations": [
+        "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+        "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+        "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。"
+      ]
+    },
+    {
+      "source_id": "lab-03",
+      "path": "D:\\大三上\\数据库系统概论\\实验三 SQL-查询.docx",
+      "sha256": "1e13bb7741882f8b9120039469410c2b8308512e54a3a79f0133267a1639a622",
+      "paragraph_count": 44,
+      "table_count": 1,
+      "embedded_image_count": 0,
+      "part_count": 1,
+      "text_characters": 1247,
+      "redacted_blocks": 0,
+      "excluded_blocks": [
+        {
+          "location": "第32段",
+          "reason": "实验报告填写模板"
+        },
+        {
+          "location": "第1表",
+          "reason": "实验报告填写模板"
+        }
+      ],
+      "limitations": [
+        "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+        "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+        "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。"
+      ]
+    },
+    {
+      "source_id": "lab-04",
+      "path": "D:\\大三上\\数据库系统概论\\实验四 使用SQL实现数据增删改.docx",
+      "sha256": "2d0f8b94bb2b6cbd76bf80af2057c9d59843b43656ae9168434013fcc3a2ca98",
+      "paragraph_count": 43,
+      "table_count": 1,
+      "embedded_image_count": 0,
+      "part_count": 1,
+      "text_characters": 609,
+      "redacted_blocks": 0,
+      "excluded_blocks": [
+        {
+          "location": "第31段",
+          "reason": "实验报告填写模板"
+        },
+        {
+          "location": "第1表",
+          "reason": "实验报告填写模板"
+        }
+      ],
+      "limitations": [
+        "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+        "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+        "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。"
+      ]
+    },
+    {
+      "source_id": "lab-05",
+      "path": "D:\\大三上\\数据库系统概论\\实验五 数据库安全性与完整性.docx",
+      "sha256": "983f7d0fc80ae3202d31f4e9840602985cf6fc72075437c75ba81ac2fba41b07",
+      "paragraph_count": 57,
+      "table_count": 1,
+      "embedded_image_count": 0,
+      "part_count": 1,
+      "text_characters": 968,
+      "redacted_blocks": 0,
+      "excluded_blocks": [
+        {
+          "location": "第10段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第11段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第12段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第17段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第18段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第19段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第20段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第25段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第28段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第29段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第30段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第31段",
+          "reason": "权限传递图布局无法可靠转为文字"
+        },
+        {
+          "location": "第46段",
+          "reason": "实验报告填写模板"
+        },
+        {
+          "location": "第1表",
+          "reason": "实验报告填写模板"
+        }
+      ],
+      "limitations": [
+        "只读取文字和表格，未进行图片、嵌入对象或公式OCR；原文实验步骤仅作课程内容，未执行。",
+        "段落位置指word/document.xml中w:p元素顺序，含表格单元格；不是Word打印页码。",
+        "这是实验任务说明，不是已经完成并验证的SQL答案；DBMS语法和权限语义须按具体产品核验。",
+        "文件名为实验五，但正文首行写作“实验四 安全性和完整性实验”，保留原文并标记题头不一致。",
+        "第10—31段权限传递示意图的路径和箭头未转录，不能把残留字母顺序当作授权图。"
+      ]
+    },
+    {
+      "source_id": "schema-s-c-sc",
+      "path": "D:\\大三上\\数据库系统概论\\s-c-sc.sql",
+      "sha256": "b9e2360f307d8d0eb97fdea05c5a71677bf3067e4e37fdaacad868b1679e3f8e",
+      "line_count": 85,
+      "part_count": 1,
+      "text_characters": 1437,
+      "excluded_insert_sections": 3,
+      "reason": "样例数据含姓名、学号、出生日期、成绩等，不进入知识补充文本。"
+    }
+  ],
+  "existing_question_banks": [
+    {
+      "path": "D:\\大三上\\数据库系统概论\\数据库大作业 2\\数据库大作业\\materials\\待导入题库\\数据库第6版_01至06章_核验题库.json",
+      "sha256": "f1fdd9643166be7f3b9cbafe6ccc3ff2cefabedf5407badbdea662d3d1e692b0",
+      "question_count": 17,
+      "action": "仅盘点，未重导入"
+    },
+    {
+      "path": "D:\\大三上\\数据库系统概论\\数据库大作业 2\\数据库大作业\\materials\\待导入题库\\数据库第6版_07至12章_核验题库.json",
+      "sha256": "2a7996f4a67b9a32809a4be1e8fe555793915350bd1fb04d2e3c0bc5995b8e6b",
+      "question_count": 11,
+      "action": "仅盘点，未重导入"
+    }
+  ],
+  "excluded_categories": [
+    "学生个人提交",
+    "成绩与检查表",
+    "注册登录指引",
+    "计划分工",
+    "应用配置与密钥",
+    "实验报告填写模板",
+    "SQL样例个人字段数据",
+    "无法可靠转文字的授权示意图"
+  ]
+}

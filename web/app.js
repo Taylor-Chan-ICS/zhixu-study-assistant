@@ -1,0 +1,366 @@
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = v => v ? new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)) : '';
+const types = {single_choice:'单项选择',multiple_choice:'多项选择',true_false:'判断题',short_answer:'简答题'};
+const answerStyles={basic:{label:'基础讲解',description:'解释概念和条件，必要时举例。'},concise:{label:'简洁回答',description:'直接给出结论和关键说明。'},detailed:{label:'详细讲解',description:'展开定义、推导步骤和常见易错点。'},guided:{label:'逐步引导',description:'先给提示，逐步讨论；也可明确要求完整解答。'},review:{label:'考前复习',description:'整理核心结论、易混点和复习提纲。'}};
+function answerStyleInfo(value=state.user?.answer_style){return answerStyles[value]||answerStyles.basic;}
+function answerStyleOptions(){return Object.entries(answerStyles).map(([value,style])=>`<option value="${value}" ${state.user?.answer_style===value?'selected':''}>${style.label}</option>`).join('');}
+const iconPaths={chat:'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z',materials:'M4 4h6l2 3h8v13H4z',notebook:'M4 4h7a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4z M14 7a3 3 0 0 1 3-3h3v15h-2a4 4 0 0 0-4 2',history:'M3 11a9 9 0 1 1 2.7 7 M3 4v7h7 M12 7v5l3 2',assessments:'M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 12l2 2 5-5 M8 18h7',banks:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5',menu:'M4 6h16 M4 12h16 M4 18h16',plus:'M12 5v14 M5 12h14',arrow:'M5 12h14 M13 6l6 6-6 6',upload:'M12 16V4 M7 9l5-5 5 5 M4 16v4h16v-4',copy:'M9 9h12v12H9z M5 15H3V3h12v2',spark:'M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z',chevron:'M9 5l7 7-7 7',close:'M6 6l12 12 M6 18L18 6',check:'M5 12l4 4L19 6',search:'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',logout:'M9 4H4v16h5 M13 8l4 4-4 4 M8 12h13'};
+function icon(name,cls=''){return `<svg class="ui-icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]||iconPaths.spark}"/></svg>`;}
+function modelName(){return (state.aiStatus?.mode||state.health?.ai_mode)==='mock'?'离线示例':state.user?.ai_model||state.aiStatus?.model||state.health?.model||'AI 助手';}
+function modelBadgeClass(){return (state.aiStatus?.mode||state.health?.ai_mode)==='mock'?'mock':state.aiStatus?.status==='verified'?'verified':'unverified';}
+function updateModelBadge(){const badge=$('.topbar [data-action="ai-info"]');if(badge){badge.className='model-badge '+modelBadgeClass();badge.innerHTML='<span class="dot"></span>'+esc(modelName());}}
+function inlineMarkdown(value){
+  const source=String(value),parts=source.split(/(`[^`\n]+`|\[[^\]\n]+\]\([^\s)]+\))/g);
+  return parts.map((part,i)=>{
+    if(i%2&&part.startsWith('`'))return '<code>'+esc(part.slice(1,-1))+'</code>';
+    if(i%2&&part.startsWith('[')){const m=part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);if(m&&/^https?:\/\//i.test(m[2]))return `<a href="${esc(m[2])}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a>`;}
+    return esc(part).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/__([^_\n]+)__/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>').replace(/~~([^~\n]+)~~/g,'<del>$1</del>');
+  }).join('');
+}
+// A deliberately small Markdown renderer: raw HTML and executable URLs stay text.
+function markdown(value){
+  const lines=String(value??'').replace(/\r\n?/g,'\n').split('\n'),out=[];
+  const isBlock=s=>/^\s*(```|#{1,4}\s|[-*+]\s|\d+[.)]\s|>\s?)/.test(s);
+  for(let i=0;i<lines.length;){const line=lines[i];
+    if(!line.trim()){i++;continue;}
+    const fence=line.match(/^\s*```([\w+-]*)\s*$/);
+    if(fence){const code=[];i++;while(i<lines.length&&!/^\s*```\s*$/.test(lines[i]))code.push(lines[i++]);if(i<lines.length)i++;const text=code.join('\n');out.push(`<figure class="code-block"><figcaption><span>${esc(fence[1]||'代码')}</span><button type="button" data-action="copy-code" data-copy="${esc(encodeURIComponent(text))}">${icon('copy')}复制代码</button></figcaption><pre><code>${esc(text)}</code></pre></figure>`);continue;}
+    const heading=line.match(/^\s*(#{1,4})\s+(.+)$/);
+    if(heading){const n=Math.min(4,heading[1].length+1);out.push(`<h${n}>${inlineMarkdown(heading[2])}</h${n}>`);i++;continue;}
+    if(/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)){out.push('<hr>');i++;continue;}
+    if(line.includes('|')&&i+1<lines.length&&/^\s*\|?\s*:?-{3,}:?\s*\|[\s|:\-]*$/.test(lines[i+1])){const cells=s=>s.trim().replace(/^\||\|$/g,'').split('|').slice(0,12);const head=cells(line);i+=2;const rows=[];while(i<lines.length&&lines[i].includes('|')&&lines[i].trim())rows.push(cells(lines[i++]));out.push(`<div class="table-scroll"><table><thead><tr>${head.map(c=>'<th>'+inlineMarkdown(c.trim())+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(c=>'<td>'+inlineMarkdown(c.trim())+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`);continue;}
+    const list=line.match(/^\s*([-*+]|\d+[.)])\s+(.+)$/);
+    if(list){const ordered=/\d/.test(list[1]),tag=ordered?'ol':'ul',items=[];while(i<lines.length){const m=lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.+)$/);if(!m||/\d/.test(m[1])!==ordered)break;items.push('<li>'+inlineMarkdown(m[2])+'</li>');i++;}out.push(`<${tag}>${items.join('')}</${tag}>`);continue;}
+    if(/^\s*>/.test(line)){const quote=[];while(i<lines.length&&/^\s*>/.test(lines[i]))quote.push(inlineMarkdown(lines[i++].replace(/^\s*>\s?/,'')));out.push('<blockquote>'+quote.join('<br>')+'</blockquote>');continue;}
+    const paragraph=[line];i++;while(i<lines.length&&lines[i].trim()&&!isBlock(lines[i])&&!(lines[i].includes('|')&&lines[i+1]?.includes('---')))paragraph.push(lines[i++]);out.push('<p>'+paragraph.map(inlineMarkdown).join('<br>')+'</p>');
+  }
+  return out.join('');
+}
+function chenDiagramUrl(value,id,download=false){
+  const number=Number(id);
+  if(typeof value!=='string'||!Number.isSafeInteger(number)||number<1)return '';
+  const expected=`/api/v1/messages/${number}/diagram.svg${download?'?download=true':''}`;
+  return value===expected?value:'';
+}
+function chenDiagramInfo(message){
+  const diagram=message.diagram;
+  if(message.role!=='assistant'||message.status!=='success'||diagram?.kind!=='chen_er')return null;
+  const svg=chenDiagramUrl(diagram.svg_url,message.id),download=chenDiagramUrl(diagram.download_url,message.id,true);
+  if(!svg||!download)return null;
+  return {id:Number(message.id),title:String(diagram.title||'陈氏 ER 图').slice(0,160),svg,download};
+}
+function chenDiagramHTML(message,expanded=false){
+  const diagram=chenDiagramInfo(message);
+  if(!diagram)return '';
+  return `<figure class="chen-diagram${expanded?' chen-diagram-expanded':''}"><figcaption><strong>${esc(diagram.title)}</strong><span>陈氏 ER 图</span></figcaption><div class="chen-diagram-viewport" tabindex="0" aria-label="${expanded?'可横向滚动查看完整图示':'陈氏 ER 图示'}"><img class="chen-diagram-image" src="${diagram.svg}" alt="${esc(diagram.title)}，矩形实体、菱形联系、椭圆属性的陈氏 ER 图" loading="${expanded?'eager':'lazy'}"><div class="chen-diagram-error" hidden role="status"><p>图示暂未加载，请重试；登录失效时请重新登录后查看。</p><button type="button" class="btn quiet" data-action="retry-diagram" data-id="${diagram.id}" data-url="${diagram.svg}">重新加载图片</button></div></div><p class="chen-diagram-legend">矩形：实体 · 菱形：联系 · 椭圆：属性 · 下划线：主键 · 1 / M / N：基数</p><div class="row wrap chen-diagram-actions">${expanded?'':`<button type="button" class="btn secondary" data-action="view-diagram" data-id="${diagram.id}">查看大图 ↗</button>`}<a class="btn quiet" href="${diagram.download}" download>下载 SVG ↓</a><button type="button" class="btn quiet" data-action="download-diagram-png" data-id="${diagram.id}" data-url="${diagram.svg}">下载 PNG ↓</button></div></figure>`;
+}
+async function openChenDiagram(id){
+  if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw new Error('图示编号不正确');
+  const request=viewRequest('source-modal'),message=await api('/messages/'+Number(id));
+  if(!currentRequest(request))return;
+  const diagram=chenDiagramInfo(message);
+  if(!diagram)throw new Error('这条回答尚无可查看的陈氏 ER 图');
+  modal(diagram.title,chenDiagramHTML(message,true)+'<p class="small muted">大图保留原始尺寸，可横向滚动；下载后可继续放大查看。</p>');
+}
+function saveDiagramBlob(blob,filename){
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  try{link.href=url;link.download=filename;document.body.append(link);link.click();}
+  finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
+async function downloadChenPNG(id,value,button){
+  const url=chenDiagramUrl(value,id);
+  if(!url)throw new Error('图示下载地址不正确');
+  const scope=viewScope();
+  if(button)button.disabled=true;
+  let objectUrl;
+  try{
+    const response=await fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'StudyAssistant'}});
+    if(!response.ok)throw new Error(response.status===401?'请重新登录后下载图示':'图示下载失败，请刷新后重试');
+    if(!response.headers.get('content-type')?.toLowerCase().startsWith('image/svg+xml'))throw new Error('图示文件格式不正确，请刷新后重试');
+    const svg=await response.blob();
+    if(!sameView(scope))return;
+    objectUrl=URL.createObjectURL(svg);
+    const image=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('图示无法转换为 PNG，可下载 SVG 查看'));img.src=objectUrl;});
+    if(!sameView(scope))return;
+    const width=image.naturalWidth,height=image.naturalHeight;
+    if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0||width>8192||height>8192)throw new Error('图示尺寸不适合导出 PNG，请下载 SVG');
+    const scale=Math.min(2,Math.sqrt(16000000/(width*height))),canvas=document.createElement('canvas');
+    canvas.width=Math.ceil(width*scale);canvas.height=Math.ceil(height*scale);
+    const context=canvas.getContext('2d');
+    if(!context)throw new Error('当前浏览器无法导出 PNG，请下载 SVG');
+    context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(image,0,0,canvas.width,canvas.height);
+    const png=await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('PNG 导出失败，可下载 SVG 查看')),'image/png'));
+    if(sameView(scope)){saveDiagramBlob(png,`陈氏ER图-${Number(id)}.png`);toast('PNG 图片已生成');}
+  }finally{if(objectUrl)URL.revokeObjectURL(objectUrl);if(button)button.disabled=false;}
+}
+async function copyText(text){if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);else{const field=document.createElement('textarea');field.value=text;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw new Error('复制失败，请选择文字手动复制');}}
+const state = {view:'chat', user:null, health:null, points:[], conversations:[], cid:null, messages:[], messagePage:1, messageTotal:0, page:1, bank:null, question:null, busy:false, preview:null, anchorId:null, drafts:{}, historyRequest:0};
+let toastTimer;
+function viewScope(){return {view:state.view,epoch:state.viewEpoch||0,course:state.course?.id,user:state.user?.id};}
+function sameView(scope){return scope.view===state.view&&scope.epoch===(state.viewEpoch||0)&&scope.course===state.course?.id&&scope.user===state.user?.id;}
+function beginView(view){state.view=view;state.viewEpoch=(state.viewEpoch||0)+1;return viewScope();}
+function viewRequest(name){state.viewRequests??={};const request=(state.viewRequests[name]||0)+1;state.viewRequests[name]=request;return {...viewScope(),name,request};}
+function currentRequest(scope){return sameView(scope)&&state.viewRequests?.[scope.name]===scope.request;}
+function toast(text){$('#toast').textContent=text;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),4500);}
+async function api(path, options={}){
+  const epoch=state.courseEpoch||0;
+  if(state.course && /^\/(knowledge-points|conversations|history|question-banks|questions)(?:\?|$)/.test(path) || state.course && path.startsWith('/question-banks/preview')) {
+    path+=(path.includes('?')?'&':'?')+'course_id='+state.course.id;
+  }
+  const headers={'X-Requested-With':'StudyAssistant',...(options.body instanceof FormData?{}:{'Content-Type':'application/json'})};
+  const res=await fetch('/api/v1'+path,{credentials:'same-origin',...options,headers:{...headers,...options.headers}});
+  let data;try{data=await res.json();}catch{throw new Error('服务暂时不可用，请稍后重试。');}
+  if(!res.ok){if(res.status===401 && !/^\/auth\/(login|register)$/.test(path)){state.user=null;renderLogin();}throw new Error(data.error?.message || '请求失败');}
+  if(epoch!==(state.courseEpoch||0) && !/^\/(health|me|auth)/.test(path))throw new Error('课程已切换，已忽略之前的请求。');
+  return data;
+}
+const post=(path,data)=>api(path,{method:'POST',body:data===undefined?undefined:JSON.stringify(data)});
+const tags = pts => (pts||[]).map(p=>`<span class="tag">${esc(p.name)}</span>`).join('');
+function pointOptions(selected=[],counts=false){return state.points.map(p=>`<option value="${p.id}" ${selected.includes(p.id)?'selected':''}>${esc(p.name)}${counts?'（'+(p.history_count||0)+' 条）':''}</option>`).join('');}
+function chatDraftKey(){return `study:draft:${state.user?.id}:course:${state.course?.id}:chat:${state.cid||'new'}`;}
+function readDraft(){const key=chatDraftKey();if(key in state.drafts)return state.drafts[key];try{return sessionStorage.getItem(key)||'';}catch{return '';}}
+function writeDraft(value,key=chatDraftKey()){state.drafts[key]=value;try{if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key);}catch{}}
+function saveChatDraft(){const input=$('#chat-input');if(input)writeDraft(input.value);}
+function clearUserDrafts(){const prefix=`study:draft:${state.user?.id}:`;try{for(let i=sessionStorage.length-1;i>=0;i--){const key=sessionStorage.key(i);if(key?.startsWith(prefix))sessionStorage.removeItem(key);}}catch{}state.drafts={};}
+
+function modal(title,content){state.modalEpoch=(state.modalEpoch||0)+1;$('#modal-content').innerHTML=`<div class="modal-header"><h2>${esc(title)}</h2><button data-action="close-modal" aria-label="关闭">×</button></div>${content}`;if(!$('#modal').open)$('#modal').showModal();}
+function aiInfoCurrent(panel){return !!panel&&state.aiInfo===panel&&panel.modalEpoch===state.modalEpoch&&currentRequest(panel.request)&&$('#modal').open;}
+function modelSettingsHTML(panel){
+  const models=panel.models||[],selected=state.user?.ai_model||panel.data?.model||'',active=models.find(model=>model.id===selected);
+  const disabled=panel.loading||panel.modelsLoading||panel.checking||!!state.preferencePending||state.busy||!models.length;
+  let options=models.map(model=>`<option value="${esc(model.id)}" ${model.id===selected?'selected':''}>${esc(model.label||model.id)}</option>`).join('');
+  if(!active)options=`<option value="${esc(selected)}" selected disabled>${esc(panel.modelsLoading?'正在读取可用模型…':selected?selected+'（当前模型）':'暂无可选模型')}</option>`+options;
+  const message=panel.modelsLoading?'正在从当前服务读取可用模型…':panel.modelsError||panel.modelsNotice||(state.busy?'当前回答完成后可切换模型。':active?.description||'选择模型后自动保存到当前账号。');
+  return `<section class="ai-model-settings"><label for="ai-model-select">选择模型</label><select id="ai-model-select" aria-describedby="ai-model-help" ${disabled?'disabled':''}>${options}</select><p id="ai-model-help" class="${panel.modelsError?'ai-check-error':'small muted'}" role="${panel.modelsError?'alert':'status'}">${esc(message)}</p>${panel.modelsError?'<button type="button" class="btn quiet" data-action="ai-models">重新获取模型列表</button>':''}<p class="small muted">切换用于后续问答、资料整理和出题；已开始的任务沿用原模型。已有学习记录保留。</p>${state.preferencePending?'<p class="small muted" role="status">正在保存设置…</p>':''}</section>`;
+}
+function aiInfoHTML(panel){
+  const info=panel.data,reported=['demo','not_checked','not_configured','verified'].includes(info?.status)?info.status:'not_checked',status=panel.loading?'loading':panel.checking?'checking':panel.error?'failed':reported;
+  const labels={loading:'读取配置中',checking:'检查中',demo:'离线示例',not_checked:'尚未检查',not_configured:'未配置',verified:'验证成功',failed:'检查失败'};
+  const descriptions={loading:'正在获取服务端配置…',checking:'正在验证服务鉴权与当前模型，请稍候。',demo:'当前回答使用预设示例内容，不代表真实模型效果。',not_checked:'密钥已配置，连接状态仍需通过实际检查确认。',not_configured:'尚未配置在线模型密钥，请在本机服务端配置后重启。',verified:'服务鉴权通过，当前模型在可用列表中。',failed:panel.data?'本次连接检查未通过，可根据下方原因调整后重试。':'暂时无法读取服务配置，请稍后重试。'};
+  const online=info?.mode!=='mock',canCheck=!!info&&online&&info.key_configured&&!panel.loading&&!panel.checking&&!state.preferencePending;
+  const checked=info?.checked_at&&Number.isFinite(Date.parse(info.checked_at))?fmt(info.checked_at):'';
+  const latency=Number.isFinite(info?.latency_ms)?`${Math.round(info.latency_ms)} ms`:'';
+  const notice=panel.error?'请核对服务端配置与网络状态后重新检查。':panel.checking?'本次检查正在获取服务端模型列表。':info?.notice||'浏览器不持有 API 密钥。';
+  const checkLabel=panel.checking?'检查中…':panel.loading?'读取配置中…':!info?(panel.error?'重新获取配置':'检查连接'):!online?'当前为离线示例':!info.key_configured?'请先配置服务':status==='verified'||status==='failed'?'重新检查连接':'检查连接';
+  return `<div class="ai-info"><div class="ai-provider"><span class="ai-provider-mark">${icon('spark')}</span><div><span class="eyebrow">模型服务</span><h3>${esc(info?(online?info.provider||'AI 助手':'离线示例'):'AI 助手')}</h3></div><span class="ai-status-pill ${status}" role="status">${status==='verified'?icon('check'):status==='checking'||status==='loading'?icon('history'):''}${labels[status]||labels.not_checked}</span></div><div class="ai-connection-state ${status}" aria-live="polite"><strong>${esc(descriptions[status]||descriptions.not_checked)}</strong>${panel.error?`<p class="ai-check-error" role="alert">${esc(panel.error)}</p>`:''}${status==='verified'&&checked?`<p class="ai-check-meta">验证于 ${esc(checked)}${latency?`<span>耗时 ${esc(latency)}</span>`:''}</p>`:''}</div>${info?`<dl><dt>当前模型</dt><dd class="ai-model">${esc(online?info.model||'尚未指定':'预设示例内容')}</dd><dt>服务地址</dt><dd>${esc(online?info.endpoint_host||'尚未配置':'本地离线模式')}</dd><dt>API 密钥</dt><dd>${online?(info.key_configured?'已配置 · 仅保存在服务端':'未配置'):'离线模式无需密钥'}</dd>${online&&Number.isFinite(info.timeout_seconds)?`<dt>请求超时</dt><dd>${esc(info.timeout_seconds)} 秒</dd>`:''}<dt>回答方式</dt><dd>${answerStyleInfo().label}<span class="ai-style-description">${answerStyleInfo().description}</span></dd></dl>${modelSettingsHTML(panel)}`:''}<div class="ai-check-actions"><button type="button" class="btn" data-action="${info?'ai-check':'ai-info'}" ${canCheck||(!info&&!panel.loading)?'':'disabled'}>${icon(panel.checking?'history':'check')}${checkLabel}</button>${!info&&panel.error?'<span class="small muted">重新获取服务配置后再检查</span>':''}</div><p class="ai-check-notice">${esc(notice)}${online?' 检查不生成回答；连接成功后，仍需结合教材与回答依据判断内容质量。':' 如需真实 AI，请在本机服务端配置在线服务后重启。'}</p></div>`;
+}
+function renderAiInfo(panel){if(aiInfoCurrent(panel))$('#modal-content').innerHTML=`<div class="modal-header"><h2>AI 服务信息</h2><button data-action="close-modal" aria-label="关闭">×</button></div>${aiInfoHTML(panel)}`;}
+async function openAiInfo(){
+  if(state.preferencePending){toast('请等待设置保存完成后再打开');return;}
+  viewRequest('source-modal');
+  modal('AI 服务信息','');
+  const panel={data:null,loading:true,checking:false,error:'',models:[],modelsLoading:false,modelsError:'',request:viewRequest('ai-modal'),modalEpoch:state.modalEpoch};state.aiInfo=panel;renderAiInfo(panel);
+  try{const info=await api('/ai/status');if(!aiInfoCurrent(panel))return;panel.data=info;state.aiStatus=info;updateModelBadge();}
+  catch(err){if(!aiInfoCurrent(panel))return;panel.error=err.message;}
+  finally{panel.loading=false;renderAiInfo(panel);}
+  if(aiInfoCurrent(panel)&&panel.data)await loadAiModels(panel);
+}
+async function loadAiModels(panel=state.aiInfo){
+  if(!panel||!aiInfoCurrent(panel)||panel.modelsLoading||state.preferencePending)return;
+  if(panel.data?.mode==='mock'||!panel.data?.key_configured){panel.models=[];panel.modelsNotice=panel.data?.mode==='mock'?'离线示例模式下不能切换在线模型。':'配置在线服务后可获取可用模型。';renderAiInfo(panel);return;}
+  panel.modelsLoading=true;panel.modelsError='';renderAiInfo(panel);
+  try{const catalog=await api('/ai/models');if(!aiInfoCurrent(panel))return;panel.models=Array.isArray(catalog.models)?catalog.models.filter(model=>typeof model.id==='string'):[];panel.modelsNotice=catalog.notice||(!panel.models.length?'当前服务没有可切换的兼容模型。':'');}
+  catch(err){if(!aiInfoCurrent(panel))return;panel.models=[];panel.modelsError=err.message;}
+  finally{panel.modelsLoading=false;renderAiInfo(panel);}
+}
+async function checkAiConnection(){
+  const panel=state.aiInfo;if(!panel||!aiInfoCurrent(panel)||panel.loading||panel.checking||state.preferencePending||!panel.data?.key_configured||panel.data.mode==='mock')return;
+  panel.checking=true;panel.error='';syncPreferenceControls();renderAiInfo(panel);
+  try{const info=await post('/ai/check');if(!aiInfoCurrent(panel))return;panel.data=info;state.aiStatus=info;updateModelBadge();}
+  catch(err){if(!aiInfoCurrent(panel))return;panel.error=err.message;state.aiStatus={...panel.data,status:'failed'};updateModelBadge();}
+  finally{panel.checking=false;syncPreferenceControls();renderAiInfo(panel);}
+}
+function syncPreferenceControls(){const style=$('#style-select');if(style){style.value=state.user?.answer_style||'basic';style.disabled=state.busy||!!state.preferencePending||!!state.aiInfo?.checking;style.title=answerStyleInfo().description;}}
+async function savePreference(field,value,control){
+  const user=state.user,panel=state.aiInfo,previous=field==='answer_style'?user?.answer_style||'basic':user?.ai_model||panel?.data?.model||'';
+  if(!user)return;
+  if(state.busy||state.preferencePending||panel?.checking){if(control)control.value=previous;toast(state.busy?'请等待当前回答完成':panel?.checking?'请等待连接检查完成':'请等待设置保存完成');return;}
+  if(value===previous)return;
+  if(field==='answer_style'&&!answerStyles[value]){if(control)control.value=previous;return;}
+  if(field==='ai_model'&&(!aiInfoCurrent(panel)||!panel.models?.some(model=>model.id===value))){if(control)control.value=previous;toast('请先获取可用模型列表');return;}
+  const operation={user,field};state.preferencePending=operation;syncPreferenceControls();if(panel)renderAiInfo(panel);
+  try{
+    const result=await api('/me/preferences',{method:'PATCH',body:JSON.stringify({[field]:value})});
+    if(state.user!==user||state.preferencePending!==operation)return;
+    if(result.answer_style)user.answer_style=result.answer_style;if(result.ai_model)user.ai_model=result.ai_model;
+    if(field==='ai_model'){
+      const changed={...(state.aiStatus||panel?.data),model:user.ai_model,status:'not_checked',checked_at:null,latency_ms:null,notice:'模型已切换，请检查当前模型连接。'};
+      state.aiStatus=changed;if(panel){panel.data=changed;panel.error='';}updateModelBadge();
+    }
+    toast(field==='ai_model'?'模型已保存，将用于后续问答和新任务':'回答偏好已保存，将用于后续回答');
+  }catch(err){if(state.user!==user||state.preferencePending!==operation)return;if(control)control.value=previous;toast(err.message);}
+  finally{if(state.preferencePending===operation){state.preferencePending=null;if(state.user===user){syncPreferenceControls();if(panel)renderAiInfo(panel);}}}
+}
+function pagination(total,page,size,action='page'){const max=Math.max(1,Math.ceil(total/size));return `<div class="pagination"><button class="btn secondary" data-action="${action}" data-page="${page-1}" ${page<=1?'disabled':''}>← 上一页</button><span>${page} / ${max} 页 · ${total} 条</span><button class="btn secondary" data-action="${action}" data-page="${page+1}" ${page>=max?'disabled':''}>下一页 →</button></div>`;}
+function renderLogin(mode='login',loginName=''){
+  const register=mode==='register';state.authMode=register?'register':'login';
+  $('#root').innerHTML=`<div class="login"><section class="login-story"><a class="brand" href="/" aria-label="知序首页"><div class="brand-mark">${icon('spark')}</div><div><strong>知序</strong><small>数据库课程 · 多课程拓展</small></div></a><div class="login-editorial"><span class="eyebrow">让知识，从此有序</span><h1>把每一次好奇，<br>变成真正的<em>理解。</em></h1><p>默认学习数据库系统概论，也支持其他课程。<br>与 AI 讨论问题，随时找回自己的问答。</p><div class="login-preview"><span class="preview-label">一个空间，贯通学习</span><div>${icon('materials')}课程资料<span></span>${icon('chat')}学习对话<span></span>${icon('notebook')}知识整理</div></div></div><div class="login-footnote">专注学习 · 保留思考 · 有据可循</div></section><section class="login-form-wrap"><form class="login-form ${register?'registration-form':''}" id="${register?'register-form':'login-form'}"><div class="auth-switch" role="group" aria-label="账号访问方式"><button type="button" data-action="auth-mode" data-mode="login" aria-pressed="${!register}">登录</button><button type="button" data-action="auth-mode" data-mode="register" aria-pressed="${register}">注册账号</button></div><span class="eyebrow">${register?'从这里开始':'欢迎回来'}</span><h2>${register?'创建你的学习空间':'继续你的学习'}</h2><p>${register?'注册后默认进入数据库系统概论，也可添加其他课程。':'登录知序，让上一次的思考继续生长。'}</p><label for="auth-login-name">账号</label><input id="auth-login-name" name="login_name" value="${esc(loginName)}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="${register?32:64}" ${register?'minlength="3" pattern="[A-Za-z][A-Za-z0-9_]{2,31}" aria-describedby="auth-name-hint"':''} placeholder="${register?'例如：study_2026':'输入你的账号'}" required>${register?'<p class="auth-field-hint" id="auth-name-hint">3–32 位字母、数字或下划线，以字母开头；字母不区分大小写。</p>':''}<label for="auth-password">密码</label><div class="auth-password-field"><input id="auth-password" name="password" type="password" autocomplete="${register?'new-password':'current-password'}" maxlength="200" ${register?'minlength="8" aria-describedby="auth-password-hint"':''} placeholder="${register?'设置登录密码':'输入密码'}" required><button type="button" data-action="toggle-auth-password" data-target="auth-password" aria-label="显示密码" aria-pressed="false">显示</button></div>${register?'<p class="auth-field-hint" id="auth-password-hint">8–200 个字符，至少包含一个英文字母和一个数字。</p><label for="auth-confirm-password">确认密码</label><div class="auth-password-field"><input id="auth-confirm-password" name="confirm_password" type="password" autocomplete="new-password" maxlength="200" placeholder="再次输入密码" required><button type="button" data-action="toggle-auth-password" data-target="auth-confirm-password" aria-label="显示确认密码" aria-pressed="false">显示</button></div>':''}<div id="login-error" data-auth-error role="alert" aria-live="polite"></div><button class="btn login-submit" type="submit">${register?'注册并进入学习空间':'进入学习空间'} ${icon('arrow')}</button><div class="demo-credentials">${icon('check')}课程与学习记录按账号独立保存。${state.health?.ai_mode==='mock'?'<p class="mode-banner">当前为离线示例模式，回答使用预设内容。</p>':''}</div></form><div class="login-version">知序 · PERSONAL LEARNING WORKSPACE</div></section></div>`;
+}
+function switchAuthMode(mode){
+  if(state.authPending)return;
+  const name=$('#auth-login-name')?.value||'';
+  renderLogin(mode,name);$('#auth-login-name')?.focus();
+}
+function toggleAuthPassword(button){
+  const input=$('#'+button.dataset.target);if(!input)return;
+  const show=input.type==='password';input.type=show?'text':'password';button.textContent=show?'隐藏':'显示';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',(show?'隐藏':'显示')+(button.dataset.target==='auth-confirm-password'?'确认密码':'密码'));
+}
+async function submitAuth(form){
+  if(state.authPending)return;
+  const button=form.querySelector('button[type=submit]'),error=form.querySelector('[data-auth-error]'),register=form.id==='register-form';
+  error.innerHTML='';
+  const values=new FormData(form),password=String(values.get('password')||'');let login_name=String(values.get('login_name')||'').trim();
+  try{
+    if(register){
+      login_name=login_name.toLowerCase();
+      if(!/^[a-z][a-z0-9_]{2,31}$/.test(login_name))throw new Error('账号需为3–32位字母、数字或下划线，并以字母开头');
+      if(password.length<8||password.length>200||!/[A-Za-z]/.test(password)||!/[0-9]/.test(password))throw new Error('密码需为8–200个字符，至少包含一个英文字母和一个数字');
+      if(password!==String(values.get('confirm_password')||''))throw new Error('两次输入的密码不一致，请重新确认');
+    }
+    state.authPending=true;form.setAttribute('aria-busy','true');form.querySelectorAll('button').forEach(b=>b.disabled=true);button.innerHTML=(register?'正在创建账号…':'正在登录…');
+    state.user=await post(register?'/auth/register':'/auth/login',{login_name,password});
+    form.querySelectorAll('input[name=password],input[name=confirm_password]').forEach(input=>input.value='');
+    await initialize();
+  }catch(err){error.innerHTML=`<div class="error">${esc(err.message)}</div>`;}
+  finally{state.authPending=false;form.setAttribute('aria-busy','false');form.querySelectorAll('button').forEach(b=>b.disabled=false);button.innerHTML=(register?'注册并进入学习空间':'进入学习空间')+' '+icon('arrow');}
+}
+function shell(){
+  const names={chat:'学习问答',history:'学习记忆',banks:'我的题库',questions:'题库练习',practice:'题目练习',materials:'课程资料',notebook:'知识整理',assessments:'考察练习',assessment:'考察作答'};
+  const active=v=>state.view===v||(v==='banks'&&['questions','practice'].includes(state.view))||(v==='assessments'&&state.view==='assessment');
+  $('#root').innerHTML=`<button class="sidebar-scrim" data-action="close-menu" aria-label="收起导航"></button><aside class="sidebar"><a class="brand" href="/" aria-label="知序首页"><div class="brand-mark">${icon('spark')}</div><div><strong>知序</strong><small>PERSONAL WORKSPACE</small></div></a><div class="course-card"><label for="course-select">当前课程</label><select id="course-select" aria-label="选择课程">${state.courses?.length?state.courses.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join(''):'<option value="">创建你的第一门课程</option>'}</select><div class="row"><button class="btn quiet" data-action="new-course">${icon('plus')}添加其他课程</button>${state.course?'<button class="btn quiet course-rename" data-action="rename-course">改名</button>':''}</div><span class="small muted">${state.points.length} 个知识点 · 独立学习空间</span></div><div class="nav-title eyebrow">学习工作台</div><nav class="nav" aria-label="主导航">${[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['assessments','考察练习'],['banks','我的题库']].map(([v,n])=>`<button data-action="navigate" data-view="${v}" class="${active(v)?'active':''}" ${active(v)?'aria-current="page"':''}>${icon(v)}<span>${n}</span>${active(v)?'<i></i>':''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="sidebar-tip">${icon('spark')}<div><strong>把知识连成脉络</strong><p>上传课件、持续讨论，<br>在自己的学习记录中找到答案。</p></div></div><div class="profile"><div class="avatar">${esc(state.user.login_name.slice(-1).toUpperCase())}</div><div><strong>${esc(state.user.login_name)}</strong><span class="small muted">个人学习空间</span></div><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="toggle-menu" aria-label="打开导航">${icon('menu')}</button><div class="breadcrumb"><span>${esc(state.course?.name||'学习空间')}</span>${icon('chevron')}<strong>${names[state.view]||'课程'}</strong></div></div><div class="top-right"><label class="style-label" for="style-select">回答方式</label><select id="style-select" aria-label="回答偏好" title="${answerStyleInfo().description}" ${state.busy||state.preferencePending?'disabled':''}>${answerStyleOptions()}</select><button data-action="ai-info" class="model-badge ${modelBadgeClass()}" title="查看 AI 服务信息及连接状态"><span class="dot"></span>${esc(modelName())}</button></div></header><div class="workspace" id="workspace"></div></main>`;
+}
+function heading(number,title,subtitle,extra=''){return `<div class="page-heading"><div><h1>${title}</h1><p>${subtitle}</p></div>${extra}</div>`;}
+function directory(){const chapters=[...new Set(state.points.map(p=>p.chapter))];return `<aside class="right-panel"><section class="panel directory"><div class="directory-heading">${icon('notebook')}<h3>课程脉络</h3><span>${state.points.length}</span></div><p class="small muted directory-intro">从一个知识点，展开新的理解。</p>${chapters.length?chapters.map((c,i)=>`<div class="chapter"><div class="chapter-title"><span>${esc(c)}</span><small>${state.points.filter(p=>p.chapter===c).length}</small></div><div class="chapter-tags">${state.points.filter(p=>p.chapter===c).map(p=>`<button class="tag" data-action="prompt" data-text="什么是${esc(p.name)}？">${esc(p.name)}</button>`).join('')}</div></div>`).join(''):'<div class="directory-empty">上传课件或开始讨论后，<br>在这里发现课程知识点。</div>'}</section><section class="callout"><div class="callout-icon">${icon('history')}</div><h3>让思考，可以被找回</h3><p>试着问“查本课程的历史记录”，回到过去的讨论和学习依据。</p><button data-action="navigate" data-view="history">回看学习记忆 ${icon('arrow')}</button></section></aside>`;}
+function welcome(){return courseWelcome();}
+
+function messageHTML(m){const local=m.status==='sending';return `<article class="message ${m.role} ${local?'optimistic':''}" id="message-${m.id}"><div class="avatar">${m.role==='assistant'?icon('spark'):'我'}</div><div class="message-body"><div class="message-name"><strong>${m.role==='assistant'?'知序':'你'}</strong><time>${local?'正在发送':fmt(m.created_at)}</time>${m.mode==='mock'&&m.role==='assistant'?'<span class="pill mock">离线示例</span>':''}${m.role==='assistant'?`<button class="message-copy" data-action="copy-message" data-id="${m.id}" title="复制回答" aria-label="复制回答">${icon('copy')}</button>`:''}</div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div>${m.status==='failed'?`<div class="error" role="alert"><strong>这次回答未能完成</strong><br>${esc(m.error)} <button class="btn quiet" data-action="retry" data-id="${m.id}">重新尝试</button></div>`:''}${m.status==='pending'?`<div class="pending-notice">${icon('history')}问题已保存，回答正在生成或上次请求中断。<button class="btn quiet" data-action="retry" data-id="${m.id}">刷新 / 恢复</button></div>`:''}${!local?`<div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div>`:''}${(m.reference_ids?.length||m.material_references?.length)?`<div class="source-list"><span class="source-label">回答依据</span>${(m.reference_ids||[]).map(id=>`<button class="reference" data-action="reference" data-id="${id}">${icon('history')}历史消息 #${id}</button>`).join('')}${(m.material_references||[]).map(r=>`<button class="reference" data-action="material-detail" data-id="${r.material_id}">${icon('materials')}${esc(r.filename)}<span>${esc(r.location)}</span></button>`).join('')}</div>`:''}${m.assessment_task_id?`<button class="btn secondary assessment-entry" data-action="open-assessment" data-id="${m.assessment_task_id}">${icon('assessments')}打开本次考察 ${icon('arrow')}</button>`:''}${m.tool_trace?.some(t=>t.tool==='search_history')?`<details class="retrieval-detail"><summary>查看本次历史检索范围</summary>${m.tool_trace.filter(t=>t.tool==='search_history').map(t=>`<p>${esc(JSON.stringify(t.arguments||t.error))}</p>`).join('')}</details>`:''}</div></article>`;}
+function renderChat(){
+  syncPreferenceControls();
+  const pending=state.pendingMessage?messageHTML(state.pendingMessage):'';
+  const thinking=state.busy?`<div class="thinking" role="status" aria-live="polite"><span class="thinking-symbol">${icon('spark')}</span><div><strong>正在整理思路</strong><span>结合当前对话与课程依据生成回答…</span></div><span class="thinking-dots"><i></i><i></i><i></i></span></div>`:'';
+  $('#workspace').innerHTML=heading('01','学习问答','从一个好问题开始，让理解更进一步。')+`<div class="chat-layout"><section class="panel chat-panel" aria-label="学习对话"><div class="chat-toolbar">${icon('chat')}<select id="conversation-select" aria-label="选择学习会话" ${state.busy?'disabled':''}><option value="">新的讨论</option>${state.conversations.map(c=>`<option value="${c.id}" ${c.id===state.cid?'selected':''}>${esc(c.title)}</option>`).join('')}</select><div class="spacer"></div><button class="btn quiet" data-action="new-chat" ${state.busy?'disabled':''}>${icon('plus')}新讨论</button>${state.cid?'<button class="btn quiet muted" data-action="delete-chat" aria-label="删除当前讨论">删除</button>':''}</div><div class="chat-messages" id="chat-messages" aria-busy="${state.busy}">${state.messages.length?state.messages.map(messageHTML).join(''):state.busy?'':welcome()}${pending}${thinking}${state.messageTotal>50?pagination(state.messageTotal,state.messagePage,50,'message-page'):''}</div><form id="chat-form" class="composer"><textarea id="chat-input" placeholder="提一个问题，或继续你的思考…" maxlength="12000" aria-label="问题" ${state.busy?'disabled':''} required></textarea><div class="composer-bottom"><div class="composer-context">${icon('notebook')}<span>${esc(state.course?.name||'当前课程')}</span><small>⌘ / Ctrl + Enter 发送</small></div><button type="submit" class="btn send-button" ${state.busy?'disabled':''} aria-label="${state.busy?'正在生成回答':'发送问题'}">${state.busy?'生成中':icon('arrow')}</button></div></form></section>${directory()}</div><p class="disclaimer">${state.health.ai_mode==='mock'?'当前为离线示例，回答使用预设内容。学习记录会正常保存。':'AI 回答可能有误，关键结论请结合教材与原始资料核实。'}</p>`;
+  $('#chat-input').value=state.busy?'':readDraft();
+  if(state.anchorId){const target=$('#message-'+state.anchorId);if(target){target.classList.add('message-target');target.scrollIntoView({block:'center'});}}
+}
+
+async function loadMessages(last=true){
+  const scope=viewRequest('messages'),cid=state.cid;
+  if(!cid){state.messages=[];state.messageTotal=0;return true;}
+  const anchor=state.anchorId;
+  let r=await api(`/conversations/${cid}/messages?page=${state.messagePage}${anchor?'&anchor_id='+anchor:''}`);
+  if(!currentRequest(scope)||cid!==state.cid)return false;
+  if(last&&!anchor&&r.total>50){const page=Math.ceil(r.total/50);r=await api(`/conversations/${cid}/messages?page=${page}`);}
+  if(!currentRequest(scope)||cid!==state.cid)return false;
+  state.messages=r.items;state.messageTotal=r.total;state.messagePage=r.page;
+  return true;
+}
+async function navigate(view){if(state.view==='chat')saveChatDraft();stopStudyPolling();const scope=beginView(view);state.page=1;shell();if(!state.course){renderNoCourse();return;}$('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';try{if(['materials','notebook','assessments'].includes(view)){await renderStudyView(view);return;}if(view==='chat'){await loadMessages();if(sameView(scope))renderChat();}else if(view==='history'){const points=await api('/knowledge-points');if(!sameView(scope))return;state.points=points;renderHistory();}else if(view==='banks')await renderBanks();}catch(e){if(sameView(scope))toast(e.message);}}
+function historyFilters(){return `<section class="panel filter-panel"><form id="history-form"><div class="filter-grid history"><label>关键词<input name="keyword" placeholder="在消息正文中查找…"></label><label>开始时间（北京时间，包含）<input name="start" type="datetime-local"></label><label>结束时间（北京时间，不包含）<input name="end" type="datetime-local"></label></div><div class="filter-grid"><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions([],true)}</select></label><div><p class="small muted">不选即不限；数量为全部时间的已完成问答。<br>筛选维度之间同时满足。<br>多个知识点满足任意一个即可。</p><p class="selection-hint">按住 ⌘ / Ctrl 可多选或取消选中。</p></div><div class="row"><button type="button" class="btn secondary" data-action="last-week">上周</button><button class="btn" type="submit">检索记录 ↗</button><button type="button" class="btn quiet" data-action="clear-history">清空条件</button></div></div></form></section>`;}
+function renderHistory(){$('#workspace').innerHTML=heading('02','学习记忆','每一次思考都有迹可循，找回你需要的那一段。')+historyFilters()+'<div id="history-results"></div>';loadHistory().catch(e=>toast(e.message));}
+function filterParams(form){const fd=new FormData(form);const params=new URLSearchParams();for(const [k,v] of fd.entries()){if(!v)continue;if(k==='start'||k==='end')params.set(k==='start'?'start_time':'end_time',v+':00+08:00');else params.append(k,v);}return params;}
+async function loadHistory(){
+  const request=++state.historyRequest,params=filterParams($('#history-form'));params.set('page',state.page);
+  const [r,points]=await Promise.all([api('/history?'+params),api('/knowledge-points')]);
+  if(request!==state.historyRequest||state.view!=='history')return;
+  state.points=points;
+  const select=$('#history-form select'),selected=[...select.selectedOptions].map(o=>Number(o.value));select.innerHTML=pointOptions(selected,true);
+  const f=r.filters,ids=f.knowledge_point_ids||[],names=points.filter(p=>ids.includes(p.id)).map(p=>p.name);
+  const range=(f.start_time||f.end_time)?`${f.start_time?new Date(f.start_time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'不限开始'} 至 ${f.end_time?new Date(f.end_time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'不限结束'}（结束不含）`:'全部时间';
+  const reason=ids.length&&!points.some(p=>ids.includes(p.id)&&p.history_count>0)?'所选知识点暂未关联已完成的问答。正文提到某个概念，不代表已经打上对应标签。':'当前条件下没有匹配的已完成问答，可以清空条件后重新查找。';
+  $('#history-results').innerHTML=`<p class="small muted filter-summary">${esc(range)} · ${f.keyword?'关键词：'+esc(f.keyword):'不限关键词'} · ${names.length?'任一知识点：'+esc(names.join('、')):'不限知识点（含未标注消息）'}</p><div class="results-head"><span>检索结果 <strong>${r.total}</strong></span><span class="muted">按时间从近到远 · 北京时间</span></div>${r.items.length?r.items.map(m=>`<article class="panel history-item"><div class="row"><span class="pill">${m.role==='user'?'我的提问':'知序回答'}</span><span class="muted">${fmt(m.created_at)}</span><div class="spacer"></div><button class="btn quiet" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">定位原消息 ↗</button></div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div></article>`).join(''):`<div class="panel empty"><strong>未找到记录</strong><p>${esc(reason)}</p><button class="btn secondary" data-action="clear-history">清空所有条件</button></div>`}${pagination(r.total,state.page,20)}`;
+}
+async function renderBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','从一道题开始，让理解变得扎实。','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span><span class="muted">题库与作答仅自己可见</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><span class="eyebrow">PERSONAL COLLECTION</span><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">还没有题库，上传示例文件试一试。</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>把自己的题目，变成随时可用的练习</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题 · 导入前逐行校验</p><p>参考答案来自原始文件，缺失时不会由 AI 补写。</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
+async function openBank(id){beginView('questions');const scope=viewRequest('bank');const bank=await api('/question-banks/'+id);if(!currentRequest(scope))return;state.bank=bank;state.page=1;shell();$('#workspace').innerHTML=heading('03',esc(state.bank.name),'按题型和知识点挑选，按自己的节奏练习。','<button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>')+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">各维度 AND，多知识点 OR</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
+async function loadQuestions(){const scope=viewRequest('questions');const p=filterParams($('#question-filter'));p.set('bank_id',state.bank.id);p.set('page',state.page);const r=await api('/questions?'+p);if(!currentRequest(scope))return;$('#question-results').innerHTML=`<div class="results-head"><span>找到 ${r.total} 道题</span><span class="muted">不自动评分 · 支持反复练习</span></div><div class="question-list">${r.items.map(q=>`<article class="panel question-card"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">#${q.id}</span></div><h3>${esc(q.stem)}</h3><div class="row wrap">${tags(q.knowledge_points)}<div class="spacer"></div><button class="btn secondary" data-action="practice" data-id="${q.id}">开始作答 ↗</button></div></article>`).join('')||'<div class="empty">未找到题目，请调整条件。</div>'}</div>${pagination(r.total,state.page,12)}`;}
+async function practice(id){beginView('practice');const scope=viewRequest('practice');const question=await api('/questions/'+id);if(!currentRequest(scope))return;state.question=question;state.page=1;state.attemptKey=null;state.referenceOpen=false;shell();const q=state.question;$('#workspace').innerHTML=heading('03','一道题，一步理解','先独立思考，再对照参考答案。','<button class="btn secondary" data-action="back-bank">← 返回题目</button>')+`<div class="practice-grid"><section class="panel practice-panel"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">题目 #${q.id}</span></div><h2>${esc(q.stem)}</h2><div class="row wrap">${tags(q.knowledge_points)}</div><form id="attempt-form"><div class="options">${q.options?Object.entries(q.options).map(([k,v])=>`<label class="option"><input type="${q.question_type==='multiple_choice'?'checkbox':'radio'}" name="choice" value="${esc(k)}"> <span>${esc(k)}. ${esc(v)}</span></label>`).join(''):q.question_type==='true_false'?['正确','错误'].map(v=>`<label class="option"><input type="radio" name="choice" value="${v}">${v}</label>`).join(''):''}</div>${q.question_type==='short_answer'?'<label>你的作答<textarea name="answer" maxlength="12000" placeholder="在这里写下你的理解…" required></textarea></label>':''}<div class="row wrap"><button class="btn" type="submit">保存本次作答 ↗</button><button class="btn secondary" type="button" data-action="show-reference">展开参考答案</button></div></form><p class="small muted">作答只做记录，暂不自动评分。</p><div id="reference-answer"></div></section><section class="panel practice-panel"><div class="eyebrow">YOUR PRACTICE JOURNAL</div><h3>每一次尝试，都是进步</h3><div id="attempts-list"></div></section></div>`;await loadAttempts();}
+async function loadAttempts(){const scope=viewRequest('attempts');const r=await api(`/questions/${state.question.id}/attempts?page=${state.page}`);if(!currentRequest(scope))return;$('#attempts-list').innerHTML=r.items.map(a=>`<article class="attempt-item"><div class="row between"><time>${fmt(a.answered_at)}</time><span class="status-neutral">${a.is_correct===null?'未评分':a.is_correct?'正确':'错误'}</span></div><p>${esc(a.submitted_answer)}</p></article>`).join('')||'<div class="empty">还没有作答记录。</div>';$('#attempts-list').innerHTML+=pagination(r.total,state.page,20);}
+function uploadModal(){state.preview=null;modal('导入个人题库',`<form id="upload-form"><p class="small muted">先检查格式和知识点，再确认入库。失败不会留下半成品题库。</p><label>题库名称<input name="name" value="${esc(state.course.name)}题库" maxlength="160" required></label><label>选择 CSV / JSON 文件<input name="file" type="file" accept=".csv,.json" required></label><div class="row wrap"><a href="/samples/question_bank_template.csv" download>下载 CSV 模板 ↓</a><a href="/samples/question_bank_sample.json" download>下载 JSON 示例 ↓</a><a href="/samples/question_bank_invalid.json" download>错误示例 ↓</a></div><p class="small muted">CSV 知识点用 | 分隔；JSON 使用数组。题型与字段详见模板。</p><button class="btn" type="submit">检查并预览 ↗</button></form><div id="upload-preview"></div>`);}
+async function refreshConversations(){let p=1,all=[],r;do{r=await api(`/conversations?page=${p++}&page_size=100`);all.push(...r.items);}while(all.length<r.total);state.conversations=all;}
+async function send(text){
+  if(state.busy)return;
+  if(state.preferencePending){toast('请等待设置保存完成');return;}
+  const originalKey=chatDraftKey(),scope=viewScope();
+  state.busy=true;state.pendingMessage={id:'sending',role:'user',content:text,status:'sending',knowledge_points:[]};writeDraft(text);renderChat();
+  $('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
+  try{
+    if(!state.cid){const c=await post('/conversations',{title:text.slice(0,50),course_id:state.course.id});state.cid=c.id;state.anchorId=null;writeDraft(text);writeDraft('',originalKey);await refreshConversations();}
+    if(state.draftText!==text){state.draftText=text;state.draftKey=crypto.randomUUID();}
+    const result=await post(`/conversations/${state.cid}/messages`,{content:text,request_id:state.draftKey});
+    state.draftKey=null;state.draftText=null;writeDraft('');state.anchorId=null;state.messagePage=1;
+    await loadMessages();state.busy=false;state.pendingMessage=null;if(!sameView(scope))return;renderChat();$('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
+    if(result.question.status==='failed')toast('问题已保存。回答未完成，可在消息下方重试。');
+    else $('#chat-input').focus();
+  }catch(e){state.busy=false;state.pendingMessage=null;writeDraft(text);if(sameView(scope)){renderChat();$('#chat-input').value=text;toast(e.message);}}
+}
+
+document.addEventListener('submit',async e=>{
+  const form=e.target;e.preventDefault();if(form.id==='login-form'||form.id==='register-form'){await submitAuth(form);return;}const button=form.querySelector('button[type=submit]'),scope=viewScope();
+  try{
+    if(form.id==='chat-form'){const text=$('#chat-input').value.trim();if(text)await send(text);}
+    if(form.id==='history-form'){state.page=1;await loadHistory();}
+    if(form.id==='question-filter'){state.page=1;await loadQuestions();}
+    if(form.id==='upload-form'){
+      button.disabled=true;const file=form.elements.file.files[0];if(!file)return;if(file.size>state.health.limits.upload_bytes)throw new Error('文件超过当前上传大小限制');const data=new FormData();data.set('file',file);const r=await api('/question-banks/preview',{method:'POST',body:data});if(!sameView(scope)||form.elements.file.files[0]!==file)return;state.preview=r.preview_id;state.importName=form.elements.name.value.trim();$('#upload-preview').innerHTML=`<div class="results-head"><strong>${r.valid_count} 道题校验通过</strong><span>${r.errors.length} 行错误</span></div>${r.errors.map(x=>`<div class="error">第 ${x.row} 题：${esc(x.error)}</div>`).join('')}<div class="preview-list">${r.items.map((q,i)=>`<div class="preview-row">${i+1}. [${types[q.question_type]}] ${esc(q.stem)}</div>`).join('')}</div>${r.preview_id?'<p class="small muted">预览有效期 15 分钟。仅展示前 20 道题。</p><button class="btn" data-action="confirm-import">确认导入 ↗</button>':'<p class="small muted">请修正错误后重新上传，当前未保存任何题目。</p>'}`;
+    }
+    if(form.id==='tags-form'){button.disabled=true;const ids=new FormData(form).getAll('point').map(Number);await api(`/messages/${form.dataset.id}/knowledge-points`,{method:'PUT',body:JSON.stringify({knowledge_point_ids:ids})});if(!sameView(scope))return;$('#modal').close();toast('知识点已更新');if(state.view==='chat'){if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}else if(state.view==='history')await loadHistory();}
+    if(form.id==='attempt-form'){
+      button.disabled=true;const fd=new FormData(form);const answer=state.question.question_type==='short_answer'?String(fd.get('answer')||'').trim():fd.getAll('choice').join(',');if(!answer)throw new Error('请先填写或选择答案');if(state.attemptText!==answer){state.attemptKey=crypto.randomUUID();state.attemptText=answer;}await post(`/questions/${state.question.id}/attempts`,{submitted_answer:answer,request_id:state.attemptKey});if(!sameView(scope))return;state.attemptKey=null;state.attemptText=null;state.page=1;await loadAttempts();toast('本次作答已保存，未自动评分');
+    }
+  }catch(err){if(form.id==='login-form')$('#login-error').innerHTML=`<div class="error">${esc(err.message)}</div>`;else toast(err.message);}
+  finally{if(button)button.disabled=false;}
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-action]');if(!b||b.disabled)return;const a=b.dataset.action,scope=viewScope();
+  if(state.busy && !['close-modal','copy-message','copy-code','toggle-menu','close-menu','ai-info','ai-check','view-diagram','download-diagram-png','retry-diagram'].includes(a)){toast('请等待当前回答完成');return;}
+  try{
+    if(a==='auth-mode')switchAuthMode(b.dataset.mode);
+    if(a==='toggle-auth-password')toggleAuthPassword(b);
+    if(a==='toggle-menu')document.body.classList.toggle('menu-open');
+    if(a==='close-menu')document.body.classList.remove('menu-open');
+    if(a==='copy-message'){const m=state.messages.find(m=>String(m.id)===b.dataset.id);if(m){await copyText(m.content);toast('回答已复制');}}
+    if(a==='copy-code'){await copyText(decodeURIComponent(b.dataset.copy));toast('代码已复制');}
+    if(a==='view-diagram')await openChenDiagram(b.dataset.id);
+    if(a==='download-diagram-png')await downloadChenPNG(b.dataset.id,b.dataset.url,b);
+    if(a==='retry-diagram'){
+      const url=chenDiagramUrl(b.dataset.url,b.dataset.id),figure=b.closest('.chen-diagram');
+      if(!url||!figure)throw new Error('图示地址不正确，请刷新后重试');
+      const image=figure.querySelector('.chen-diagram-image');
+      figure.querySelector('.chen-diagram-error').hidden=true;image.hidden=false;image.src=url+'?reload='+Date.now();
+    }
+    if(a==='ai-info')await openAiInfo();
+    if(a==='ai-check')await checkAiConnection();
+    if(a==='ai-models')await loadAiModels();
+    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}document.body.classList.remove('menu-open');await navigate(b.dataset.view);}
+    if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
+    if(a==='logout'){stopStudyPolling();await post('/auth/logout');clearUserDrafts();state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;document.body.classList.remove('menu-open');renderLogin();}
+    if(a==='new-chat'){saveChatDraft();state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;renderChat();}
+    if(a==='prompt'){$('#chat-input').value=b.dataset.text;saveChatDraft();$('#chat-input').focus();}
+    if(a==='delete-chat')modal('删除这次讨论？','<p>讨论及消息将被删除，历史消息引用会被清理。已有知识整理和考察保存的学习快照仍会保留。</p><br><button class="btn danger" data-action="confirm-delete-chat">确认删除</button>');
+    if(a==='confirm-delete-chat'){await api('/conversations/'+state.cid,{method:'DELETE'});state.cid=null;state.messages=[];await refreshConversations();$('#modal').close();renderChat();}
+    if(a==='retry'){state.busy=true;b.disabled=true;saveChatDraft();try{const m=await api('/messages/'+b.dataset.id);if(m.status==='pending'&&m.retry_after_seconds>0){toast('回答仍在生成，已刷新当前状态。');}else{await post(`/messages/${b.dataset.id}/retry`);}await loadMessages(false);}finally{state.busy=false;if(state.user&&state.view==='chat')renderChat();}}
+    if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'知序回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
+    if(a==='open-conversation'){if(state.view==='chat')saveChatDraft();state.cid=Number(b.dataset.id);state.anchorId=Number(b.dataset.messageId)||null;state.messagePage=1;$('#modal').close();beginView('chat');shell();if(await loadMessages()!==false&&state.view==='chat')renderChat();}
+    if(a==='edit-tags'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('修正知识点',`<form id="tags-form" data-id="${m.id}"><p class="small muted">可多选或清空；保存后历史筛选立即生效。</p><label>知识点<select name="point" multiple>${pointOptions(m.knowledge_points.map(x=>x.id))}</select></label><button class="btn" type="submit">保存修改</button></form>`);}
+    if(a==='last-week'){const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Shanghai'}));const dow=(now.getDay()+6)%7;now.setDate(now.getDate()-dow);now.setHours(0,0,0,0);const local=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T00:00`;$('#history-form').elements.end.value=local(now);now.setDate(now.getDate()-7);$('#history-form').elements.start.value=local(now);state.page=1;await loadHistory();}
+    if(a==='clear-history'){const form=$('#history-form');form.reset();form.querySelectorAll('select option').forEach(option=>option.selected=false);state.page=1;await loadHistory();}
+    if(a==='upload')uploadModal();
+    if(a==='confirm-import'){if(!state.preview)throw new Error('请重新检查文件');b.disabled=true;await post('/question-banks/confirm',{preview_id:state.preview,name:$('#upload-form').elements.name.value.trim()});$('#modal').close();state.view='banks';state.page=1;shell();await renderBanks();toast('题库已完整导入');}
+    if(a==='open-bank')await openBank(Number(b.dataset.id));
+    if(a==='back-bank')await openBank(state.bank.id);
+    if(a==='practice')await practice(Number(b.dataset.id));
+    if(a==='delete-bank')modal('删除这个题库？','<p>已有作答记录的题库不能删除。未练习过的题库删除后无法恢复。</p><br><button class="btn danger" data-action="confirm-delete-bank">确认删除</button>');
+    if(a==='confirm-delete-bank'){await api('/question-banks/'+state.bank.id,{method:'DELETE'});$('#modal').close();await navigate('banks');}
+    if(a==='show-reference'){if(state.referenceOpen){$('#reference-answer').innerHTML='';state.referenceOpen=false;b.textContent='展开参考答案';}else{const r=await api(`/questions/${state.question.id}/reference`);if(!sameView(scope))return;$('#reference-answer').innerHTML=`<div class="answer-block"><strong>参考答案</strong>\n${esc(r.answer??'未提供')}\n\n<strong>解析</strong>\n${esc(r.explanation??'未提供')}\n\n<span class="small muted">来源：${esc(r.source)}</span></div>`;state.referenceOpen=true;b.textContent='收起参考答案';}}
+    if(a==='page'){state.page=Number(b.dataset.page);if(state.view==='history')await loadHistory();if(state.view==='banks')await renderBanks();if(state.view==='questions')await loadQuestions();if(state.view==='practice')await loadAttempts();}
+    if(a==='message-page'){saveChatDraft();state.anchorId=null;state.messagePage=Number(b.dataset.page);if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}
+  }catch(err){toast(err.message);}finally{b.disabled=false;}
+});
+document.addEventListener('change',async e=>{try{if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(e.target.id==='conversation-select'&&state.busy){e.target.value=state.cid||'';toast('请等待当前回答完成');return;}if(e.target.id==='style-select')await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);if(e.target.id==='conversation-select'){saveChatDraft();state.anchorId=null;state.cid=Number(e.target.value)||null;state.messagePage=1;if(await loadMessages()!==false&&state.view==='chat')renderChat();}}catch(err){toast(err.message);}});
+document.addEventListener('error',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=true;error.hidden=false;}},true);
+document.addEventListener('load',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=false;error.hidden=true;}},true);
+document.addEventListener('input',e=>{if(e.target.id==='chat-input')saveChatDraft();});
+document.addEventListener('keydown',e=>{if(e.target.id==='chat-input'&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('#chat-form').requestSubmit();}});
+async function initialize(){state.health=await api('/health');state.courses=await api('/courses');let selected;try{selected=Number(sessionStorage.getItem('study:course:'+state.user.id));}catch{}await switchCourse(state.courses.some(c=>c.id===selected)?selected:(state.courses.find(c=>c.name==='数据库系统概论')||state.courses[0])?.id);}
+document.addEventListener('DOMContentLoaded',async()=>{try{state.health=await api('/health');state.user=await api('/me');await initialize();}catch(e){if(state.user)toast(e.message);else renderLogin();}});

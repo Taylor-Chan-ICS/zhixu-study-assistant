@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="1280" viewBox="0 0 2200 1280">
+<rect width="100%" height="100%" fill="white"/>
+<text x="1100" y="44" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="36">图 3　导入题库与练习记录</text>
+<text x="1100" y="94" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="23">多对多的“关联”联系带标签来源属性；关系模式使用关联表实现。</text>
+<line x1="300.0" y1="296.0" x2="300.0" y2="209.0" stroke="black" stroke-width="1.5"/>
+<line x1="950.1333333333333" y1="296.0" x2="818.6799849202077" y2="206.3727169910507" stroke="black" stroke-width="1.5"/>
+<line x1="1000.0" y1="296.0" x2="1000.0" y2="209.0" stroke="black" stroke-width="1.5"/>
+<line x1="1049.8666666666666" y1="296.0" x2="1181.3200150797923" y2="206.3727169910507" stroke="black" stroke-width="1.5"/>
+<line x1="1650.1333333333334" y1="296.0" x2="1518.6799849202077" y2="206.3727169910507" stroke="black" stroke-width="1.5"/>
+<line x1="1700.0" y1="296.0" x2="1700.0" y2="209.0" stroke="black" stroke-width="1.5"/>
+<line x1="1749.8666666666666" y1="296.0" x2="1881.3200150797923" y2="206.3727169910507" stroke="black" stroke-width="1.5"/>
+<line x1="281.3" y1="884.0" x2="205.72047384515372" y2="1021.4173202815388" stroke="black" stroke-width="1.5"/>
+<line x1="318.7" y1="884.0" x2="394.2795261548463" y2="1021.4173202815388" stroke="black" stroke-width="1.5"/>
+<line x1="962.6" y1="884.0" x2="810.1742533847846" y2="1022.5688605592867" stroke="black" stroke-width="1.5"/>
+<line x1="1000.0" y1="884.0" x2="1000.0" y2="1021.0" stroke="black" stroke-width="1.5"/>
+<line x1="1037.4" y1="884.0" x2="1189.8257466152154" y2="1022.5688605592867" stroke="black" stroke-width="1.5"/>
+<line x1="1681.3" y1="884.0" x2="1605.7204738451537" y2="1021.4173202815388" stroke="black" stroke-width="1.5"/>
+<line x1="1718.7" y1="884.0" x2="1794.2795261548463" y2="1021.4173202815388" stroke="black" stroke-width="1.5"/>
+<line x1="300.0" y1="816.0" x2="300.0" y2="629.0" stroke="black" stroke-width="1.5"/>
+<text x="319.0" y="785.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="300.0" y1="551.0" x2="300.0" y2="364.0" stroke="black" stroke-width="1.5"/>
+<text x="281.0" y="395.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="392.0" y1="330.0" x2="592.0" y2="330.0" stroke="black" stroke-width="1.5"/>
+<text x="423.0" y="349.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="708.0" y1="330.0" x2="908.0" y2="330.0" stroke="black" stroke-width="1.5"/>
+<text x="877.0" y="311.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="1092.0" y1="330.0" x2="1292.0" y2="330.0" stroke="black" stroke-width="1.5"/>
+<text x="1123.0" y="349.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="1408.0" y1="330.0" x2="1608.0" y2="330.0" stroke="black" stroke-width="1.5"/>
+<text x="1577.0" y="311.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="392.0" y1="850.0" x2="592.0" y2="850.0" stroke="black" stroke-width="1.5"/>
+<text x="423.0" y="869.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="708.0" y1="850.0" x2="908.0" y2="850.0" stroke="black" stroke-width="1.5"/>
+<text x="877.0" y="831.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="1654.2307692307693" y1="364.0" x2="1377.5565610859728" y2="569.5294117647059" stroke="black" stroke-width="1.5"/>
+<text x="1618.015553918767" y="367.2339109303308" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">1</text>
+<line x1="1322.4434389140272" y1="610.4705882352941" x2="1045.7692307692307" y2="816.0" stroke="black" stroke-width="1.5"/>
+<text x="1081.984446081233" y="812.7660890696692" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="1700.0" y1="364.0" x2="1700.0" y2="551.0" stroke="black" stroke-width="1.5"/>
+<text x="1681.0" y="395.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">M</text>
+<line x1="1700.0" y1="629.0" x2="1700.0" y2="816.0" stroke="black" stroke-width="1.5"/>
+<text x="1719.0" y="785.0" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="26">N</text>
+<line x1="1758.0" y1="590.0" x2="1887.0" y2="590.0" stroke="black" stroke-width="1.5"/>
+<rect x="208.0" y="296.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="300" y="330" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">课程</text>
+<rect x="908.0" y="296.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1000" y="330" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题库</text>
+<rect x="1608.0" y="296.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="330" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题目</text>
+<rect x="208.0" y="816.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="300" y="850" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">用户</text>
+<rect x="908.0" y="816.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1000" y="850" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题库作答</text>
+<rect x="1608.0" y="816.0" width="184" height="68" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="850" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">知识点</text>
+<ellipse cx="300" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="300" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">课程编号</text>
+<ellipse cx="780" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="780" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">题库编号</text>
+<ellipse cx="1000" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1000" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题库名称</text>
+<ellipse cx="1220" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1220" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">来源文件名</text>
+<ellipse cx="1480" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1480" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">题目编号</text>
+<ellipse cx="1700" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题干</text>
+<ellipse cx="1920" cy="180" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1920" y="180" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">题型</text>
+<ellipse cx="190" cy="1050" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="190" y="1050" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">用户编号</text>
+<ellipse cx="410" cy="1050" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="410" y="1050" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">登录名</text>
+<ellipse cx="780" cy="1050" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="780" y="1050" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">作答编号</text>
+<ellipse cx="1000" cy="1050" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1000" y="1050" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">提交答案</text>
+<ellipse cx="1220" cy="1050" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1220" y="1050" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">作答时间</text>
+<ellipse cx="1590" cy="1050" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1590" y="1050" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28" text-decoration="underline">知识点编号</text>
+<ellipse cx="1810" cy="1050" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1810" y="1050" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">名称</text>
+<polygon points="242.0,590 300,551.0 358.0,590 300,629.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="300" y="590" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">拥有</text>
+<polygon points="592.0,330 650,291.0 708.0,330 650,369.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="650" y="330" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">包含</text>
+<polygon points="1292.0,330 1350,291.0 1408.0,330 1350,369.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1350" y="330" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">收录</text>
+<polygon points="592.0,850 650,811.0 708.0,850 650,889.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="650" y="850" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">提交</text>
+<polygon points="1292.0,590 1350,551.0 1408.0,590 1350,629.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1350" y="590" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">对应</text>
+<polygon points="1642.0,590 1700,551.0 1758.0,590 1700,629.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1700" y="590" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">关联</text>
+<ellipse cx="1980" cy="590" rx="93.0" ry="29.0" fill="white" stroke="black" stroke-width="1.5"/>
+<text x="1980" y="590" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="28">标签来源</text>
+<text x="1100" y="1188" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="23">题库与作答中冗余保存的 user_id 在物理设计中说明，不重复画成概念属性。</text>
+<text x="1100" y="1222" text-anchor="middle" dominant-baseline="central" font-family="SimSun,Songti SC,serif" font-size="23">题库参考答案来自导入文件；题库作答允许未评分，区别于图 4 的 AI 考察。</text>
+</svg>

@@ -1,0 +1,184 @@
+[
+  {
+    "question_type": "short_answer",
+    "stem": "数据模型由哪三个基本要素组成？分别描述什么？",
+    "options": null,
+    "answer": "数据结构描述对象及联系；数据操作描述允许的操作及规则；完整性约束限定数据状态和状态变化应满足的条件。",
+    "explanation": "整理者补充与核验：三者分别对应静态结构、动态行为和语义限制。",
+    "knowledge_points": [
+      "数据模型"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "解释数据库的逻辑独立性和物理独立性，并指出分别由哪一层映像支持。",
+    "options": null,
+    "answer": "逻辑独立性指逻辑模式变化时，可通过调整外模式/模式映像保持应用所见结构稳定；物理独立性指存储组织变化时，可调整模式/内模式映像，使逻辑模式及应用不必随之改变。",
+    "explanation": "整理者补充与核验：两级映像隔离了不同抽象层；独立性不等于任意结构变更都无需应用调整。",
+    "knowledge_points": [
+      "三级模式与数据独立性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "关系模式与关系实例有什么区别？请举例。",
+    "options": null,
+    "answer": "模式是关系的结构与约束定义；实例是某一时刻满足该模式的元组集合。例如学生(学号,姓名)是模式，{(1,甲),(2,乙)}是一个实例。",
+    "explanation": "整理者补充与核验：示例由整理者构造；模式相对稳定，实例随增删改变化。",
+    "knowledge_points": [
+      "关系模型"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "等值连接与自然连接有何联系和区别？",
+    "options": null,
+    "answer": "等值连接按指定属性相等组合元组；自然连接按所有同名属性相等进行连接，并只保留一份同名属性。自然连接是特殊的等值连接。",
+    "explanation": "整理者补充与核验：无同名属性时自然连接退化为笛卡儿积；普通等值连接可以比较不同名属性。",
+    "knowledge_points": [
+      "关系代数",
+      "连接查询"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "给定 SPJ(SNO text, PNO text, JNO text, QTY integer)，表示供应商、零件、工程和供应数量；同一供应商可向同一工程供应多种零件。用 SQL 查询向工程 J1 供货的供应商号，结果去重。",
+    "options": null,
+    "answer": "SELECT DISTINCT SNO\nFROM SPJ\nWHERE JNO = 'J1';",
+    "explanation": "整理者补充与核验：DISTINCT 消除同一供应商多种零件形成的重复；DIST 不是合法关键字。以 PostgreSQL 17 在独立实例执行验证。",
+    "knowledge_points": [
+      "SELECT 查询"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "给定 P(PNO text PRIMARY KEY, PNAME text, COLOR text, WEIGHT integer)。用 SQL 将所有红色零件改为蓝色，其他颜色保持不变。",
+    "options": null,
+    "answer": "UPDATE P\nSET COLOR = '蓝'\nWHERE COLOR = '红';",
+    "explanation": "整理者补充与核验：WHERE 限定更新范围；该语句只在可丢弃测试实例执行，未在网站数据库执行。",
+    "knowledge_points": [
+      "SQL 数据更新"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "给定 SPJ(SNO text, PNO text, JNO text, QTY integer)，表示供应商、零件、工程和供应数量；同一供应商可向同一工程供应多种零件。用显式列名插入供应商 S2 向工程 J6 供应零件 P4、数量 200 的记录。",
+    "options": null,
+    "answer": "INSERT INTO SPJ (SNO, PNO, JNO, QTY)\nVALUES ('S2', 'P4', 'J6', 200);",
+    "explanation": "整理者补充与核验：原题元组叙述顺序是供应商、工程、零件、数量，表定义顺序却是供应商、零件、工程、数量；显式列名避免错位。",
+    "knowledge_points": [
+      "SQL 数据更新"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "SQL 中基本表和普通视图分别是什么？二者如何联系？",
+    "options": null,
+    "answer": "基本表存储数据；普通视图保存查询定义，其结果由底层表或视图计算得到。普通视图通常不单独存储查询结果，物化视图另当别论。",
+    "explanation": "整理者补充与核验：视图提供逻辑接口；能否更新取决于定义及 DBMS 支持，不能把所有视图都视为可更新。",
+    "knowledge_points": [
+      "视图"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "SQL 中 NULL 表示什么？普通比较及 AND、OR、NOT 如何处理 UNKNOWN？请给出 TRUE AND FALSE、UNKNOWN AND UNKNOWN、FALSE OR UNKNOWN 的结果。",
+    "options": null,
+    "answer": "NULL 表示未知、缺失或不适用。普通等值比较涉及 NULL 通常得到 UNKNOWN，应使用 IS NULL 判断。所问结果依次为 FALSE、UNKNOWN、UNKNOWN；NOT UNKNOWN 仍为 UNKNOWN。",
+    "explanation": "整理者补充与核验：WHERE 仅保留 TRUE；AND 遇 FALSE 得 FALSE，OR 遇 TRUE 得 TRUE，其余按三值逻辑处理。独立 PostgreSQL 实例验证全部九种 AND/OR 组合。",
+    "knowledge_points": [
+      "SQL 空值"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "自主存取控制与强制存取控制分别依据什么决定数据库访问？",
+    "options": null,
+    "answer": "自主存取控制依据用户或角色对对象拥有的授权；强制存取控制依据主体许可级别、客体安全标记及系统统一策略决定访问。",
+    "explanation": "整理者补充与核验：自主授权也受系统规则约束；强制策略不能由普通对象拥有者自行绕过。",
+    "knowledge_points": [
+      "数据库安全性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "数据库审计有什么作用？审计是否能替代权限控制？",
+    "options": null,
+    "answer": "审计按配置记录访问和操作事件，用于追责、调查及异常检测；不能替代事前权限检查。",
+    "explanation": "整理者补充与核验：原网页“所有操作自动记录”过于绝对，实际记录范围由审计策略决定。",
+    "knowledge_points": [
+      "数据库安全性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "数据库完整性与安全性的目标有何区别？为什么二者都需要？",
+    "options": null,
+    "answer": "完整性约束防止数据违反结构和业务语义；安全性控制防止未经授权的访问和破坏。合法用户也可能提交错误数据，因此授权与约束需同时存在。",
+    "explanation": "整理者补充与核验：授权解决能否操作，完整性解决操作后的数据是否合法。",
+    "knowledge_points": [
+      "完整性约束",
+      "数据库安全性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "DBMS 的完整性控制机制通常应具备哪三方面功能？",
+    "options": null,
+    "answer": "定义约束、检查约束、处理违约。违约处理可拒绝操作，或按已声明的参照动作执行级联、置空等处理。",
+    "explanation": "整理者补充与核验：参照动作仍须满足其他约束；不能把所有违约都理解为无条件级联。",
+    "knowledge_points": [
+      "完整性约束"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "给定 R(A,B,C,D,E)，F={B→D, DE→C, EC→B}，除 F 及其逻辑推论外无其他函数依赖。求全部候选键、主属性和非主属性。",
+    "options": null,
+    "answer": "候选键为 ABE、ADE、ACE。五个属性均为主属性，无非主属性。",
+    "explanation": "整理者补充与核验：A、E 不在任何依赖右部，所有候选键必含 AE；AE 本身闭包仅为 AE，分别补 B、D、C 均能闭包到全属性且均最小。枚举全部 32 个属性子集复核。",
+    "knowledge_points": [
+      "函数依赖",
+      "候选键",
+      "主属性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "给定 R(A,B,C,D,E)，F={A→B, BC→D, DE→A}，其余依赖仅由 F 推出。求全部候选键，并判断是否属于 3NF、BCNF。",
+    "options": null,
+    "answer": "候选键 ACE、BCE、CDE；全部属性均为主属性，因此满足 3NF。A→B 非平凡且 A 不是超键，故不满足 BCNF。",
+    "explanation": "整理者补充与核验：C、E 必须在键内；CE 加 A、B、D 分别可推出全属性且满足最小性。A 的闭包为 AB。",
+    "knowledge_points": [
+      "函数依赖",
+      "候选键",
+      "第三范式",
+      "BCNF"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "判断“任何三属性关系模式都属于第三范式”是否正确；若错误，请给出明确的函数依赖反例。",
+    "options": null,
+    "answer": "错误。取 R(A,B,C)，F={A→B, B→C}，唯一候选键为 A。B→C 非平凡，B 非超键且 C 非主属性，违反 3NF。",
+    "explanation": "整理者补充与核验：反例由整理者构造。B 的闭包为 BC，不能决定 A；也因此不满足 BCNF。",
+    "knowledge_points": [
+      "函数依赖",
+      "第三范式",
+      "BCNF"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "证明：BCNF 蕴含 3NF，而 3NF 不一定蕴含 BCNF；请给出反例。",
+    "options": null,
+    "answer": "BCNF 要求每个非平凡依赖的决定因素都是超键，满足 3NF 的超键条件。反例：R(A,B,C)，F={AB→C, C→B}。候选键 AB、AC，所有属性均为主属性，满足 3NF；C→B 的 C 非超键，违反 BCNF。",
+    "explanation": "整理者补充与核验：反例由整理者构造。AB、AC 闭包为 ABC，C 闭包为 BC；穷举子集复核键及全部导出依赖。",
+    "knowledge_points": [
+      "函数依赖",
+      "候选键",
+      "第三范式",
+      "BCNF"
+    ]
+  }
+]

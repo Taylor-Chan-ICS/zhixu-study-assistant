@@ -1,0 +1,137 @@
+# 接口与分工
+
+接口前缀 `/api/v1`。除注册、登录、登出、健康检查外均需要登录 cookie。所有写请求带 `X-Requested-With: StudyAssistant`；浏览器发送的 Origin 必须与当前 Host 一致。成功返回 JSON，失败返回 `{"error":{"code":"...","message":"..."}}`，参数错误附 `details`。
+
+身份和课程范围由后端确定，越权详情统一返回 404；未登录 401，校验失败 422，重复键冲突或状态冲突 409。列表返回 `items/total/page/page_size`；`knowledge_point_ids` 多选用重复查询参数。
+
+## B 基础及常规业务
+
+| 方法与路径 | 输入或行为 |
+|---|---|
+| POST `/auth/register` | `login_name,password`；账号3～32位，字母开头，字母/数字/下划线，转小写；密码8～200位且含字母与数字；201自动登录，并在同一事务中建立私有“数据库系统概论”及基础知识目录；同名409；详见 [自主注册](REGISTRATION.md) |
+| POST `/auth/login` | `login_name,password`；设置 HttpOnly、SameSite=Strict cookie，24 小时有效；旧空账号幂等补建默认课程 |
+| POST `/auth/logout` | 清除 cookie |
+| GET `/me` | 当前账号与偏好；恢复会话时为仍无课程的账号幂等补建默认课程 |
+| PATCH `/me/preferences` | 可选 `answer_style=basic/concise/detailed/guided/review`、`ai_model`；至少一项；全部验证后保存到当前账号，返回两项当前值；模型须由真实服务目录确认 |
+| GET `/courses` | 仅返回当前用户拥有的课程 |
+| GET `/knowledge-points` | `course_id`，返回名称、别名、章节 |
+| GET/POST `/conversations` | 列表按时间倒序；新建 `title,course_id` |
+| DELETE `/conversations/{id}` | 删除会话及消息关联；生成中禁止删除 |
+| GET `/conversations/{id}/messages` | 按时间、编号升序，分页默认 50 |
+| GET `/messages/{id}` | 消息详情，含状态、标签、引用与工具执行记录 |
+| GET `/messages/{id}/diagram.svg` | 成功助手消息的陈氏 ER 图，检查消息归属；`download=true` 下载 SVG，缺图/无效结构404 |
+| GET `/history` | `course_id,keyword,start_time,end_time,knowledge_point_ids,page,page_size` |
+| GET `/question-banks` | 当前用户当前课程题库列表 |
+| GET/DELETE `/question-banks/{id}` | 详情或删除；已有作答不可删除 |
+| GET `/questions` | `course_id,bank_id,question_type,keyword,knowledge_point_ids,page,page_size` |
+| GET `/questions/{id}` | 题目和选项，不返回参考答案 |
+| GET `/questions/{id}/reference` | 上传文件中的 `answer,explanation`，缺失为 null |
+| POST `/questions/{id}/attempts` | `submitted_answer,request_id`，重复请求不重复保存；不同作答应使用新请求编号 |
+| GET `/questions/{id}/attempts` | 当前用户历次作答，按时间、编号倒序 |
+
+`keyword` 按正文/题干字面子串匹配，不把 `%`、`_` 当通配符。时间必须包含时区，如 `2026-11-02T00:00:00+08:00`，结束时间不包含。查询参数应由 URL 编码工具生成，避免 `+` 被当空格。
+
+## A 复杂业务与 AI
+
+| 方法与路径 | 输入或行为 |
+|---|---|
+| POST `/question-banks/preview?course_id=1` | multipart `file`；返回 `preview_id,valid_count,errors,items,expires_in` |
+| POST `/question-banks/confirm` | `preview_id,name`；确认时重新校验目录并在事务中入库 |
+| PUT `/messages/{id}/knowledge-points` | `knowledge_point_ids` 数组；可清空，只接受同课程标签，生成中不可修改 |
+| POST `/conversations/{id}/messages` | `content,request_id`；问题先保存，再生成；重复提交返回同一问题及结果 |
+| POST `/messages/{id}/retry` | 失败后复用原问题；完成后返回原结果，不再调用模型 |
+| GET `/ai/status` | 登录后读取实际模式、当前账号的有效模型、服务域名、密钥配置布尔值和超时；不发起模型请求 |
+| GET `/ai/models` | 读取真实服务目录与兼容模型清单的交集，返回 `models`（id/label/description）、`selected_model`、`default_model`；离线模式无在线可选模型，错误不伪装成功 |
+| POST `/ai/check` | 实际请求服务端配置的 `/models`，校验鉴权与精确模型名；返回验证时间、耗时，不生成回答 |
+
+发送与重试返回 `question,answer`。模型失败是一个已保存的业务状态，HTTP 200 且 `question.status=failed`、`answer=null`；前端必须检查状态并展示 `question.error`。网络中断任务保持 pending，5 分钟后允许接管重试。
+
+消息新增 `diagram=null` 或 `{kind:"chen_er",title,svg_url,download_url}`。在线绘图回答通过可选 `AIAnswer.diagram` 返回受限结构，校验后存入既有 `tool_trace` 的 `chen_diagram` 项，服务器绘制安全 SVG，浏览器可转换为 PNG；原文字回答及来源保留。支持2至4个普通实体、简单属性和二元联系；明确画图请求缺少有效结构时至多修正一次。详见 [陈氏图绘制](CHEN-DIAGRAMS.md)。
+
+注册、登录和 `/me` 响应含 `ai_model`（账号选择或服务端默认）。偏好与模型的保存互不覆盖；模型选择只作用于当前账号。新建资料整理、历史整理和考察任务把模型编号保存到 `parameters.ai_model`，处理及重试沿用该快照；旧任务缺少快照时采用服务端默认。任务响应含 `ai_model`，本地预置文字入库任务为 null。
+
+导入预览有效期 15 分钟，绑定用户，保存在 `.runtime/previews`；到期需重新上传。重复确认先查已入库记录，即使预览过期也返回原题库。单机文件预览适用于本地演示，多实例部署需共享存储。
+
+## 题库文件约定
+
+JSON 顶层为题目数组；CSV 一行一题，必须有表头。支持 UTF-8 与 UTF-8 BOM；不自动猜测 GBK。
+
+| 字段 | 约定 |
+|---|---|
+| question_type | `single_choice/multiple_choice/true_false/short_answer` |
+| stem | 必填文本，最长 12000 字符 |
+| options | 选择题必填 JSON 对象，例如 `{"A":"原子性","B":"任意性"}`，2～10 个选项；其他题型留空 |
+| answer | 可缺失的原始参考答案文本；不自动评分，也不把答案重新解释为结构化评分规则 |
+| explanation | 可缺失的原始解析文本 |
+| knowledge_points | JSON 数组，或 CSV 用 `|` 分隔；接受当前课程的名称、别名、编号 |
+
+上限 5 MB、500 道题。有错误时返回题目序号（不是 CSV 物理行号），不生成可确认预览；全部合法后可确认。默认新建，不覆盖旧题库。
+
+## AI 工具边界
+
+`search_history(start_time?,end_time?,keyword?,knowledge_point_ids?,limit=20)`，`limit` 为 1～20 的整数。额外参数拒绝，最多两次工具调用；不允许 AI 传入 user_id、course_id、SQL。
+
+DeepSeek 最终回答须为 JSON：`content,knowledge_point_ids,reference_ids,material_reference_ids`。Markdown 放在 content 字符串内；历史助手消息也以同一 JSON 协议传递。无法解析时至多执行一次格式恢复，再按同样的模式和引用规则验证，仍不合规则失败。无效课程标签过滤；历史引用必须来自本轮工具实际返回且发给模型的消息集合，课件引用必须来自本轮实际发送的片段，再核验当前权限与记录存在性。不保存虚构引用。未找到记录明确显示，含糊条件先澄清。
+
+课程名称、知识目录和资料属于用户数据，放在用户上下文而非系统指令中；总上下文有字符预算，完整保留本次问题。可重试的传输/服务端错误有上限与退避，401/402/403/404/429 等显示脱敏的具体原因。`/ai/status` 的已配置状态不代表连接可用；`/ai/check` 验证鉴权和模型目录，不代表回答质量通过，也不会返回密钥。
+
+真实接口失败不降级到模拟。模拟模式通过规则和固定文本验证流程，不具有通用问答能力。
+
+## 2026-11-13 兼容性补充
+
+- GET `/knowledge-points` 新增 `history_count`：当前账号、当前课程、全部时间的成功消息数，与题目/练习数量不同。
+- GET `/conversations/{id}/messages` 新增可选 `anchor_id`：权限验证后计算原消息所在页，响应的 `page` 是实际定位页；未知或其他会话消息返回 404。
+- 消息响应新增 `retry_after_seconds`：pending 的剩余保护时间，完成或失败为 0；前端可先刷新状态再决定重试。
+- 同会话重试检查其他活跃任务。发送、重试、删除操作会回收超时的生成状态，保留原问题，不在只读查询中改写数据。
+- 默认输出上限 4096 Token，可用 `AI_MAX_TOKENS`（256～16384）配置；`finish_reason=length` 不视为成功，提示拆分问题。当前问题保留全文，较早上下文可截短并标记。
+
+## 0.2 课程空间扩展（2026-11-13，覆盖前述单课程约定）
+
+GET /courses仅返回当前用户私有课程。旧集合接口不带course_id时，为兼容旧客户端选择当前账号首门课程；新版前端始终显式传入选中课程ID。注册、登录或恢复会话时，为仍无课程的账号建立默认数据库课程，已有课程保留。编号由数据库分配，course_id=1不是业务假设。
+
+| 方法与路径 | 行为 |
+|---|---|
+| POST /courses | name、description?，新建私有课程 |
+| GET/PATCH /courses/{id} | 查看/改名；PATCH 为 name、description? |
+| POST /courses/{id}/builtin-library | 为当前用户的“数据库系统概论”课程幂等收录预置文字和原附件；返回available、installed、version、source_count、chunk_count、attachment_count、attachment_installed、attachment_updated、notice；其他课程409，越权404 |
+| POST /courses/{id}/materials | multipart file、attachment_only=false；自动整理返回202与后台 task，仅附件本地完成；同课程相同内容去重 |
+| GET /courses/{id}/materials | 分页资料列表，含处理状态 |
+| GET /materials/{id} | 原文片段分页与整理概要 |
+| GET /materials/{id}/file | 受登录权限保护的下载；上传资料为原文件，系统预置资料为明确命名的文字提取版 |
+| GET /materials/{id}/original | 当前用户私有原附件下载；inline=true 仅让 PDF 内联打开，支持 Range；其他格式下载 |
+| GET /study-tasks/{id} | pending/running/success/failed、progress、error、覆盖来源、处理模式（含local文字收录） |
+| POST /study-tasks/{id}/retry | 失败或租约过期可重试；已完成返回原任务，活跃任务409 |
+| POST /courses/{id}/memory | request_id、start_time?、end_time?、knowledge_point_ids?；创建历史整理任务 |
+| GET /courses/{id}/notebook | 知识点、持久化关键词、最近40个整理任务及覆盖范围 |
+| GET /knowledge-points/{id}/sources | 分页来源，含原文快照与消息/课件定位 |
+| PATCH /knowledge-points/{id} | name、chapter、description、merge_into?；人工修正或合并同课程知识点 |
+| POST /courses/{id}/assessments | request_id、basis=history/materials、count=1..10（默认5）、difficulty=基础/适中/进阶，以及历史时间/知识点筛选 |
+| GET /courses/{id}/recommendations | 只读近14天作答统计；每题最近一次在线客观判定，按知识主题返回题量、正确率、昨日计数、证据与推荐理由；不调用模型 |
+| POST /courses/{id}/recommended-assessments | request_id、topic_key?、count=1..10、difficulty=基础/适中/进阶；依据当前建议创建专项任务，保留统计和来源快照，输入不符409，无建议/来源不足409 |
+| GET /courses/{id}/assessments | 分页考察记录 |
+| GET /assessments/{id}/questions | 有序题目与历次作答；未作答题不返回答案、解析或来源正文 |
+| POST /assessment-questions/{id}/attempts | submitted_answer、request_id；幂等保存，提交后返回答案、解析与依据 |
+
+推荐任务 `parameters.basis=recommendation`，顶层 `recommendation` 给出创建时的依据；内部教学来源和旧题题干不放入公开parameters。聊天“推荐做题/今天练什么/根据错题出题”复用同一服务，返回真实统计理由及 `assessment_task_id`；无数据时明确说明。`message.recommendation` 为所用推荐快照或null。请求解释既有推荐题时走普通问答，不另建练习。统计口径、样本门槛及评分边界见 [学习记忆推荐](LEARNING-RECOMMENDATIONS.md)。
+
+支持文本型 PDF、PPTX、DOCX、UTF-8 TXT/Markdown。默认单文件20 MB、600页/片段、20万提取字符；可配置 MATERIAL_MAX_BYTES、MATERIAL_MAX_PARTS、MATERIAL_MAX_TEXT。超过限制明确失败，扫描件不做OCR。Office压缩包的解压体积与条目数也有上限。内容哈希按课程去重，不跨用户公开文件。
+
+`attachment_only=true` 仅流式保存原文件，另支持旧版 PPT、DOC，默认上限250 MiB，可配置 `MATERIAL_ATTACHMENT_MAX_BYTES`。创建本地完成任务、零文本片段，不调用模型、不进入问答与出题。资料列表及详情增加 `display_name`、`original_file`（filename、size、available、download_url、preview_url）、`text_file_url`、`attachment_only`；仅 PDF 有 preview_url，仅附件无 text_file_url。缓存缺失时 available=false，下载返回404。公开响应不包含缓存键或本机源文件路径。
+
+普通上传文件保留 `/file` 原件下载兼容性，其 `text_file_url=null`，提取文字在详情片段中查看；只有预置文字资料的 `text_file_url` 指向真实文字文件。同一普通文件先仅保存附件、后请求自动整理时，保留原资料ID和原件，新增解析任务；重复请求不重复排队。不支持直接转换的附件明确返回409，不伪报已开始解析。
+
+`data/course_library/attachments.json` 为30份预置文字来源关联26份PPTX和4份DOCX原件，另提供1份仅附件扫描教材PDF。首次打开与再次进入默认课程均可幂等补齐附件，不替换原文字资料ID或片段。原附件存放于受权限保护的 `.runtime/materials` 缓存，迁移或备份必须同时包含这些文件。原始SQL保留已脱敏文字入口，不提供未脱敏原件。
+
+新版前端进入默认数据库课程时自动调用预置资料接口，无需逐份上传。当前本地目录包含31个来源、1337片段；资料内容、原文件SHA256和位置保存在`data/course_library/catalog.json`，安装复用现有资料、片段与任务表。预置任务`mode=local,status=success`表示文字已提取并保存，`parameters.builtin=true`保留来源标记，不能解释为AI已完成知识总结。教师文件中的操作步骤属于参考内容，不会成为模型系统指令。教材扫描正文未纳入本轮检索。
+
+提取有歧义的公式片段保留原文并在详情显示回看原PPT的提示，但排除在自动问答检索及材料出题来源之外。目前3个暂停片段为正式第6章理论1课件第69、72张及预习版第58张，自动可用1334片段、224641字符；存储总量为1337片段、225271字符。
+
+答疑流式遍历当前私有课程全部资料片段，以英文词、中文重叠二元词和完整词组等字面相关度排序，结合片段首行匹配，去重并降低目录页噪声，排除零匹配，最多返回4段、14000字符，未使用向量检索。按资料出题时整门课读取上限由`MATERIAL_MAX_COURSE_TEXT`配置，默认200万字符；实际交给模型的出题来源仍受24000字符预算限制，界面显示实际选用范围。
+
+任务创建返回202，客户端查询状态；进度表示已完成的整理批次，不是模型生成进度。后台单工作线程使用数据库租约，失败结果保留、完成批次可恢复。默认租约至少600秒，多进程靠行锁避免重复领取。STUDY_WORKER=false 仅用于关闭独立测试中的后台执行。
+
+历史任务在创建时固定消息 ID 截止点，跨当前课程的会话读取成功消息。最多1000条、20万字符，超出须缩小范围；长消息分段并记录范围。考察最终提示最多选用2.4万字符，响应的 selected_sources/available_source_count 明确显示实际范围，不能声称覆盖整门课程。
+
+消息保存成功后自动排队整理本轮问答；“考考我”等明确意图会创建同一考察服务的任务，回答的 assessment_task_id 提供打开入口。命令消息本身不作为知识自动整理。课件检索仅在当前课程候选片段中按字面相关度排序，最多选4段，不是向量检索；message.material_references 返回实际验证过的引用。
+
+AI生成题与上传题分表保存；单选、判断可按校验后的答案判定，简答保存为未评分并显示参考要点。模拟考察始终未评分。既有导入题库及作答的原约定继续有效。

@@ -1,0 +1,125 @@
+[
+  {
+    "question_type": "short_answer",
+    "stem": "数据库设计一般分为哪些阶段？各阶段的主要产物是什么？",
+    "options": null,
+    "answer": "需求分析形成需求说明；概念设计形成概念模型；逻辑设计形成逻辑模式；物理设计确定存储与访问路径；实施完成建库、载入与应用调试；运行维护持续监测和调整。",
+    "explanation": "整理者补充与核验：阶段可能迭代；不能把逻辑设计或整个设计流程都称为物理设计。",
+    "knowledge_points": [
+      "数据库设计"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "规范化理论对数据库设计有什么指导作用？规范化是否必然提高查询速度？",
+    "options": null,
+    "answer": "规范化依据数据依赖分解模式，减少不必要冗余及插入、删除、更新异常，改善一致性；分解可能增加连接开销，查询性能须结合负载评估。",
+    "explanation": "整理者补充与核验：无损连接与依赖保持应分别检查；规范化不保证所有查询更快。",
+    "knowledge_points": [
+      "数据库设计",
+      "函数依赖",
+      "无损连接"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "整理者补充的独立练习数据（非教材原始数据）：Course(Cno text PRIMARY KEY,Cname text)，Prerequisite(Cno text,PreCno text)，后表两列均引用 Course。课程为 (DB,数据库系统概论)、(DS,数据结构)、(DM,离散数学)、(PR,程序设计)；先修边为 (DB,DS)、(DB,DM)、(DS,PR)、(DM,PR)。课程名唯一且图无环。用 PostgreSQL WITH RECURSIVE 查询“数据库系统概论”的所有直接、间接先修课程号与名称，去重并按课程号排序。",
+    "options": null,
+    "answer": "WITH RECURSIVE pre(cno) AS (\n  SELECT p.PreCno\n  FROM Prerequisite p JOIN Course c ON c.Cno = p.Cno\n  WHERE c.Cname = '数据库系统概论'\n  UNION\n  SELECT p.PreCno\n  FROM Prerequisite p JOIN pre ON p.Cno = pre.cno\n)\nSELECT c.Cno, c.Cname\nFROM pre JOIN Course c ON c.Cno = pre.cno\nORDER BY c.Cno;",
+    "explanation": "整理者补充与核验：先求直接先修，再沿先修边迭代；UNION 消除多条路径形成的重复。结果 DM/离散数学、DS/数据结构、PR/程序设计。表结构、样例与答案均由整理者补充；还测试空集和更深路径。",
+    "knowledge_points": [
+      "递归查询",
+      "SELECT 查询",
+      "连接查询"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "关系表常见的堆组织、顺序组织和哈希组织各适合什么访问方式？各有何代价？",
+    "options": null,
+    "answer": "堆组织便于插入，但无辅助索引时查找常需扫描；按键顺序组织利于范围和顺序访问，但维护顺序有代价；哈希组织适合等值定位，不直接支持键的有序范围遍历。",
+    "explanation": "整理者补充与核验：此处讨论基础组织方式；具体系统可叠加索引和其他结构，不可一概而论。",
+    "knowledge_points": [
+      "存储管理"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "数据库索引有什么收益和维护代价？为什么有索引仍可能进行全表扫描？",
+    "options": null,
+    "answer": "索引可减少符合条件数据的定位开销，并可能支持排序或唯一性；额外占空间且写入需要维护。查询返回大量记录、表很小或条件不适配索引时，扫描可能更便宜。",
+    "explanation": "整理者补充与核验：是否使用索引由执行计划和代价决定；索引不保证所有查询更快。",
+    "knowledge_points": [
+      "索引"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "关系数据库为何需要查询优化？优化器可依据哪些信息选择执行计划？",
+    "options": null,
+    "answer": "同一查询通常有多种等价执行方式，代价可能相差很大。优化器结合行数、数据分布、索引和成本参数选择访问路径、连接顺序及算法，降低估计开销。",
+    "explanation": "整理者补充与核验：统计量和代价模型可能有误差，优化器选择的是估计较优计划，并非保证实际全局最优。",
+    "knowledge_points": [
+      "查询优化"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "关系查询优化有哪些常见的一般准则？说明应用选择下推时的前提。",
+    "options": null,
+    "answer": "尽早过滤无用元组和列；将合适的选择与连接结合；选择适当连接顺序与算法，必要时复用公共结果。选择下推应保持语义，例如仅涉及一个输入的条件可下推到该输入的内连接之前。",
+    "explanation": "整理者补充与核验：外连接、聚合、易变函数等场景须另行判断；不能把启发式规则当成无条件恒等变换。",
+    "knowledge_points": [
+      "查询优化",
+      "关系代数"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "什么是事务？解释 ACID，并说明恢复机制主要支持哪些特性。",
+    "options": null,
+    "answer": "事务是作为整体管理的一组数据库操作。原子性要求全部生效或全部撤销；一致性要求保持约束；隔离性控制并发影响；持久性要求成功提交的结果在约定故障模型下可恢复。恢复机制主要支持原子性和持久性。",
+    "explanation": "整理者补充与核验：一致性还依赖正确事务逻辑和完整性约束；隔离性主要由并发控制支持。",
+    "knowledge_points": [
+      "事务",
+      "原子性",
+      "隔离性",
+      "持久性",
+      "数据库恢复"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "为什么采用预写日志协议时，应在相应数据页落盘前先让日志持久化？",
+    "options": null,
+    "answer": "若数据页先落盘而对应日志丢失，崩溃后就可能缺少恢复依据。先持久化日志，可在数据页尚未写入时保留重做依据，并按恢复算法完成相应处理。",
+    "explanation": "整理者补充与核验：区分内存修改与数据页落盘；具体 UNDO/REDO 需求依恢复算法而定，不能认为所有系统都执行相同的撤销过程。",
+    "knowledge_points": [
+      "数据库恢复",
+      "持久性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "为什么数据库需要并发控制？它与事务的隔离性、一致性有什么关系？",
+    "options": null,
+    "answer": "多个事务交错读写可能出现丢失更新、读取未提交结果等异常。并发控制按隔离级别限制这些相互影响；可串行化使并发效果等价于某种串行顺序，从而在事务本身正确时帮助保持一致性。",
+    "explanation": "整理者补充与核验：并发控制本身不能修复错误业务逻辑；一致性需要约束、事务设计及恢复共同支持。",
+    "knowledge_points": [
+      "事务",
+      "隔离性"
+    ]
+  },
+  {
+    "question_type": "short_answer",
+    "stem": "区分丢失更新、脏读和不可重复读，并说明避免它们的思路。",
+    "options": null,
+    "answer": "丢失更新是一事务更新被基于旧值的另一更新覆盖；脏读是读到另一未提交事务的写入；不可重复读是同一事务重读同一数据时看到另一已提交事务的修改。可通过合适隔离级别、显式锁或原子更新防范。",
+    "explanation": "整理者补充与核验：脏读不要求数据已写磁盘或最终一定回滚。具体保证依 DBMS；PostgreSQL 不提供实际可脏读的隔离模式。",
+    "knowledge_points": [
+      "隔离性",
+      "脏读",
+      "不可重复读"
+    ]
+  }
+]

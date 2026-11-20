@@ -1,0 +1,504 @@
+// Run with: node --test tests/test_frontend.js (no npm dependencies).
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+function harness(){
+  const nodes=new Map(),requests=[],handlers={};
+  const document={addEventListener(type,fn){(handlers[type]??=[]).push(fn);},querySelector(s){if(!nodes.has(s))nodes.set(s,{innerHTML:'',textContent:'',value:'',open:false,showModal(){this.open=true;},close(){this.open=false;},classList:{add(){},remove(){}}});return nodes.get(s);}};
+  const c=vm.createContext({document,console,Intl,URLSearchParams,FormData,crypto:require('node:crypto').webcrypto,setTimeout(){return 1;},clearTimeout(){}});
+  for(const file of ['app.js','courses.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),c);
+  c.pending=requests;
+  vm.runInContext(`api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));shell=()=>{};saveChatDraft=()=>{};heading=(n,title)=>title;Object.assign(state,{user:{id:1},course:{id:1},courses:[{id:1}],health:{limits:{}},points:[]});`,c);
+  return {run:s=>vm.runInContext(s,c),requests,node:s=>document.querySelector(s),dispatch:(type,e)=>Promise.all(handlers[type].map(fn=>fn(e)))};
+}
+const assessment=title=>({task:{id:1,title,status:'success',mode:'mock'},items:[]});
+test('late assessment and answer submission cannot replace another page',async()=>{
+  const h=harness(),p=h.run('openAssessment(1)');h.run("beginView('materials')");h.node('#workspace').innerHTML='资料页';
+  h.requests[0].resolve(assessment('旧考察'));await p;assert.equal(h.node('#workspace').innerHTML,'资料页');
+  const submit=harness();
+  submit.run("beginView('assessment');state.assessment={task:{id:1}};state.quizIndex=0;FormData=class{get(){return 'A';}};");
+  const form={id:'assessment-answer',dataset:{id:2},querySelector(){return {disabled:false};}};
+  const saving=submit.dispatch('submit',{target:form,preventDefault(){}});
+  assert.equal(submit.requests.length,1);
+  submit.run("beginView('materials')");submit.node('#workspace').innerHTML='资料页';submit.requests[0].resolve({});await saving;
+  assert.equal(submit.requests.length,1);assert.equal(submit.node('#workspace').innerHTML,'资料页');
+});
+test('first visit opens the database course even if another course is listed first',async()=>{
+  const h=harness();
+  await h.run(`sessionStorage={getItem(){return null;}};state.courses=[{id:20,name:'英语'},{id:22,name:'数据库系统概论'}];api=async url=>url==='/health'?{ai_mode:'mock'}:state.courses;switchCourse=async id=>{state.selectedCourseId=id;};initialize()`);
+  assert.equal(h.run('state.selectedCourseId'),22);
+});
+test('returning users keep their selected course and stale selections fall back safely',async()=>{
+  for(const [saved,expected] of [['20',20],['999',22]]){
+    const h=harness();
+    await h.run(`sessionStorage={getItem(){return '${saved}';}};state.courses=[{id:20,name:'英语'},{id:22,name:'数据库系统概论'}];api=async url=>url==='/health'?{}:state.courses;switchCourse=async id=>{state.selectedCourseId=id;};initialize()`);
+    assert.equal(h.run('state.selectedCourseId'),expected);
+  }
+});
+test('database welcome offers course questions and history without a course-creation prerequisite',()=>{
+  const h=harness();h.run("state.course={id:1,name:'数据库系统概论'}");
+  const html=h.run('courseWelcome()');
+  assert.match(html,/数据库系统概论 · 学习助手/);
+  assert.match(html,/理解第三范式/);assert.match(html,/练习 SQL 查询/);
+  assert.match(html,/data-view="history"/);assert.match(html,/时间、关键词、知识点/);
+  assert.doesNotMatch(html,/data-action="new-course"|根据这门课的历史聊天考考我/);
+});
+test('other courses show their own subject and knowledge without database prompts',()=>{
+  const h=harness();h.run("state.course={id:2,name:'数据结构'};state.points=[{name:'二叉树'}]");
+  const html=h.run('courseWelcome()');
+  assert.match(html,/数据结构 · 学习助手/);assert.match(html,/聊聊二叉树/);
+  assert.doesNotMatch(html,/第三范式|BCNF|JOIN|数据库系统概论/);
+});
+test('switching to the database course installs teaching text before opening study records',async()=>{
+  const h=harness();
+  await h.run(`document.body={classList:{remove(){}}};state.courses=[{id:1,name:'数据库系统概论'}];state.cid=null;callLog=[];api=async url=>{callLog.push(url);return url.endsWith('/builtin-library')?{available:true,source_count:31}:[];};refreshConversations=async()=>{callLog.push('conversations');};navigate=async()=>{callLog.push('chat');};switchCourse(1)`);
+  assert.deepEqual(JSON.parse(h.run('JSON.stringify(callLog)')),['/courses/1/builtin-library','/knowledge-points','conversations','chat']);
+  assert.equal(h.run('state.courseLibrary.source_count'),31);
+});
+test('other courses do not receive the built-in database library',async()=>{
+  const h=harness();
+  await h.run(`document.body={classList:{remove(){}}};state.courses=[{id:2,name:'英语'}];state.cid=null;api=async url=>{if(url.endsWith('/builtin-library'))throw new Error('unexpected install');return [];};refreshConversations=async()=>{};navigate=async()=>{};switchCourse(2)`);
+  assert.equal(h.run('state.course.name'),'英语');assert.equal(h.run('state.courseLibrary'),null);
+});
+test('local source installation is clearly distinguished from AI processing',()=>{
+  const h=harness();const html=h.run("taskStatus({status:'success',mode:'local'})");
+  assert.match(html,/本地文字已收录/);assert.doesNotMatch(html,/离线示例|AI 整理/);
+});
+test('latest assessment wins when responses finish in reverse order',async()=>{
+  const h=harness(),a=h.run('openAssessment(1)'),b=h.run('openAssessment(2)');
+  h.requests[1].resolve(assessment('新考察'));await b;h.requests[0].resolve(assessment('旧考察'));await a;
+  assert.match(h.node('#workspace').innerHTML,/新考察/);assert.doesNotMatch(h.node('#workspace').innerHTML,/旧考察/);
+});
+test('leaving and returning to the same view invalidates old requests',async()=>{
+  const h=harness(),p=h.run('openAssessment(1)');h.run("beginView('materials');beginView('assessment')");h.node('#workspace').innerHTML='重新打开的页';
+  h.requests[0].resolve(assessment('旧考察'));await p;assert.equal(h.node('#workspace').innerHTML,'重新打开的页');
+});
+test('notebook waits for both requests and ignores navigation during the wait',async()=>{
+  const h=harness();h.run("beginView('notebook')");const p=h.run('renderNotebook()');
+  h.requests[0].resolve({keywords:[],points:[],tasks:[]});await Promise.resolve();
+  h.run("beginView('materials')");h.node('#workspace').innerHTML='资料';h.requests[1].resolve([{id:99}]);await p;
+  assert.equal(h.node('#workspace').innerHTML,'资料');assert.equal(h.run('state.points.length'),0);
+});
+test('material paging ignores an older response',async()=>{
+  const h=harness();h.run("beginView('materials')");const a=h.run('loadMaterials()');h.run('state.page=2');const b=h.run('loadMaterials()');
+  const result=name=>({items:[{id:1,filename:name,size:2,task:{status:'success'}}],total:1});
+  h.requests[1].resolve(result('新页'));await b;h.requests[0].resolve(result('旧页'));await a;
+  assert.match(h.node('#materials-list').innerHTML,/新页/);assert.doesNotMatch(h.node('#materials-list').innerHTML,/旧页/);
+});
+test('late messages cannot overwrite a different conversation',async()=>{
+  const h=harness();h.run("beginView('chat');state.cid=1");const a=h.run('loadMessages(false)');h.run('state.cid=2');const b=h.run('loadMessages(false)');
+  h.requests[1].resolve({items:[{id:22}],total:1,page:1});await b;h.requests[0].resolve({items:[{id:11}],total:1,page:1});await a;
+  assert.equal(h.run('state.messages[0].id'),22);
+});
+test('assistant markdown escapes raw HTML and rejects executable links',()=>{
+  const h=harness();
+  const source='<img src=x onerror="alert(1)">\n\n[unsafe](javascript:alert) [safe](https://example.com/?a=1&b=2)';
+  const html=h.run(`markdown(${JSON.stringify(source)})`);
+  assert.doesNotMatch(html,/<img|href="javascript:/i);
+  assert.match(html,/&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
+  assert.match(html,/href="https:\/\/example\.com\/\?a=1&amp;b=2"/);
+  assert.match(html,/rel="noopener noreferrer"/);
+});
+test('fenced code preserves SQL and HTML literally with a lossless copy payload',()=>{
+  const h=harness(),code="SELECT '<script>alert(1)</script>' AS value;\n-- 中文 & quotation \" '";
+  const html=h.run(`markdown(${JSON.stringify('```sql\n'+code+'\n```')})`);
+  assert.match(html,/<figure class="code-block">/);
+  assert.match(html,/data-action="copy-code"/);
+  assert.doesNotMatch(html,/<script>/);
+  const encoded=html.match(/data-copy="([^"]*)"/)[1].replace(/&#39;/g,"'");
+  assert.equal(decodeURIComponent(encoded),code);
+  assert.match(html,/<pre><code>SELECT &#39;&lt;script&gt;/);
+});
+test('markdown formats headings, emphasis, lists, quotations and tables',()=>{
+  const h=harness();
+  const source='# 概念\n\n**主键**与 `id`\n\n- 唯一\n- 非空\n\n1. 建表\n2. 插入\n\n> 检查约束\n\n| 字段 | 类型 |\n| --- | --- |\n| id | INTEGER |';
+  const html=h.run(`markdown(${JSON.stringify(source)})`);
+  for(const fragment of ['<h2>概念</h2>','<strong>主键</strong>','<code>id</code>','<ul><li>唯一</li><li>非空</li></ul>','<ol><li>建表</li><li>插入</li></ol>','<blockquote>检查约束</blockquote>','<th>字段</th>','<td>INTEGER</td>'])assert.ok(html.includes(fragment),fragment);
+});
+test('only assistant messages render markdown and model labels reflect configured mode',()=>{
+  const h=harness(),message={id:1,content:'**解释** <script>alert(1)</script>',knowledge_points:[]};
+  const user=h.run(`messageHTML(${JSON.stringify({...message,role:'user'})})`);
+  const assistant=h.run(`messageHTML(${JSON.stringify({...message,role:'assistant'})})`);
+  assert.ok(user.includes('**解释**'));
+  assert.doesNotMatch(user,/<strong>解释<\/strong>/);
+  assert.ok(assistant.includes('<strong>解释</strong>'));
+  assert.doesNotMatch(assistant,/<script>/);
+  assert.equal(h.run("state.health={ai_mode:'mock',model:'deepseek-chat'};modelName()"),'离线示例');
+  assert.equal(h.run("state.health={ai_mode:'openai',model:'deepseek-chat'};modelName()"),'deepseek-chat');
+});
+test('creating a course while another is selected calls create rather than rename',async()=>{
+  const h=harness();h.node('#modal').close=()=>{};
+  h.run(`FormData=class{*[Symbol.iterator](){yield ['name','新课程'];}};api=async(url,options)=>{pending.push({url,options});if(url==='/courses')return options?.method==='POST'?{id:2}:[{id:2,name:'新课程'}];if(url==='/knowledge-points')return [];if(url.startsWith('/conversations'))return {items:[],total:0};throw new Error('unexpected request '+url);};`);
+  const form={id:'course-form',dataset:{rename:'no'},querySelector(){return {disabled:false};}};
+  await h.dispatch('submit',{target:form,preventDefault(){}});
+  assert.equal(h.requests[0].url,'/courses');
+  assert.equal(h.requests[0].options.method,'POST');
+  assert.equal(h.run('state.course.id'),2);
+  assert.equal(h.run('state.courses.length'),1);
+});
+
+const aiConfiguration={provider:'DeepSeek',mode:'deepseek',model:'deepseek-flash',endpoint_host:'api.deepseek.com',key_configured:true,timeout_seconds:35,status:'not_checked',notice:'连接状态尚未检查；配置密钥不代表服务已连通。'};
+const modelCatalog={models:[{id:'deepseek-flash',label:'DeepSeek Flash',description:'当前服务提供的通用模型。'},{id:'deepseek-v4-pro',label:'DeepSeek V4 Pro',description:'当前服务提供的另一模型。'}],selected_model:'deepseek-flash',default_model:'deepseek-flash'};
+async function openAiPanel(h,info=aiConfiguration){const p=h.run('openAiInfo()');h.requests.at(-1).resolve({...info});await Promise.resolve();if(info.mode!=='mock'&&info.key_configured){assert.equal(h.requests.at(-1).url,'/ai/models');h.requests.at(-1).resolve(modelCatalog);}await p;}
+test('configured model is explicitly unverified until a real connection check',async()=>{
+  const h=harness();await openAiPanel(h);
+  const html=h.node('#modal-content').innerHTML;
+  assert.equal(h.requests[0].url,'/ai/status');
+  assert.match(html,/尚未检查/);assert.match(html,/配置密钥不代表服务已连通/);
+  assert.match(html,/data-action="ai-check"/);assert.doesNotMatch(html,/验证成功|验证于/);
+  assert.match(html,/api\.deepseek\.com/);assert.match(html,/deepseek-flash/);
+  assert.equal(h.run('modelName()'),'deepseek-flash');
+  assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
+});
+test('connection check calls diagnostics once and shows actual verification time and latency',async()=>{
+  const h=harness();await openAiPanel(h);const p=h.run('checkAiConnection()');
+  assert.equal(h.requests[2].url,'/ai/check');assert.equal(h.requests[2].options.method,'POST');
+  assert.match(h.node('#modal-content').innerHTML,/检查中/);
+  assert.match(h.node('#modal-content').innerHTML,/data-action="ai-check" disabled/);
+  await h.run('checkAiConnection()');assert.equal(h.requests.length,3);
+  h.requests[2].resolve({...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504,notice:'已验证真实鉴权和模型可用性。此检查不生成回答，不代表回答质量评测通过。'});await p;
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/验证成功/);assert.match(html,/验证于 11\/18 22:06/);assert.match(html,/耗时 504 ms/);
+  assert.match(html,/不代表回答质量评测通过/);assert.match(html,/重新检查连接/);
+  assert.match(h.node('.topbar [data-action="ai-info"]').className,/verified/);
+});
+test('connection failure shows the real escaped error and removes previous success indicators',async()=>{
+  const h=harness();await openAiPanel(h,{...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504});
+  const p=h.run('checkAiConnection()');h.requests[2].reject(new Error('密钥无效（HTTP 401） <script>alert(1)</script>'));await p;
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/检查失败/);assert.match(html,/密钥无效（HTTP 401） &lt;script&gt;/);
+  assert.doesNotMatch(html,/<script>|验证成功|验证于/);
+  assert.equal(h.run('state.aiStatus.status'),'failed');
+  assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
+});
+test('closing an AI modal ignores a late successful check without reopening it',async()=>{
+  const h=harness();await openAiPanel(h);const p=h.run('checkAiConnection()');
+  h.node('#modal').close();const before=h.node('#modal-content').innerHTML;
+  h.requests[2].resolve({...aiConfiguration,status:'verified'});await p;
+  assert.equal(h.node('#modal').open,false);assert.equal(h.node('#modal-content').innerHTML,before);
+  assert.equal(h.run('state.aiStatus.status'),'not_checked');
+});
+test('late AI status cannot replace another modal or a newly navigated page',async()=>{
+  const h=harness(),p=h.run('openAiInfo()');h.run('modal("其他窗口","保留其他内容")');
+  h.requests[0].resolve(aiConfiguration);await p;
+  assert.match(h.node('#modal-content').innerHTML,/保留其他内容/);assert.doesNotMatch(h.node('#modal-content').innerHTML,/DeepSeek/);
+  const moved=harness(),loading=moved.run('openAiInfo()');moved.run("beginView('materials')");const before=moved.node('#modal-content').innerHTML;
+  moved.requests[0].resolve(aiConfiguration);await loading;assert.equal(moved.node('#modal-content').innerHTML,before);
+});
+test('offline mode and missing keys cannot trigger an online connection check',async()=>{
+  const offline=harness();await openAiPanel(offline,{...aiConfiguration,mode:'mock',status:'demo',key_configured:false,notice:'离线示例不会调用在线模型。'});
+  const html=offline.node('#modal-content').innerHTML;assert.match(html,/离线示例/);assert.match(html,/不代表真实模型效果/);assert.match(html,/data-action="ai-check" disabled/);
+  await offline.run('checkAiConnection()');assert.equal(offline.requests.length,1);assert.equal(offline.run('modelName()'),'离线示例');
+  const missing=harness();await openAiPanel(missing,{...aiConfiguration,status:'not_configured',key_configured:false});
+  assert.match(missing.node('#modal-content').innerHTML,/未配置/);assert.match(missing.node('#modal-content').innerHTML,/请先配置服务/);
+  await missing.run('checkAiConnection()');assert.equal(missing.requests.length,1);
+});
+test('status read failure provides a retry and preserves the actual error safely',async()=>{
+  const h=harness(),p=h.run('openAiInfo()');h.requests[0].reject(new Error('服务暂时不可用 <img src=x>'));await p;
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/服务暂时不可用 &lt;img src=x&gt;/);assert.doesNotMatch(html,/<img/);
+  assert.match(html,/data-action="ai-info"/);assert.match(html,/重新获取配置/);
+});
+
+test('five answer styles have distinct descriptions and save only the selected account preference',async()=>{
+  const h=harness();h.run("state.user={id:1,login_name:'alice',answer_style:'basic',ai_model:'deepseek-flash'}");
+  const options=h.run('answerStyleOptions()');
+  for(const [value,label] of [['basic','基础讲解'],['concise','简洁回答'],['detailed','详细讲解'],['guided','逐步引导'],['review','考前复习']])assert.match(options,new RegExp(`value="${value}"[^>]*>${label}`));
+  h.node('#style-select').value='detailed';const p=h.dispatch('change',{target:{id:'style-select',value:'detailed'}});
+  assert.equal(h.requests[0].url,'/me/preferences');assert.deepEqual(JSON.parse(h.requests[0].options.body),{answer_style:'detailed'});
+  assert.equal(h.node('#style-select').disabled,true);
+  h.requests[0].resolve({answer_style:'detailed',ai_model:'deepseek-flash'});await p;
+  assert.equal(h.run('state.user.answer_style'),'detailed');assert.equal(h.node('#style-select').value,'detailed');assert.equal(h.node('#style-select').disabled,false);
+  assert.match(h.run('answerStyleInfo().description'),/推导步骤/);
+});
+
+test('preference failures restore the saved selection and duplicate saves cannot race',async()=>{
+  const h=harness();h.run("state.user={id:1,answer_style:'basic',ai_model:'deepseek-flash'}");
+  const control={value:'review'},first=h.run("savePreference('answer_style','detailed')");
+  await h.dispatch('change',{target:{id:'style-select',...control}});assert.equal(h.requests.length,1);
+  h.requests[0].reject(new Error('保存失败'));await first;
+  assert.equal(h.run('state.user.answer_style'),'basic');assert.equal(h.node('#style-select').value,'basic');assert.equal(h.run('state.preferencePending'),null);assert.match(h.node('#toast').textContent,/保存失败/);
+});
+
+test('model options come from the service and switching invalidates previous connection success',async()=>{
+  const h=harness();h.run("state.user={id:1,answer_style:'guided',ai_model:'deepseek-flash'}");
+  await openAiPanel(h,{...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504});
+  assert.equal(h.requests[1].url,'/ai/models');assert.match(h.node('#modal-content').innerHTML,/DeepSeek V4 Pro/);assert.match(h.node('#modal-content').innerHTML,/逐步引导/);
+  const p=h.dispatch('change',{target:{id:'ai-model-select',value:'deepseek-v4-pro'}});
+  assert.deepEqual(JSON.parse(h.requests[2].options.body),{ai_model:'deepseek-v4-pro'});
+  h.requests[2].resolve({answer_style:'guided',ai_model:'deepseek-v4-pro'});await p;
+  assert.equal(h.run('state.user.ai_model'),'deepseek-v4-pro');assert.equal(h.run('modelName()'),'deepseek-v4-pro');assert.equal(h.run('state.aiStatus.status'),'not_checked');
+  assert.doesNotMatch(h.node('#modal-content').innerHTML,/验证成功|验证于/);assert.match(h.node('#modal-content').innerHTML,/模型已切换/);
+  assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
+});
+
+test('model list failure has a retry and never invents selectable models',async()=>{
+  const h=harness(),p=h.run('openAiInfo()');h.requests[0].resolve(aiConfiguration);await Promise.resolve();
+  h.requests[1].reject(new Error('模型列表暂不可用 <script>'));await p;
+  const html=h.node('#modal-content').innerHTML;assert.match(html,/模型列表暂不可用 &lt;script&gt;/);assert.doesNotMatch(html,/<script>|deepseek-v4-pro/);assert.match(html,/data-action="ai-models"/);assert.match(html,/id="ai-model-select"[^>]* disabled/);
+  await h.run("savePreference('ai_model','invented-model')");assert.equal(h.requests.length,2);
+});
+
+test('late model catalog and preference responses cannot update another account',async()=>{
+  const h=harness(),p=h.run('openAiInfo()');h.requests[0].resolve(aiConfiguration);await Promise.resolve();
+  h.run("state.user={id:2,answer_style:'basic',ai_model:'deepseek-flash'}");const before=h.node('#modal-content').innerHTML;
+  h.requests[1].resolve(modelCatalog);await p;assert.equal(h.node('#modal-content').innerHTML,before);
+  const save=h.run("savePreference('answer_style','review')");h.run("state.user={id:3,answer_style:'basic',ai_model:'deepseek-flash'}");h.requests[2].resolve({answer_style:'review',ai_model:'deepseek-v4-pro'});await save;
+  assert.equal(h.run('state.user.id'),3);assert.equal(h.run('state.user.answer_style'),'basic');assert.equal(h.run('state.user.ai_model'),'deepseek-flash');
+});
+
+test('generation prevents changing either preference',async()=>{
+  const h=harness();h.run("state.user={id:1,answer_style:'concise',ai_model:'deepseek-flash'};state.busy=true");
+  await h.dispatch('change',{target:{id:'style-select',value:'review'}});await h.dispatch('change',{target:{id:'ai-model-select',value:'deepseek-v4-pro'}});
+  assert.equal(h.requests.length,0);assert.equal(h.run('state.user.answer_style'),'concise');assert.equal(h.run('state.user.ai_model'),'deepseek-flash');assert.match(h.node('#toast').textContent,/当前回答完成/);
+});
+
+test('reopening settings waits for a pending save instead of retaining a stale model panel',async()=>{
+  const h=harness();h.run("state.user={id:1,answer_style:'basic',ai_model:'deepseek-flash'}");
+  await openAiPanel(h);
+  const saving=h.run("savePreference('ai_model','deepseek-v4-pro')");
+  h.node('#modal').close();
+  await h.run('openAiInfo()');
+  assert.equal(h.requests.length,3);assert.equal(h.node('#modal').open,false);
+  assert.match(h.node('#toast').textContent,/等待设置保存完成/);
+  h.requests[2].resolve({answer_style:'basic',ai_model:'deepseek-v4-pro'});await saving;
+  const reopened=h.run('openAiInfo()');
+  h.requests[3].resolve({...aiConfiguration,model:'deepseek-v4-pro'});await Promise.resolve();
+  h.requests[4].resolve({...modelCatalog,selected_model:'deepseek-v4-pro'});await reopened;
+  assert.equal(h.node('#modal').open,true);assert.match(h.node('#modal-content').innerHTML,/value="deepseek-v4-pro" selected/);
+  assert.doesNotMatch(h.node('#modal-content').innerHTML,/正在保存设置/);
+});
+
+const materialWithOriginal=(extension='pdf',extra={})=>({id:7,filename:'提取文字.txt',display_name:`数据库课件.${extension}`,size:1024,total:1,page:1,chunks:[{location:'第 1 页',content:'数据库概念'}],task:{status:'success',mode:'local',parameters:{builtin:true},summaries:[]},original_file:{filename:`数据库课件.${extension}`,size:2097152,available:true,download_url:'/api/v1/materials/7/original',preview_url:extension==='pdf'?'/api/v1/materials/7/original?inline=true':null},text_file_url:'/api/v1/materials/7/file',attachment_only:false,...extra});
+test('course materials keep original PDF and extracted text as separate file actions',async()=>{
+  const h=harness();h.run("beginView('materials')");const loading=h.run('loadMaterials()');
+  h.requests[0].resolve({items:[materialWithOriginal()],total:1});await loading;
+  const html=h.node('#materials-list').innerHTML;
+  assert.match(html,/数据库课件\.pdf/);assert.match(html,/PDF 原始附件 · 2\.0 MB/);
+  assert.match(html,/href="\/api\/v1\/materials\/7\/original\?inline=true" target="_blank" rel="noopener noreferrer">打开 PDF/);
+  assert.match(html,/href="\/api\/v1\/materials\/7\/original" download>下载原始附件/);
+  assert.match(html,/href="\/api\/v1\/materials\/7\/file" download>下载文字提取版/);
+});
+test('PowerPoint files download without promising browser preview and missing originals have no broken button',()=>{
+  const h=harness(),ppt=materialWithOriginal('pptx');
+  assert.match(h.run(`materialFileActions(${JSON.stringify(ppt)})`),/下载原始附件/);
+  assert.doesNotMatch(h.run(`materialFileActions(${JSON.stringify(ppt)})`),/打开 PDF|target="_blank"/);
+  for(const original_file of [null,{filename:'lost.pptx',available:false,download_url:'/api/v1/materials/7/original'}]){
+    const html=h.run(`materialFileActions(${JSON.stringify({...ppt,original_file})})`);
+    assert.match(html,/原始附件.*(?:未提供|暂不可用)/);assert.match(html,/下载文字提取版/);assert.doesNotMatch(html,/下载原始附件/);
+  }
+  const legacy=h.run("materialFileActions({id:2,filename:'内置资料.txt',task:{parameters:{builtin:true}}})");
+  assert.match(legacy,/下载文字提取版/);assert.doesNotMatch(legacy,/下载原始附件/);
+});
+test('attachment links reject executable, external and cross-material URLs and escape filenames',async()=>{
+  const h=harness();
+  for(const url of ['javascript:alert(1)','https://example.com/file.pdf','//example.com/file.pdf','/api/v1/materials/8/original','/api/v1/materials/7/original/../file','/api/v1/materials/7/original?inline=true" onclick="alert(1)']){
+    assert.equal(h.run(`materialFileUrl(${JSON.stringify(url)},7)`),'');
+    const bad=materialWithOriginal('pdf',{original_file:{filename:'test.pdf',available:true,download_url:url,preview_url:url},text_file_url:url});
+    const html=h.run(`materialFileActions(${JSON.stringify(bad)})`);assert.doesNotMatch(html,/href=|onclick=|javascript:/);
+  }
+  h.run("beginView('materials')");const loading=h.run('loadMaterials()');
+  h.requests[0].resolve({items:[materialWithOriginal('pdf',{display_name:'<img src=x onerror="alert(1)">.pdf'})],total:1});await loading;
+  assert.match(h.node('#materials-list').innerHTML,/&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;\.pdf/);assert.doesNotMatch(h.node('#materials-list').innerHTML,/<img/);
+});
+test('attachment-only material detail explains zero text coverage and preserves download and warnings',async()=>{
+  const h=harness(),loading=h.run('materialDetail(7)');
+  h.requests[0].resolve(materialWithOriginal('pdf',{attachment_only:true,total:0,chunks:[],text_file_url:null,extraction_warnings:['公式需结合原件核对 <script>']}));await loading;
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/仅附件，尚未文字解析/);assert.match(html,/暂不用于 AI 检索与出题/);assert.match(html,/下载原始附件/);
+  assert.match(html,/公式需结合原件核对 &lt;script&gt;/);assert.doesNotMatch(html,/本地文字已收录|0 个.*片段|下载文字提取版|<script>/);
+});
+test('parsed material detail keeps source paging and ignores late detail requests after navigation',async()=>{
+  const h=harness(),loading=h.run('materialDetail(7,2)');
+  h.requests[0].resolve(materialWithOriginal('docx',{total:45,page:2,chunks:[{location:'第 <2> 页',content:'SELECT <html>'}]}));await loading;
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/45 个文字提取片段 · 第 2 页/);assert.match(html,/data-page="1"/);assert.match(html,/data-page="3"/);assert.match(html,/第 &lt;2&gt; 页/);assert.match(html,/SELECT &lt;html&gt;/);
+  const late=h.run('materialDetail(7)');h.run("beginView('history')");const before=h.node('#modal-content').innerHTML;
+  h.requests[1].resolve(materialWithOriginal());await late;assert.equal(h.node('#modal-content').innerHTML,before);
+});
+function materialUploadForm(attachmentOnly,size){
+  const button={disabled:false,textContent:''},help={textContent:''};
+  return {id:'material-form',dataset:{},elements:{attachment_only:{value:String(attachmentOnly)},file:{files:[{name:'课件.pdf',size}],accept:''}},querySelector:s=>s==='[data-material-help]'?help:button,reset(){this.elements.attachment_only.value='false';this.elements.file.files=[];},button,help};
+}
+function mockMaterialFormData(h){h.run('FormData=class extends Map{constructor(form){super();this.set("file",form.elements.file.files[0]);this.set("attachment_only",form.elements.attachment_only.value);}};');}
+test('upload mode updates accepted files, scan guidance and the configured size limit',async()=>{
+  const h=harness(),form=materialUploadForm(true,1);
+  h.run('state.health.limits={material_bytes:20971520,material_attachment_bytes:262144000}');
+  await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
+  assert.match(form.elements.file.accept,/\.ppt,/);assert.match(form.elements.file.accept,/\.doc,/);assert.match(form.help.textContent,/250 MB/);assert.match(form.help.textContent,/暂不参与 AI 检索与出题/);assert.equal(form.button.textContent,'保存附件 ↗');
+  form.elements.attachment_only.value='false';await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
+  assert.equal(form.elements.file.accept,'.pdf,.pptx,.docx,.txt,.md');assert.match(form.help.textContent,/20 MB/);assert.match(form.help.textContent,/扫描件可选择/);assert.equal(form.button.textContent,'上传并自动整理 ↗');
+});
+test('large attachment uploads send explicit mode without claiming AI parsing',async()=>{
+  const h=harness(),form=materialUploadForm(true,230*1024*1024);mockMaterialFormData(h);h.run("beginView('materials')");
+  const saving=h.dispatch('submit',{target:form,preventDefault(){}});
+  assert.equal(h.requests[0].url,'/courses/1/materials');assert.equal(h.requests[0].options.body.get('attachment_only'),'true');assert.equal(form.button.disabled,true);
+  h.requests[0].resolve({});await Promise.resolve();await Promise.resolve();assert.equal(h.requests[1].url,'/courses/1/materials?page=1');
+  h.requests[1].resolve({items:[],total:0});await saving;
+  assert.match(h.node('#toast').textContent,/原始附件已保存，尚未进行文字解析/);assert.equal(form.elements.attachment_only.value,'false');assert.equal(form.button.disabled,false);
+});
+test('automatic mode sends false and enforces its smaller limit while attachment mode respects server limits',async()=>{
+  for(const [attachmentOnly,size,limit] of [[false,21*1024*1024,20],[true,251*1024*1024,250]]){
+    const h=harness(),form=materialUploadForm(attachmentOnly,size);mockMaterialFormData(h);
+    await h.dispatch('submit',{target:form,preventDefault(){}});assert.equal(h.requests.length,0);assert.match(h.node('#toast').textContent,new RegExp(`大小限制（${limit} MB）`));assert.equal(form.button.disabled,false);
+  }
+  const h=harness(),form=materialUploadForm(false,1024);mockMaterialFormData(h);h.run("beginView('materials')");
+  const saving=h.dispatch('submit',{target:form,preventDefault(){}});assert.equal(h.requests[0].options.body.get('attachment_only'),'false');
+  h.run("beginView('history')");h.requests[0].resolve({});await saving;assert.equal(h.requests.length,1);assert.equal(form.elements.file.files.length,1);
+  assert.equal(h.run("state.health.limits={material_attachment_bytes:4194304};materialUploadLimit(true)"),4194304);
+});
+test('duplicate material upload messages reflect the existing material processing state',async()=>{
+  const h=harness(),form=materialUploadForm(false,1024);mockMaterialFormData(h);h.run("beginView('materials')");
+  const saving=h.dispatch('submit',{target:form,preventDefault(){}});
+  h.requests[0].resolve({attachment_only:true,task:{status:'success',parameters:{attachment_only:true}}});await Promise.resolve();await Promise.resolve();
+  h.requests[1].resolve({items:[],total:0});await saving;
+  assert.match(h.node('#toast').textContent,/尚未进行文字解析/);assert.doesNotMatch(h.node('#toast').textContent,/后台解析/);
+});
+
+const diagramMessage=(extra={})=>({id:42,conversation_id:8,role:'assistant',status:'success',content:'**学生选课示例**',knowledge_points:[],diagram:{kind:'chen_er',title:'学生与课程',svg_url:'/api/v1/messages/42/diagram.svg',download_url:'/api/v1/messages/42/diagram.svg?download=true'},...extra});
+test('successful assistant diagrams display a real image with SVG and PNG exports while old and user messages stay text',()=>{
+  const h=harness(),html=h.run(`messageHTML(${JSON.stringify(diagramMessage())})`);
+  assert.match(html,/<strong>学生选课示例<\/strong>/);assert.match(html,/<img class="chen-diagram-image" src="\/api\/v1\/messages\/42\/diagram\.svg"/);
+  assert.match(html,/矩形：实体 · 菱形：联系 · 椭圆：属性/);assert.match(html,/data-action="view-diagram" data-id="42"/);
+  assert.match(html,/href="\/api\/v1\/messages\/42\/diagram\.svg\?download=true" download>下载 SVG/);assert.match(html,/data-action="download-diagram-png"/);
+  for(const extra of [{role:'user'},{status:'failed'},{diagram:null}])assert.doesNotMatch(h.run(`messageHTML(${JSON.stringify(diagramMessage(extra))})`),/chen-diagram-image|下载 PNG/);
+});
+test('diagram cards reject external and cross-message addresses and escape model labels',()=>{
+  const h=harness();
+  for(const url of ['javascript:alert(1)','data:image/svg+xml,<svg/>','https://example.com/image.svg','//example.com/x','/api/v1/messages/43/diagram.svg','/api/v1/messages/42/diagram.svg?x=1','/api/v1/messages/42/diagram.svg/../file']){
+    assert.equal(h.run(`chenDiagramUrl(${JSON.stringify(url)},42)`),'');
+    const diagram={...diagramMessage().diagram,svg_url:url};assert.equal(h.run(`chenDiagramHTML(${JSON.stringify(diagramMessage({diagram}))})`),'');
+  }
+  const diagram={...diagramMessage().diagram,title:'<script>alert("x")</script>'};
+  const html=h.run(`chenDiagramHTML(${JSON.stringify(diagramMessage({diagram}))})`);
+  assert.match(html,/&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>|onerror=/);
+  assert.equal(h.run("chenDiagramUrl('/api/v1/messages/42/diagram.svg',-1)"),'');
+});
+test('history results and cited-message modal preserve diagram images',async()=>{
+  const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams();");h.node('#history-form select').selectedOptions=[];
+  const loading=h.run('loadHistory()');h.requests[0].resolve({items:[diagramMessage()],total:1,filters:{}});h.requests[1].resolve([]);await loading;
+  assert.match(h.node('#history-results').innerHTML,/chen-diagram-image/);assert.match(h.node('#history-results').innerHTML,/定位原消息/);
+  const button={dataset:{action:'reference',id:'42'},disabled:false},opening=h.dispatch('click',{target:{closest:()=>button}});
+  h.requests[2].resolve(diagramMessage());await opening;
+  assert.match(h.node('#modal-content').innerHTML,/chen-diagram-image/);assert.match(h.node('#modal-content').innerHTML,/打开原讨论/);
+});
+test('large diagram view uses the owned message and ignores a stale response',async()=>{
+  const h=harness(),opening=h.run('openChenDiagram(42)');assert.equal(h.requests[0].url,'/messages/42');h.requests[0].resolve(diagramMessage());await opening;
+  assert.match(h.node('#modal-content').innerHTML,/chen-diagram-expanded/);assert.match(h.node('#modal-content').innerHTML,/可横向滚动查看完整图示/);
+  assert.doesNotMatch(h.node('#modal-content').innerHTML,/data-action="view-diagram"/);
+  const late=h.run('openChenDiagram(42)');h.run("beginView('materials')");const before=h.node('#modal-content').innerHTML;h.requests[1].resolve(diagramMessage());await late;
+  assert.equal(h.node('#modal-content').innerHTML,before);
+});
+test('diagram image failures show an explicit retry and a recovered image clears the fallback',async()=>{
+  const h=harness(),error={hidden:true},image={hidden:false,matches:s=>s==='.chen-diagram-image',closest:()=>({querySelector:()=>error})};
+  await h.dispatch('error',{target:image});assert.equal(image.hidden,true);assert.equal(error.hidden,false);
+  await h.dispatch('load',{target:image});assert.equal(image.hidden,false);assert.equal(error.hidden,true);
+  const figure={querySelector:s=>s==='.chen-diagram-image'?image:error};
+  const button={dataset:{action:'retry-diagram',id:'42',url:'/api/v1/messages/42/diagram.svg'},disabled:false,closest:()=>figure};
+  error.hidden=false;await h.dispatch('click',{target:{closest:()=>button}});
+  assert.match(image.src,/^\/api\/v1\/messages\/42\/diagram\.svg\?reload=\d+$/);assert.equal(error.hidden,true);
+});
+function mockDiagramPNG(h,options={}){
+  h.run(`
+    diagramFetches=[];diagramReleased=[];diagramSaved=[];diagramCanvas={};
+    fetch=async(url,options)=>{diagramFetches.push({url,options});return {ok:${options.ok!==false},status:${options.status||200},headers:{get:()=>${JSON.stringify(options.type||'image/svg+xml; charset=utf-8')}},blob:async()=>({svg:true})};};
+    URL={createObjectURL:()=> 'blob:local-chen',revokeObjectURL:url=>diagramReleased.push(url)};
+    Image=class{naturalWidth=1200;naturalHeight=600;set src(value){${options.imageFailure?'this.onerror()':'this.onload()'};}};
+    document.createElement=tag=>{if(tag!=='canvas')throw new Error('Unexpected element');return Object.assign(diagramCanvas,{getContext:()=>({fillStyle:'',fillRect(...args){diagramCanvas.fill=args;},drawImage(...args){diagramCanvas.draw=args.slice(1);}}),toBlob:callback=>callback({png:true})});};
+    saveDiagramBlob=(blob,name)=>diagramSaved.push({blob,name});
+  `);
+}
+test('PNG export rasterizes only the authenticated owned SVG with a white background and releases resources',async()=>{
+  const h=harness();mockDiagramPNG(h);h.run('pngButton={disabled:false}');
+  await h.run("downloadChenPNG(42,'/api/v1/messages/42/diagram.svg',pngButton)");
+  assert.equal(h.run('diagramFetches[0].url'),'/api/v1/messages/42/diagram.svg');assert.equal(h.run('diagramFetches[0].options.credentials'),'same-origin');
+  assert.equal(h.run('diagramCanvas.width'),2400);assert.equal(h.run('diagramCanvas.height'),1200);assert.equal(h.run('diagramCanvas.fill.join()'),'0,0,2400,1200');
+  assert.equal(h.run('diagramSaved[0].name'),'陈氏ER图-42.png');assert.equal(h.run('diagramReleased[0]'),'blob:local-chen');assert.equal(h.run('pngButton.disabled'),false);
+});
+test('PNG failures leave the export button usable and never fetch untrusted URLs',async()=>{
+  for(const options of [{ok:false,status:401},{type:'text/html'},{imageFailure:true}]){
+    const h=harness();mockDiagramPNG(h,options);h.run('pngButton={disabled:false}');
+    await assert.rejects(h.run("downloadChenPNG(42,'/api/v1/messages/42/diagram.svg',pngButton)"));assert.equal(h.run('pngButton.disabled'),false);assert.equal(h.run('diagramSaved.length'),0);
+    if(options.imageFailure)assert.equal(h.run('diagramReleased[0]'),'blob:local-chen');
+  }
+  const h=harness();mockDiagramPNG(h);
+  await assert.rejects(h.run("downloadChenPNG(42,'https://example.com/diagram.svg')"));assert.equal(h.run('diagramFetches.length'),0);
+});
+
+function recommendationSummary(extra={}){return {window_days:14,status:'ready',scored_question_count:5,ungraded_question_count:2,notice:'根据近14天作答安排复习。',scoring_rule:'每题最近一次作答；未评分题不计入正确率。',recommendations:[{topic_key:'er',topic:'陈氏 ER 图',question_count:5,correct_count:2,incorrect_count:3,accuracy:.4,confidence:'sufficient',category:'weakness',reason:'近14天答对2/5题；昨天5题中错3题，建议复习联系基数。',evidence:[{question_id:9,task_id:7,stem:'选修的成绩属于哪个对象？',answered_at:'2026-11-18T04:00:00Z',is_correct:false}]}],...extra};}
+test('recommendation cards show real counts, yesterday evidence and honest limited-sample status',()=>{
+  const h=harness(),summary=recommendationSummary();
+  const html=h.run(`recommendationsHTML(${JSON.stringify(summary)})`);
+  assert.match(html,/5 道已评分题 · 2 道未评分题未计入正确率/);assert.match(html,/正确率 40%/);
+  assert.match(html,/昨天5题中错3题/);assert.match(html,/建议优先复习/);assert.match(html,/每题最近一次作答/);
+  assert.match(html,/data-topic-key="er"/);assert.match(html,/data-action="recommendation-evidence" data-id="7" data-question-id="9"/);
+  const limited={...summary,recommendations:[{...summary.recommendations[0],question_count:1,correct_count:0,accuracy:0,confidence:'limited',category:'review',reason:'只有1道已评分题。'}]};
+  const small=h.run(`recommendationsHTML(${JSON.stringify(limited)})`);
+  assert.match(small,/样本较少 · 复习建议/);assert.doesNotMatch(small,/建议优先复习/);
+});
+test('empty recommendation states never invent a topic or queue practice and escape all supplied text',()=>{
+  const h=harness();
+  for(const status of ['no_scored','no_weakness']){
+    const html=h.run(`recommendationsHTML(${JSON.stringify(recommendationSummary({status,recommendations:[],notice:'暂无需要优先推荐的内容。'}))})`);
+    assert.match(html,/暂无需要优先推荐的内容/);assert.doesNotMatch(html,/data-action="recommended-practice"|陈氏 ER 图/);
+  }
+  const summary=recommendationSummary({notice:'<img onerror="x">',scoring_rule:'<script>x</script>'});
+  summary.recommendations[0].topic='<svg onload="x">';summary.recommendations[0].reason='<script>reason</script>';summary.recommendations[0].topic_key='x" onclick="bad';summary.recommendations[0].evidence[0].stem='<img src=x>';
+  const html=h.run(`recommendationsHTML(${JSON.stringify(summary)})`);
+  assert.doesNotMatch(html,/<img|<svg|<script|data-topic-key="x" onclick=/);assert.match(html,/&lt;script&gt;reason/);assert.match(html,/&quot; onclick=&quot;/);
+  assert.equal(h.requests.length,0);
+});
+test('recommendations are a read-only parallel load and failure leaves manual practice and records usable',async()=>{
+  const h=harness();h.run("beginView('assessments')");const loading=h.run("renderStudyView('assessments')");
+  assert.equal(h.requests.length,2);assert.match(h.requests[0].url,/\/assessments\?page=1$/);assert.match(h.requests[1].url,/\/recommendations$/);
+  assert.ok(h.requests.every(request=>!request.options));assert.match(h.node('#workspace').innerHTML,/id="quiz-form"/);
+  h.requests[0].resolve({items:[],total:0});h.requests[1].reject(new Error('读取失败 <script>'));await loading;
+  assert.match(h.node('#practice-recommendations').innerHTML,/读取失败 &lt;script&gt;/);assert.match(h.node('#practice-recommendations').innerHTML,/重新读取建议/);
+  assert.match(h.node('#assessment-list').innerHTML,/还没有考察记录/);assert.match(h.node('#workspace').innerHTML,/id="quiz-form"/);
+});
+test('late recommendations cannot replace another course or a newer recommendation request',async()=>{
+  const h=harness();h.run("beginView('assessments')");const old=h.run('loadRecommendations()'),recent=h.run('loadRecommendations()');
+  h.requests[1].resolve(recommendationSummary({notice:'最新建议'}));await recent;h.requests[0].resolve(recommendationSummary({notice:'旧建议'}));await old;
+  assert.match(h.node('#practice-recommendations').innerHTML,/最新建议/);assert.doesNotMatch(h.node('#practice-recommendations').innerHTML,/旧建议/);
+  const moved=h.run('loadRecommendations()');h.run('state.course={id:2};beginView("assessments")');h.node('#practice-recommendations').innerHTML='第二门课程';h.requests[2].resolve(recommendationSummary());await moved;
+  assert.equal(h.node('#practice-recommendations').innerHTML,'第二门课程');
+});
+test('recommended practice uses one stable request for retries, blocks duplicates and opens only the returned task',async()=>{
+  const h=harness();h.run(`beginView('assessments');state.recommendationData=${JSON.stringify(recommendationSummary())};recommendButton={disabled:false};openedTasks=[];openAssessment=async id=>openedTasks.push(id)`);
+  h.node('#recommendation-count').value='4';h.node('#recommendation-difficulty').value='基础';
+  const first=h.run("startRecommendedAssessment('er',recommendButton)");await h.run("startRecommendedAssessment('er',recommendButton)");
+  assert.equal(h.requests.length,1);assert.equal(h.run('recommendButton.disabled'),true);
+  assert.equal(h.requests[0].url,'/courses/1/recommended-assessments');
+  const payload=JSON.parse(h.requests[0].options.body);assert.equal(payload.count,4);assert.equal(payload.difficulty,'基础');assert.equal(payload.topic_key,'er');
+  h.requests[0].reject(new Error('网络中断'));await assert.rejects(first);assert.equal(h.run('recommendButton.disabled'),false);
+  const retry=h.run("startRecommendedAssessment('er',recommendButton)");assert.equal(JSON.parse(h.requests[1].options.body).request_id,payload.request_id);
+  h.requests[1].resolve({id:22});await retry;assert.equal(h.run('openedTasks.join()'),'22');assert.equal(h.run('recommendButton.disabled'),false);
+  const next=h.run("startRecommendedAssessment('er',recommendButton)");assert.notEqual(JSON.parse(h.requests[2].options.body).request_id,payload.request_id);h.requests[2].resolve({id:23});await next;
+});
+test('recommended practice validates settings and ignores completion after navigation',async()=>{
+  const h=harness();h.run(`beginView('assessments');state.recommendationData=${JSON.stringify(recommendationSummary())};openedTasks=[];openAssessment=async id=>openedTasks.push(id)`);
+  await assert.rejects(h.run("startRecommendedAssessment('not-current')"),/推荐内容已更新/);assert.equal(h.requests.length,0);
+  h.node('#recommendation-count').value='99';await assert.rejects(h.run("startRecommendedAssessment('er')"),/1～10/);assert.equal(h.requests.length,0);
+  h.node('#recommendation-count').value='5';const request=h.run("startRecommendedAssessment('er')");h.run("beginView('materials')");h.requests[0].resolve({id:44});await request;
+  assert.equal(h.run('openedTasks.length'),0);assert.equal(h.run('state.recommendationPending'),null);
+});
+test('an old course pending recommendation cannot block practice in the new course',async()=>{
+  const h=harness();h.run(`beginView('assessments');state.recommendationData=${JSON.stringify(recommendationSummary())};openedTasks=[];openAssessment=async id=>openedTasks.push(id)`);
+  const old=h.run("startRecommendedAssessment('er')");
+  h.run(`state.course={id:2};beginView('assessments');state.recommendationData=${JSON.stringify(recommendationSummary())}`);
+  const current=h.run("startRecommendedAssessment('er')");
+  assert.equal(h.requests.length,2);assert.equal(h.requests[1].url,'/courses/2/recommended-assessments');
+  h.requests[0].resolve({id:11});await old;
+  assert.notEqual(h.run('state.recommendationPending'),null);assert.equal(h.run('openedTasks.length'),0);
+  h.requests[1].resolve({id:22});await current;
+  assert.equal(h.run('openedTasks.join()'),'22');assert.equal(h.run('state.recommendationPending'),null);
+});
+test('recommendation evidence opens the exact attempted question and task details retain the original rationale',async()=>{
+  const h=harness();const loading=h.run('openAssessment(7,0,9)');
+  h.requests[0].resolve({task:{id:7,status:'success',mode:'deepseek',title:'ER复习',recommendation:recommendationSummary().recommendations[0]},items:[{id:8,stem:'第一题',question_type:'short_answer',knowledge_points:[],attempts:[]},{id:9,stem:'第二题',question_type:'short_answer',knowledge_points:[],attempts:[]}]});await loading;
+  assert.equal(h.run('state.quizIndex'),1);assert.match(h.node('#workspace').innerHTML,/第二题/);assert.match(h.node('#workspace').innerHTML,/创建时记录/);assert.match(h.node('#workspace').innerHTML,/昨天5题中错3题/);
+  const snapshot=h.run(`recommendationSnapshotHTML(${JSON.stringify({recommendation:{topic:'<img>',reason:'<script>',confidence:'limited'}})})`);
+  assert.doesNotMatch(snapshot,/<img>|<script>/);assert.match(snapshot,/不能据此认定/);
+});
