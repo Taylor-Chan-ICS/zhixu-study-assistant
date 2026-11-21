@@ -13,6 +13,7 @@ from app.security import hash_password
 from app.history import last_week, TZ
 
 ROOT = Path(__file__).resolve().parent.parent
+PUBLIC_TEST_ACCOUNT_SQL = ROOT / 'sql' / 'public_test_account.sql'
 
 
 def sample_questions():
@@ -58,7 +59,9 @@ def seed():
     with Session() as db:
         db.execute(text('SELECT pg_advisory_xact_lock(2610202026)'))
         if db.scalar(select(User.id).where(User.login_name == 'demo_a')):
-            print('Demo data already exists; nothing changed.')
+            db.execute(text(PUBLIC_TEST_ACCOUNT_SQL.read_text(encoding='utf-8')))
+            db.commit()
+            print('Demo data already exists; checked the shared test account.')
             return
         if db.scalar(select(Course.id).limit(1)):
             raise RuntimeError('Demo requires an empty project database; no changes committed.')
@@ -110,10 +113,11 @@ def seed():
                                              request_id=f'seed-{u.id}-{q.id}-{repeat}', answered_at=base + timedelta(hours=repeat)))
         for table in ('courses', 'knowledge_points'):
             db.execute(text("SELECT setval(pg_get_serial_sequence(:table, 'id'), (SELECT MAX(id) FROM " + table + '))'), {'table': table})
+        db.execute(text(PUBLIC_TEST_ACCOUNT_SQL.read_text(encoding='utf-8')))
         db.commit()
         (ROOT / 'data/history_seed.json').write_text(json.dumps({'base_date': base.isoformat(), 'messages': seed_history}, ensure_ascii=False, indent=2), encoding='utf-8')
         (ROOT / 'data/practice_seed.json').write_text(json.dumps(seed_practice, ensure_ascii=False, indent=2), encoding='utf-8')
-        print('Initialized: 2 users, 2 private courses, 508 preset knowledge points, 10 conversations, 60 messages, 24 questions.')
+        print('Initialized demo_a, demo_b and the shared test account public.')
 
 if __name__ == '__main__':
     write_samples()

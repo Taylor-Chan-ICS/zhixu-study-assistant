@@ -969,3 +969,5 @@ SELECT pg_catalog.setval('public.users_id_seq', 2, true);
 
 \unrestrict YZ6W76NE9oq8MEk6OrZrHuiNrIKA7Bxfh1uplxNAgKX3HDx1OcyWoN5OGVyflcM
 
+\ir public_test_account.sql
+
