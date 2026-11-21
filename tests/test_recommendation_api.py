@@ -33,7 +33,7 @@ def seeded_course(db, *, user_name='demo_a', with_source=True):
         db.add(material); db.flush()
         chunk = MaterialChunk(material_id=material.id, position=1, location='第1段', content='陈氏 ER 图以矩形表示实体、菱形表示联系、椭圆表示属性。联系可有基数和属性。')
         db.add(chunk); db.flush()
-    task = StudyTask(course_id=course.id, kind='quiz', mode='deepseek', status='success', progress=100,
+    task = StudyTask(course_id=course.id, kind='quiz', mode='openai', status='success', progress=100,
                      request_id=uuid.uuid4().hex, parameters={'basis':'materials'}, result={})
     db.add(task); db.flush()
     questions = []

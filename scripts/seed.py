@@ -5,26 +5,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from sqlalchemy import select, text
 from app.db import Session
-from app.models import (User, Course, KnowledgePoint, Conversation, Message, MessageKnowledgePoint,
+from app.models import (User, Course, Conversation, Message, MessageKnowledgePoint,
                         QuestionBank, Question, QuestionKnowledgePoint, AnswerAttempt)
+from app.course_defaults import DEFAULT_KNOWLEDGE_POINTS
+from app.courses import add_preset_points
 from app.security import hash_password
 from app.history import last_week, TZ
 
 ROOT = Path(__file__).resolve().parent.parent
-POINTS = [
-    ('函数依赖', ['FD'], '关系数据理论'), ('候选键', ['候选码'], '关系数据理论'),
-    ('主属性', [], '关系数据理论'), ('第一范式', ['1NF'], '关系数据理论'),
-    ('第二范式', ['2NF'], '关系数据理论'), ('第三范式', ['3NF'], '关系数据理论'),
-    ('BCNF', ['巴斯范式'], '关系数据理论'), ('无损连接', [], '关系数据理论'),
-    ('SELECT 查询', ['SELECT'], 'SQL'), ('连接查询', ['JOIN'], 'SQL'),
-    ('聚合函数', ['COUNT', 'SUM'], 'SQL'), ('分组查询', ['GROUP BY'], 'SQL'),
-    ('子查询', [], 'SQL'), ('完整性约束', ['CHECK'], 'SQL'),
-    ('索引', ['B-tree'], 'SQL'), ('视图', ['VIEW'], 'SQL'),
-    ('事务', ['ACID'], '事务管理'), ('原子性', [], '事务管理'),
-    ('隔离性', [], '事务管理'), ('持久性', [], '事务管理'),
-    ('脏读', [], '事务管理'), ('不可重复读', [], '事务管理'),
-    ('幻读', [], '事务管理'), ('死锁', [], '事务管理'),
-]
+PUBLIC_TEST_ACCOUNT_SQL = ROOT / 'sql' / 'public_test_account.sql'
+
 
 def sample_questions():
     return [
@@ -60,16 +50,18 @@ def write_samples():
             row['knowledge_points'] = '|'.join(q['knowledge_points'])
             writer.writerow(row)
     with (target / 'knowledge_points.csv').open('w', encoding='utf-8-sig', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(['id', 'name', 'aliases', 'chapter'])
-        for i, (name, aliases, chapter) in enumerate(POINTS, 1):
-            w.writerow([i, name, '|'.join(aliases), chapter])
+        w = csv.writer(f, lineterminator='\n')
+        w.writerow(['清单编号', 'name', 'aliases', 'chapter'])
+        for entry in DEFAULT_KNOWLEDGE_POINTS:
+            w.writerow([f'{entry.number:03}', entry.name, '|'.join(entry.fields()['aliases']), entry.chapter])
 
 def seed():
     with Session() as db:
         db.execute(text('SELECT pg_advisory_xact_lock(2610202026)'))
         if db.scalar(select(User.id).where(User.login_name == 'demo_a')):
-            print('Demo data already exists; nothing changed.')
+            db.execute(text(PUBLIC_TEST_ACCOUNT_SQL.read_text(encoding='utf-8')))
+            db.commit()
+            print('Demo data already exists; checked the shared test account.')
             return
         if db.scalar(select(Course.id).limit(1)):
             raise RuntimeError('Demo requires an empty project database; no changes committed.')
@@ -83,13 +75,8 @@ def seed():
             course = Course(user_id=u.id, name='数据库系统概论', description='关系数据理论 · SQL · 事务管理')
             db.add(course)
             db.flush()
-            points = []
-            for name, aliases, chapter in POINTS:
-                point = KnowledgePoint(course_id=course.id, name=name, aliases=aliases, chapter=chapter, description=name + '示例知识点')
-                db.add(point)
-                points.append(point)
-            db.flush()
-            point_map = {p.name: p.id for p in points}
+            points = add_preset_points(db, course)
+            point_map = {name: p.id for p in points for name in [p.name] + p.aliases}
             topics = [('第三范式学习笔记', '第三范式'), ('SQL 与连接', '连接查询'), ('事务与并发', '事务'), ('范式复习', '第三范式'), ('索引的使用', '索引')]
             for j, (title, topic) in enumerate(topics):
                 t = base + timedelta(days=j - 1)
@@ -117,7 +104,8 @@ def seed():
                 q = Question(bank_id=bank.id, **{k: v for k, v in row.items() if k != 'knowledge_points'})
                 db.add(q)
                 db.flush()
-                db.add_all([QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=point_map[name], source='upload') for name in row['knowledge_points']])
+                db.add_all([QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=pid, source='upload')
+                            for pid in {point_map[name] for name in row['knowledge_points']}])
                 seed_practice.append(dict(user=login, bank_id=bank.id, question_id=q.id, **row))
                 if index < 2:
                     for repeat in range(2):
@@ -125,10 +113,11 @@ def seed():
                                              request_id=f'seed-{u.id}-{q.id}-{repeat}', answered_at=base + timedelta(hours=repeat)))
         for table in ('courses', 'knowledge_points'):
             db.execute(text("SELECT setval(pg_get_serial_sequence(:table, 'id'), (SELECT MAX(id) FROM " + table + '))'), {'table': table})
+        db.execute(text(PUBLIC_TEST_ACCOUNT_SQL.read_text(encoding='utf-8')))
         db.commit()
         (ROOT / 'data/history_seed.json').write_text(json.dumps({'base_date': base.isoformat(), 'messages': seed_history}, ensure_ascii=False, indent=2), encoding='utf-8')
         (ROOT / 'data/practice_seed.json').write_text(json.dumps(seed_practice, ensure_ascii=False, indent=2), encoding='utf-8')
-        print('Initialized: 2 users, 2 private courses, 48 knowledge points, 10 conversations, 60 messages, 24 questions.')
+        print('Initialized demo_a, demo_b and the shared test account public.')
 
 if __name__ == '__main__':
     write_samples()

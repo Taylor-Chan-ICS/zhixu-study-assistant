@@ -333,6 +333,7 @@ CREATE TABLE public.knowledge_points (
     chapter character varying(100) NOT NULL,
     aliases jsonb NOT NULL,
     description text NOT NULL,
+    catalog_number integer,
     manually_edited boolean DEFAULT false NOT NULL
 );
 
@@ -832,6 +833,9 @@ ALTER TABLE ONLY public.knowledge_evidence
 
 ALTER TABLE ONLY public.knowledge_points
     ADD CONSTRAINT knowledge_points_course_id_name_key UNIQUE (course_id, name);
+
+ALTER TABLE ONLY public.knowledge_points
+    ADD CONSTRAINT uq_course_catalog_number UNIQUE (course_id, catalog_number);
 
 
 --

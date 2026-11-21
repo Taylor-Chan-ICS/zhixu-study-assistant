@@ -56,8 +56,11 @@ def test_new_registration_has_private_default_course_without_demo_history(client
     assert default_cid != other_course.id
     assert db.get(Course, default_cid).user_id == uid
     points = client.get(A + '/knowledge-points', params={'course_id': default_cid}).json()
-    assert len(points) == 24
-    assert {'第三范式', '连接查询', '事务'}.issubset({p['name'] for p in points})
+    assert [p['catalog_number'] for p in points] == list(range(1, 255))
+    assert len({p['chapter'] for p in points}) == 12
+    assert points[0]['name'] == '数据' and points[-1]['name'] == '垃圾回收'
+    assert points[109]['name'] == '3NF 定义以及潜在异常'
+    assert '第三范式' in points[109]['aliases']
     assert all(p['history_count'] == 0 for p in points)
     assert db.scalar(select(func.count()).select_from(Course).where(Course.user_id == uid)) == 1
     assert db.scalar(select(func.count()).select_from(Conversation).where(Conversation.user_id == uid)) == 0

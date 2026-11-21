@@ -9,7 +9,7 @@ TZ = ZoneInfo('Asia/Shanghai')
 def last_week(clock=None):
     clock = (clock or datetime.now(TZ)).astimezone(TZ)
     end = clock.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=clock.weekday())
-    return end - timedelta(days=7), end
+    return end - timedelta(days=7), end - timedelta(microseconds=1)
 
 def valid_tags(db, course_id, ids):
     ids = set(ids)
@@ -24,15 +24,15 @@ def match_tags(db, course_id, text):
             if any(s.casefold() in text for s in [p.name] + p.aliases)]
 
 def history_query(db, user_id, course_id, args, cutoff=None):
-    if args.start_time and args.end_time and args.start_time >= args.end_time:
-        raise HTTPException(422, '开始时间必须早于结束时间')
+    if args.start_time and args.end_time and args.start_time > args.end_time:
+        raise HTTPException(422, '开始时间不能晚于结束时间')
     ids = valid_tags(db, course_id, args.knowledge_point_ids)
     q = select(Message).join(Conversation).where(
         Conversation.user_id == user_id, Conversation.course_id == course_id, Message.status == 'success')
     if args.start_time:
         q = q.where(Message.created_at >= args.start_time)
     if args.end_time:
-        q = q.where(Message.created_at < args.end_time)
+        q = q.where(Message.created_at <= args.end_time)
     if args.keyword:
         q = q.where(Message.content.contains(args.keyword, autoescape=True))
     if ids:

@@ -81,6 +81,81 @@ test('notebook waits for both requests and ignores navigation during the wait',a
   h.run("beginView('materials')");h.node('#workspace').innerHTML='资料';h.requests[1].resolve([{id:99}]);await p;
   assert.equal(h.node('#workspace').innerHTML,'资料');assert.equal(h.run('state.points.length'),0);
 });
+test('course notebook ends at the chapter tree even when background jobs have records',async()=>{
+  const h=harness(),point={id:1,catalog_number:1,name:'数据',chapter:'第1章 绪论',description:'数据库系统基础'};
+  h.run("beginView('notebook')");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const loading=h.run('renderNotebook()');
+  h.requests[0].resolve({points:[point],keywords:[],tasks:[{kind:'material',mode:'local',status:'success',summaries:['后台收录记录'],covered_source_ids:['c99']}]});
+  h.requests[1].resolve([point]);
+  await loading;
+  const html=h.node('#workspace').innerHTML;
+  assert.match(html,/第1章 绪论/);
+  assert.doesNotMatch(html,/整理任务与覆盖范围|预置资料|来源编号|后台收录记录|c99/);
+  assert.ok(html.endsWith('</details></div>'));
+});
+test('chat directory independently folds chapters and sections and prompts with the leaf name',()=>{
+  const h=harness();
+  h.run("state.points=[{name:'基本表的定义、删除与修改',chapter:'第3章 SQL',description:'基础 · 数据定义',catalog_number:39},{name:'SQL 安全',chapter:'第4章 安全',description:'基础 · 数据定义',catalog_number:71},{name:'队列',chapter:'结构',description:'用户笔记 · 不属于小节'}]");
+  const closed=h.run('directory()');
+  assert.equal((closed.match(/<details /g)||[]).length,5);
+  assert.doesNotMatch(closed,/ open>|用户笔记|point-history|point-edit/);
+  assert.match(closed,/data-action="prompt" data-text="什么是基本表的定义、删除与修改？"><span class="knowledge-number">039<\/span>/);
+  assert.match(closed,/data-text="什么是队列？"/);
+  const open=h.run("directory(new Set([JSON.stringify(['第3章 SQL']),JSON.stringify(['第3章 SQL','数据定义'])]))");
+  assert.equal((open.match(/ open>/g)||[]).length,2);
+  assert.match(open,/ open><summary><span>第3章 SQL<\/span>/);
+  assert.match(open,/ open><summary><span>数据定义<\/span>/);
+});
+test('notebook groups numbered points by chapter and subsection and keeps direct chapter leaves',()=>{
+  const h=harness();
+  const points=[
+    {id:61,catalog_number:38,name:'模式的定义与删除',chapter:'第3章 SQL',description:'数据库系统基础 · 数据定义'},
+    {id:20,catalog_number:39,name:'基本表的定义、删除与修改',chapter:'第3章 SQL',description:'数据库系统基础 · 数据定义'},
+    {id:44,catalog_number:83,name:'数据库完整性概述',chapter:'第5章 数据库完整性',description:'数据库系统基础'}
+  ];
+  const html=h.run(`notebookPoints(${JSON.stringify(points)},new Set(['第3章 SQL']))`);
+  assert.equal((html.match(/<details /g)||[]).length,2);
+  assert.equal((html.match(/<strong>数据定义<\/strong>/g)||[]).length,1);
+  assert.match(html,/data-chapter="第3章 SQL" open>[\s\S]*2 个知识点[\s\S]*038[\s\S]*039/);
+  assert.match(html,/data-chapter="第5章 数据库完整性">[\s\S]*<ul class="knowledge-branches"><li class="knowledge-leaf">/);
+  assert.doesNotMatch(html,/相关聊天|point-history|point-edit/);
+});
+test('custom notebook offers manual creation and submits to the current course',async()=>{
+  const h=harness();
+  h.run("beginView('notebook');heading=(n,title,intro,action)=>action;FormData=class{constructor(form){return form.fields}}");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const loading=h.run('renderNotebook()');
+  h.requests[0].resolve({points:[],keywords:[],tasks:[]});h.requests[1].resolve([]);await loading;
+  assert.match(h.node('#workspace').innerHTML,/data-action="point-add"/);
+  assert.doesNotMatch(h.node('#workspace').innerHTML,/organize-memory/);
+  const button={dataset:{action:'point-add'}};
+  await h.dispatch('click',{target:{closest:()=>button}});
+  assert.match(h.node('#modal-content').innerHTML,/id="point-form"/);
+  assert.doesNotMatch(h.node('#modal-content').innerHTML,/name="merge_into"/);
+  const form={id:'point-form',dataset:{id:''},fields:[['name','队列'],['chapter','线性表'],['description','先进先出']],querySelector:()=>({})};
+  const saving=h.dispatch('submit',{target:form,preventDefault(){}});
+  assert.equal(h.requests[2].url,'/courses/1/knowledge-points');
+  assert.deepEqual(JSON.parse(h.requests[2].options.body),Object.fromEntries(form.fields));
+  h.run("beginView('materials')");h.requests[2].resolve({id:1});await saving;
+});
+test('custom notebook keyword selection shows matching branches and a second click restores the tree',async()=>{
+  const h=harness(),list=h.node('#knowledge-list');
+  list.dataset={keyword:''};
+  h.run("beginView('notebook');state.notebook={keywords:[{name:'复习',knowledge_point_ids:[1]}],points:[{id:1,name:'队列',chapter:'数据结构',description:'自定义 · 说明',evidence_count:1},{id:2,name:'进程',chapter:'系统',description:''}]}");
+  const btn={dataset:{action:'keyword',word:'复习'},parentElement:{querySelectorAll:()=>[btn]},setAttribute(k,v){this[k]=v;}};
+  const click=()=>h.dispatch('click',{target:{closest:()=>btn}});
+  await click();
+  assert.equal(btn['aria-pressed'],'true');
+  assert.match(list.innerHTML,/data-chapter="数据结构" open>/);
+  assert.match(list.innerHTML,/自定义 · 说明/);
+  assert.match(list.innerHTML,/point-sources/);
+  assert.match(list.innerHTML,/point-edit/);
+  assert.doesNotMatch(list.innerHTML,/进程|相关聊天/);
+  await click();
+  assert.equal(btn['aria-pressed'],'false');
+  assert.match(list.innerHTML,/进程/);
+});
 test('material paging ignores an older response',async()=>{
   const h=harness();h.run("beginView('materials')");const a=h.run('loadMaterials()');h.run('state.page=2');const b=h.run('loadMaterials()');
   const result=name=>({items:[{id:1,filename:name,size:2,task:{status:'success'}}],total:1});
@@ -125,8 +200,8 @@ test('only assistant messages render markdown and model labels reflect configure
   assert.doesNotMatch(user,/<strong>解释<\/strong>/);
   assert.ok(assistant.includes('<strong>解释</strong>'));
   assert.doesNotMatch(assistant,/<script>/);
-  assert.equal(h.run("state.health={ai_mode:'mock',model:'deepseek-chat'};modelName()"),'离线示例');
-  assert.equal(h.run("state.health={ai_mode:'openai',model:'deepseek-chat'};modelName()"),'deepseek-chat');
+  assert.equal(h.run("state.health={ai_mode:'mock',model:'gpt-6.2-astra'};modelName()"),'离线示例');
+  assert.equal(h.run("state.health={ai_mode:'openai',model:'gpt-6.2-astra'};modelName()"),'gpt-6.2-astra');
 });
 test('creating a course while another is selected calls create rather than rename',async()=>{
   const h=harness();h.node('#modal').close=()=>{};
@@ -139,17 +214,19 @@ test('creating a course while another is selected calls create rather than renam
   assert.equal(h.run('state.courses.length'),1);
 });
 
-const aiConfiguration={provider:'DeepSeek',mode:'deepseek',model:'deepseek-flash',endpoint_host:'api.deepseek.com',key_configured:true,timeout_seconds:35,status:'not_checked',notice:'连接状态尚未检查；配置密钥不代表服务已连通。'};
-const modelCatalog={models:[{id:'deepseek-flash',label:'DeepSeek Flash',description:'当前服务提供的通用模型。'},{id:'deepseek-v4-pro',label:'DeepSeek V4 Pro',description:'当前服务提供的另一模型。'}],selected_model:'deepseek-flash',default_model:'deepseek-flash'};
-async function openAiPanel(h,info=aiConfiguration){const p=h.run('openAiInfo()');h.requests.at(-1).resolve({...info});await Promise.resolve();if(info.mode!=='mock'&&info.key_configured){assert.equal(h.requests.at(-1).url,'/ai/models');h.requests.at(-1).resolve(modelCatalog);}await p;}
+const aiConfiguration={provider:'OpenAI',mode:'openai',model:'gpt-6.2-astra',endpoint_host:'api.openai.com',key_configured:true,timeout_seconds:35,status:'not_checked',notice:'连接状态尚未检查；配置密钥不代表服务已连通。'};
+const modelCatalog={models:[{id:'gpt-6.2-astra',label:'GPT-6.2 Astra',description:'当前服务提供的通用模型。'}],selected_model:'gpt-6.2-astra',default_model:'gpt-6.2-astra'};
+const alternateFixture={...modelCatalog,models:[...modelCatalog.models,{id:'gpt-6.1-sol',label:'GPT-6.1 Sol'}]};
+async function openAiPanel(h,info=aiConfiguration,catalog=modelCatalog){const p=h.run('openAiInfo()');h.requests.at(-1).resolve({...info});await Promise.resolve();if(info.mode!=='mock'&&info.key_configured){assert.equal(h.requests.at(-1).url,'/ai/models');h.requests.at(-1).resolve(catalog);}await p;}
 test('configured model is explicitly unverified until a real connection check',async()=>{
   const h=harness();await openAiPanel(h);
   const html=h.node('#modal-content').innerHTML;
   assert.equal(h.requests[0].url,'/ai/status');
   assert.match(html,/尚未检查/);assert.match(html,/配置密钥不代表服务已连通/);
   assert.match(html,/data-action="ai-check"/);assert.doesNotMatch(html,/验证成功|验证于/);
-  assert.match(html,/api\.deepseek\.com/);assert.match(html,/deepseek-flash/);
-  assert.equal(h.run('modelName()'),'deepseek-flash');
+  assert.match(html,/api\.openai\.com/);assert.match(html,/gpt-6.2-astra/);
+  assert.equal(h.run('modelName()'),'gpt-6.2-astra');
+  assert.match(html,/id="ai-model-select"[^>]* disabled/);
   assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
 });
 test('connection check calls diagnostics once and shows actual verification time and latency',async()=>{
@@ -183,7 +260,7 @@ test('closing an AI modal ignores a late successful check without reopening it',
 test('late AI status cannot replace another modal or a newly navigated page',async()=>{
   const h=harness(),p=h.run('openAiInfo()');h.run('modal("其他窗口","保留其他内容")');
   h.requests[0].resolve(aiConfiguration);await p;
-  assert.match(h.node('#modal-content').innerHTML,/保留其他内容/);assert.doesNotMatch(h.node('#modal-content').innerHTML,/DeepSeek/);
+  assert.match(h.node('#modal-content').innerHTML,/保留其他内容/);assert.doesNotMatch(h.node('#modal-content').innerHTML,/OpenAI/);
   const moved=harness(),loading=moved.run('openAiInfo()');moved.run("beginView('materials')");const before=moved.node('#modal-content').innerHTML;
   moved.requests[0].resolve(aiConfiguration);await loading;assert.equal(moved.node('#modal-content').innerHTML,before);
 });
@@ -203,19 +280,19 @@ test('status read failure provides a retry and preserves the actual error safely
 });
 
 test('five answer styles have distinct descriptions and save only the selected account preference',async()=>{
-  const h=harness();h.run("state.user={id:1,login_name:'alice',answer_style:'basic',ai_model:'deepseek-flash'}");
+  const h=harness();h.run("state.user={id:1,login_name:'alice',answer_style:'basic',ai_model:'gpt-6.2-astra'}");
   const options=h.run('answerStyleOptions()');
   for(const [value,label] of [['basic','基础讲解'],['concise','简洁回答'],['detailed','详细讲解'],['guided','逐步引导'],['review','考前复习']])assert.match(options,new RegExp(`value="${value}"[^>]*>${label}`));
   h.node('#style-select').value='detailed';const p=h.dispatch('change',{target:{id:'style-select',value:'detailed'}});
   assert.equal(h.requests[0].url,'/me/preferences');assert.deepEqual(JSON.parse(h.requests[0].options.body),{answer_style:'detailed'});
   assert.equal(h.node('#style-select').disabled,true);
-  h.requests[0].resolve({answer_style:'detailed',ai_model:'deepseek-flash'});await p;
+  h.requests[0].resolve({answer_style:'detailed',ai_model:'gpt-6.2-astra'});await p;
   assert.equal(h.run('state.user.answer_style'),'detailed');assert.equal(h.node('#style-select').value,'detailed');assert.equal(h.node('#style-select').disabled,false);
   assert.match(h.run('answerStyleInfo().description'),/推导步骤/);
 });
 
 test('preference failures restore the saved selection and duplicate saves cannot race',async()=>{
-  const h=harness();h.run("state.user={id:1,answer_style:'basic',ai_model:'deepseek-flash'}");
+  const h=harness();h.run("state.user={id:1,answer_style:'basic',ai_model:'gpt-6.2-astra'}");
   const control={value:'review'},first=h.run("savePreference('answer_style','detailed')");
   await h.dispatch('change',{target:{id:'style-select',...control}});assert.equal(h.requests.length,1);
   h.requests[0].reject(new Error('保存失败'));await first;
@@ -223,13 +300,16 @@ test('preference failures restore the saved selection and duplicate saves cannot
 });
 
 test('model options come from the service and switching invalidates previous connection success',async()=>{
-  const h=harness();h.run("state.user={id:1,answer_style:'guided',ai_model:'deepseek-flash'}");
-  await openAiPanel(h,{...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504});
-  assert.equal(h.requests[1].url,'/ai/models');assert.match(h.node('#modal-content').innerHTML,/DeepSeek V4 Pro/);assert.match(h.node('#modal-content').innerHTML,/逐步引导/);
-  const p=h.dispatch('change',{target:{id:'ai-model-select',value:'deepseek-v4-pro'}});
-  assert.deepEqual(JSON.parse(h.requests[2].options.body),{ai_model:'deepseek-v4-pro'});
-  h.requests[2].resolve({answer_style:'guided',ai_model:'deepseek-v4-pro'});await p;
-  assert.equal(h.run('state.user.ai_model'),'deepseek-v4-pro');assert.equal(h.run('modelName()'),'deepseek-v4-pro');assert.equal(h.run('state.aiStatus.status'),'not_checked');
+  const h=harness();h.run("state.user={id:1,answer_style:'guided',ai_model:'gpt-6.2-astra'}");
+  await openAiPanel(h,{...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504},alternateFixture);
+  const picker=h.run('modelSettingsHTML(state.aiInfo)');
+  assert.doesNotMatch(picker,/<p[ >]|aria-describedby=|统一使用|已从 OpenAI 模型目录确认/);
+  assert.doesNotMatch(picker,/<select[^>]+ disabled/);
+  assert.equal(h.requests[1].url,'/ai/models');assert.match(h.node('#modal-content').innerHTML,/GPT-6.1 Sol/);assert.match(h.node('#modal-content').innerHTML,/逐步引导/);
+  const p=h.dispatch('change',{target:{id:'ai-model-select',value:'gpt-6.1-sol'}});
+  assert.deepEqual(JSON.parse(h.requests[2].options.body),{ai_model:'gpt-6.1-sol'});
+  h.requests[2].resolve({answer_style:'guided',ai_model:'gpt-6.1-sol'});await p;
+  assert.equal(h.run('state.user.ai_model'),'gpt-6.1-sol');assert.equal(h.run('modelName()'),'gpt-6.1-sol');assert.equal(h.run('state.aiStatus.status'),'not_checked');
   assert.doesNotMatch(h.node('#modal-content').innerHTML,/验证成功|验证于/);assert.match(h.node('#modal-content').innerHTML,/模型已切换/);
   assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
 });
@@ -237,37 +317,37 @@ test('model options come from the service and switching invalidates previous con
 test('model list failure has a retry and never invents selectable models',async()=>{
   const h=harness(),p=h.run('openAiInfo()');h.requests[0].resolve(aiConfiguration);await Promise.resolve();
   h.requests[1].reject(new Error('模型列表暂不可用 <script>'));await p;
-  const html=h.node('#modal-content').innerHTML;assert.match(html,/模型列表暂不可用 &lt;script&gt;/);assert.doesNotMatch(html,/<script>|deepseek-v4-pro/);assert.match(html,/data-action="ai-models"/);assert.match(html,/id="ai-model-select"[^>]* disabled/);
+  const html=h.node('#modal-content').innerHTML;assert.match(html,/模型列表暂不可用 &lt;script&gt;/);assert.doesNotMatch(html,/<script>|gpt-6.1-sol/);assert.match(html,/data-action="ai-models"/);assert.match(html,/id="ai-model-select"[^>]* disabled/);
   await h.run("savePreference('ai_model','invented-model')");assert.equal(h.requests.length,2);
 });
 
 test('late model catalog and preference responses cannot update another account',async()=>{
   const h=harness(),p=h.run('openAiInfo()');h.requests[0].resolve(aiConfiguration);await Promise.resolve();
-  h.run("state.user={id:2,answer_style:'basic',ai_model:'deepseek-flash'}");const before=h.node('#modal-content').innerHTML;
+  h.run("state.user={id:2,answer_style:'basic',ai_model:'gpt-6.2-astra'}");const before=h.node('#modal-content').innerHTML;
   h.requests[1].resolve(modelCatalog);await p;assert.equal(h.node('#modal-content').innerHTML,before);
-  const save=h.run("savePreference('answer_style','review')");h.run("state.user={id:3,answer_style:'basic',ai_model:'deepseek-flash'}");h.requests[2].resolve({answer_style:'review',ai_model:'deepseek-v4-pro'});await save;
-  assert.equal(h.run('state.user.id'),3);assert.equal(h.run('state.user.answer_style'),'basic');assert.equal(h.run('state.user.ai_model'),'deepseek-flash');
+  const save=h.run("savePreference('answer_style','review')");h.run("state.user={id:3,answer_style:'basic',ai_model:'gpt-6.2-astra'}");h.requests[2].resolve({answer_style:'review',ai_model:'gpt-6.1-sol'});await save;
+  assert.equal(h.run('state.user.id'),3);assert.equal(h.run('state.user.answer_style'),'basic');assert.equal(h.run('state.user.ai_model'),'gpt-6.2-astra');
 });
 
 test('generation prevents changing either preference',async()=>{
-  const h=harness();h.run("state.user={id:1,answer_style:'concise',ai_model:'deepseek-flash'};state.busy=true");
-  await h.dispatch('change',{target:{id:'style-select',value:'review'}});await h.dispatch('change',{target:{id:'ai-model-select',value:'deepseek-v4-pro'}});
-  assert.equal(h.requests.length,0);assert.equal(h.run('state.user.answer_style'),'concise');assert.equal(h.run('state.user.ai_model'),'deepseek-flash');assert.match(h.node('#toast').textContent,/当前回答完成/);
+  const h=harness();h.run("state.user={id:1,answer_style:'concise',ai_model:'gpt-6.2-astra'};state.busy=true");
+  await h.dispatch('change',{target:{id:'style-select',value:'review'}});await h.dispatch('change',{target:{id:'ai-model-select',value:'gpt-6.1-sol'}});
+  assert.equal(h.requests.length,0);assert.equal(h.run('state.user.answer_style'),'concise');assert.equal(h.run('state.user.ai_model'),'gpt-6.2-astra');assert.match(h.node('#toast').textContent,/当前回答完成/);
 });
 
 test('reopening settings waits for a pending save instead of retaining a stale model panel',async()=>{
-  const h=harness();h.run("state.user={id:1,answer_style:'basic',ai_model:'deepseek-flash'}");
-  await openAiPanel(h);
-  const saving=h.run("savePreference('ai_model','deepseek-v4-pro')");
+  const h=harness();h.run("state.user={id:1,answer_style:'basic',ai_model:'gpt-6.2-astra'}");
+  await openAiPanel(h,aiConfiguration,alternateFixture);
+  const saving=h.run("savePreference('ai_model','gpt-6.1-sol')");
   h.node('#modal').close();
   await h.run('openAiInfo()');
   assert.equal(h.requests.length,3);assert.equal(h.node('#modal').open,false);
   assert.match(h.node('#toast').textContent,/等待设置保存完成/);
-  h.requests[2].resolve({answer_style:'basic',ai_model:'deepseek-v4-pro'});await saving;
+  h.requests[2].resolve({answer_style:'basic',ai_model:'gpt-6.1-sol'});await saving;
   const reopened=h.run('openAiInfo()');
-  h.requests[3].resolve({...aiConfiguration,model:'deepseek-v4-pro'});await Promise.resolve();
-  h.requests[4].resolve({...modelCatalog,selected_model:'deepseek-v4-pro'});await reopened;
-  assert.equal(h.node('#modal').open,true);assert.match(h.node('#modal-content').innerHTML,/value="deepseek-v4-pro" selected/);
+  h.requests[3].resolve({...aiConfiguration,model:'gpt-6.1-sol'});await Promise.resolve();
+  h.requests[4].resolve({...alternateFixture,selected_model:'gpt-6.1-sol'});await reopened;
+  assert.equal(h.node('#modal').open,true);assert.match(h.node('#modal-content').innerHTML,/value="gpt-6.1-sol" selected/);
   assert.doesNotMatch(h.node('#modal-content').innerHTML,/正在保存设置/);
 });
 
@@ -376,8 +456,33 @@ test('diagram cards reject external and cross-message addresses and escape model
   assert.match(html,/&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>|onerror=/);
   assert.equal(h.run("chenDiagramUrl('/api/v1/messages/42/diagram.svg',-1)"),'');
 });
+test('history picker folds chapters, preserves cross-chapter selections, and only shows the requested hint',()=>{
+  const h=harness();
+  h.run("state.points=[{id:1,name:'数据',chapter:'第1章 绪论',catalog_number:1,description:'基础 · 概述'},{id:2,name:'数据类型',chapter:'SQL',history_count:2}]");
+  const form=h.run('historyFilters()');
+  assert.match(form,/<label>关键词[\s\S]*<label>开始时间[\s\S]*<label>结束时间[\s\S]*<legend>知识点/);
+  assert.match(form,/id="history-points-hint"[^>]*>按住 ⌘ \/ Ctrl 可多选或取消选中。<\/p>/);
+  assert.doesNotMatch(form,/筛选维度|不选即不限|时间（|<details[^>]* open/);
+  const html=h.run("historyPointChapters(state.points,new Set(['1','2']),new Set(['SQL']))");
+  assert.equal((html.match(/ selected>/g)||[]).length,2);
+  assert.equal((html.match(/已选 1 \/ 1/g)||[]).length,2);
+  assert.match(html,/data-chapter="SQL" open>/);
+  assert.match(html,/<optgroup label="概述">/);
+});
+test('history uses closed minute boundaries and the last week shortcut follows Beijing time',()=>{
+  const h=harness();
+  h.run('FormData=class {constructor(form){return form.fields;}}');
+  const query=h.run(`filterParams({id:'history-form',fields:[['start','2026-11-08T23:59'],['end','2026-11-08T23:59'],['knowledge_point_ids','1'],['knowledge_point_ids','2']]}).toString()`);
+  const params=new URLSearchParams(query);
+  assert.equal(params.get('start_time'),'2026-11-08T23:59:00+08:00');
+  assert.equal(params.get('end_time'),'2026-11-08T23:59:59.999999+08:00');
+  assert.deepEqual(params.getAll('knowledge_point_ids'),['1','2']);
+  const other=h.run("filterParams({id:'quiz-form',fields:[['end','2026-11-08T23:59']]}).get('end_time')");
+  assert.equal(other,'2026-11-08T23:59:00+08:00');
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(lastWeekInputs(new Date('2026-11-08T16:00:00Z')))")),{start:'2026-11-02T00:00',end:'2026-11-08T23:59'});
+});
 test('history results and cited-message modal preserve diagram images',async()=>{
-  const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams();");h.node('#history-form select').selectedOptions=[];
+  const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams();");
   const loading=h.run('loadHistory()');h.requests[0].resolve({items:[diagramMessage()],total:1,filters:{}});h.requests[1].resolve([]);await loading;
   assert.match(h.node('#history-results').innerHTML,/chen-diagram-image/);assert.match(h.node('#history-results').innerHTML,/定位原消息/);
   const button={dataset:{action:'reference',id:'42'},disabled:false},opening=h.dispatch('click',{target:{closest:()=>button}});
@@ -497,7 +602,7 @@ test('an old course pending recommendation cannot block practice in the new cour
 });
 test('recommendation evidence opens the exact attempted question and task details retain the original rationale',async()=>{
   const h=harness();const loading=h.run('openAssessment(7,0,9)');
-  h.requests[0].resolve({task:{id:7,status:'success',mode:'deepseek',title:'ER复习',recommendation:recommendationSummary().recommendations[0]},items:[{id:8,stem:'第一题',question_type:'short_answer',knowledge_points:[],attempts:[]},{id:9,stem:'第二题',question_type:'short_answer',knowledge_points:[],attempts:[]}]});await loading;
+  h.requests[0].resolve({task:{id:7,status:'success',mode:'openai',title:'ER复习',recommendation:recommendationSummary().recommendations[0]},items:[{id:8,stem:'第一题',question_type:'short_answer',knowledge_points:[],attempts:[]},{id:9,stem:'第二题',question_type:'short_answer',knowledge_points:[],attempts:[]}]});await loading;
   assert.equal(h.run('state.quizIndex'),1);assert.match(h.node('#workspace').innerHTML,/第二题/);assert.match(h.node('#workspace').innerHTML,/创建时记录/);assert.match(h.node('#workspace').innerHTML,/昨天5题中错3题/);
   const snapshot=h.run(`recommendationSnapshotHTML(${JSON.stringify({recommendation:{topic:'<img>',reason:'<script>',confidence:'limited'}})})`);
   assert.doesNotMatch(snapshot,/<img>|<script>/);assert.match(snapshot,/不能据此认定/);

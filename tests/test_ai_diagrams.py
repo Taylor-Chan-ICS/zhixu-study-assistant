@@ -15,7 +15,7 @@ def arguments(text='你能帮我画一个陈氏er图的示例吗'):
 
 
 def online(monkeypatch):
-    monkeypatch.setattr(config, 'MODE', 'deepseek')
+    monkeypatch.setattr(config, 'MODE', 'openai')
     monkeypatch.setattr(ai, 'course_materials', lambda *args: [])
 
 

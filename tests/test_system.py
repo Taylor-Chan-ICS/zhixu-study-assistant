@@ -92,16 +92,19 @@ def test_tag_edit_and_literal_search(client):
 def test_time_boundaries_and_or_tags(client,db):
     start,end=last_week(datetime(2026,11,11,12,tzinfo=TZ))
     assert start.isoformat()=='2026-11-02T00:00:00+08:00'
-    assert end.isoformat()=='2026-11-09T00:00:00+08:00'
-    assert last_week(end)[1]==end
+    assert end.isoformat()=='2026-11-08T23:59:59.999999+08:00'
+    assert last_week(end+timedelta(microseconds=1))==(start,end)
     cid=new_chat(client);ids=[]
-    for moment in [start-timedelta(microseconds=1),start,end-timedelta(microseconds=1),end]:
+    for moment in [start-timedelta(microseconds=1),start,end-timedelta(microseconds=1),end,end+timedelta(microseconds=1)]:
         m=Message(conversation_id=cid,role='user',content='边界测试',status='success',created_at=moment)
         db.add(m);db.flush();ids.append(m.id)
         db.add(MessageKnowledgePoint(message_id=m.id,knowledge_point_id=6 if len(ids)%2 else 17,source='manual'))
     db.commit()
     r=client.get(A+'/history',params=[('start_time',start.isoformat()),('end_time',end.isoformat()),('keyword','边界测试'),('knowledge_point_ids',6),('knowledge_point_ids',17)]).json()
-    assert [m['id'] for m in r['items']]==[ids[2],ids[1]]
+    assert [m['id'] for m in r['items']]==[ids[3],ids[2],ids[1]]
+    exact=client.get(A+'/history',params={'start_time':end.isoformat(),'end_time':end.isoformat(),'keyword':'边界测试'})
+    assert exact.status_code==200
+    assert [m['id'] for m in exact.json()['items']]==[ids[3]]
     assert client.get(A+'/history',params={'start_time':'2026-11-02T00:00:00'}).status_code==422
     assert client.get(A+'/history',params={'start_time':end.isoformat(),'end_time':start.isoformat()}).status_code==422
 
@@ -131,7 +134,7 @@ def test_valid_import_repeat_confirm_and_practice(client,db):
     assert confirm(client,p['preview_id']).json()['id']==b['id']
     q=client.get(A+'/questions',params={'bank_id':b['id']}).json()['items'][0]
     assert 'answer' not in q and 'explanation' not in q
-    assert q['knowledge_points'][0]['id']==6
+    assert q['knowledge_points'][0]['name']=='3NF 定义以及潜在异常'
     rid=key();payload={'submitted_answer':'我的答案','request_id':rid}
     a=client.post(f"{A}/questions/{q['id']}/attempts",json=payload).json()
     assert a['is_correct'] is None
@@ -212,7 +215,8 @@ def test_database_constraints(client,db):
 def test_question_filters_pagination_and_stable_order(client):
     all_rows=client.get(A+'/questions',params={'page_size':100}).json()
     assert all_rows['total']==12
-    r=client.get(A+'/questions',params=[('question_type','short_answer'),('knowledge_point_ids',6),('keyword','第三范式')]).json()
+    third_nf=next(p['id'] for p in client.get(A+'/knowledge-points').json() if p['catalog_number']==110)
+    r=client.get(A+'/questions',params=[('question_type','short_answer'),('knowledge_point_ids',third_nf),('keyword','第三范式')]).json()
     assert r['total']==1
     p1=client.get(A+'/history',params={'page_size':3,'page':1}).json()
     p2=client.get(A+'/history',params={'page_size':3,'page':2}).json()
@@ -220,15 +224,18 @@ def test_question_filters_pagination_and_stable_order(client):
     assert client.get(A+'/history',params={'page_size':0}).status_code==422
 
 def test_real_adapter_tool_contract_and_forged_citation(client,db,monkeypatch):
-    monkeypatch.setattr(config,'MODE','deepseek')
+    monkeypatch.setattr(config,'MODE','openai')
+    third_nf=next(p['id'] for p in client.get(A+'/knowledge-points').json() if p['catalog_number']==110)
     calls=[]
     def fake(messages,tools):
         calls.append(messages)
         if len(calls)==1:
-            return {'tool_calls':[{'id':'call1','type':'function','function':{'name':'search_history','arguments':json.dumps({'knowledge_point_ids':[6],'limit':2})}}]}
-        tool=json.loads(messages[-1]['content'])
+            call = {'type': 'function_call', 'call_id': 'call1', 'name': 'search_history',
+                    'arguments': json.dumps({'knowledge_point_ids': [third_nf], 'limit': 2})}
+            return {'tool_calls': [call], 'output': [call]}
+        tool=json.loads(messages[-1]['output'])
         mid=tool['records'][0]['id']
-        return {'content':json.dumps({'content':'找到了历史记录','knowledge_point_ids':[6,99999],'reference_ids':[mid]})}
+        return {'content':json.dumps({'content':'找到了历史记录','knowledge_point_ids':[third_nf,99999],'reference_ids':[mid]})}
     monkeypatch.setattr(ai,'completion',fake)
     r=send(client,new_chat(client),'查第三范式历史').json()
     assert r['answer']['reference_ids'] and len(r['answer']['knowledge_points'])==1
@@ -237,12 +244,15 @@ def test_real_adapter_tool_contract_and_forged_citation(client,db,monkeypatch):
     assert r['answer'] is None and r['question']['status']=='failed'
 
 def test_invalid_tool_args_never_query_and_call_limit(client,monkeypatch):
-    monkeypatch.setattr(config,'MODE','deepseek')
+    monkeypatch.setattr(config,'MODE','openai')
     calls=[0]
     def invalid(messages,tools):
         calls[0]+=1
-        if calls[0]==1:return {'tool_calls':[{'id':'x','type':'function','function':{'name':'search_history','arguments':json.dumps({'user_id':2,'limit':1000})}}]}
-        assert 'error' in json.loads(messages[-1]['content'])
+        if calls[0]==1:
+            call = {'type': 'function_call', 'call_id': 'x', 'name': 'search_history',
+                    'arguments': json.dumps({'user_id': 2, 'limit': 1000})}
+            return {'tool_calls': [call], 'output': [call]}
+        assert 'error' in json.loads(messages[-1]['output'])
         return {'content':json.dumps({'content':'请修正条件','reference_ids':[]})}
     monkeypatch.setattr(ai,'completion',invalid)
     r=send(client,new_chat(client),'查历史').json()
@@ -258,12 +268,13 @@ def test_http_adapter_model_auth_timeout_and_no_silent_fallback(monkeypatch):
     captured=[]
     def handle(request):
         body=json.loads(request.content);captured.append(body)
-        assert body['model']=='deepseek-flash' and body['thinking']=={'type':'disabled'}
+        assert body['model']=='gpt-6.2-astra' and body['store'] is False
+        assert request.url.path == '/v1/responses' and 'thinking' not in body
         assert request.headers['authorization']=='Bearer test-placeholder'
-        return httpx.Response(200,json={'choices':[{'message':{'content':'{}'}}]})
+        return httpx.Response(200,json={'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':'{}'}]}]})
     monkeypatch.setattr(ai.httpx,'Client',lambda **kw:RealClient(transport=httpx.MockTransport(handle),**kw))
     assert ai.completion([{'role':'user','content':'x'}],True)=={'content':'{}'}
-    assert captured[0]['tools'][0]['function']['name']=='search_history'
+    assert captured[0]['tools'][0]['name']=='search_history'
     attempts=[0]
     def timeout(request):
         attempts[0]+=1;raise httpx.ReadTimeout('timeout')

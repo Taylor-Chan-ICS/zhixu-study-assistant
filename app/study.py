@@ -8,14 +8,13 @@ from datetime import timedelta
 from pathlib import Path
 from typing import List, Dict, Literal, Optional
 from pydantic import Field, model_validator
-from sqlalchemy import select, func, or_, and_
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import select, or_, and_
 from . import ai, config, materials
 from .db import Session
+from .model_catalog import effective_model
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
     Material, MaterialChunk, StudyTask, KnowledgeEvidence, AssessmentQuestion, now)
 from .schemas import Input
-from .preferences import effective_model
 
 FILES = config.RUNTIME / 'materials'
 FILES.mkdir(exist_ok=True)
@@ -28,9 +27,23 @@ class Point(Input):
     keywords: List[str] = Field(default_factory=list, max_length=12)
     source_ids: List[str] = Field(min_length=1, max_length=30)
 
-class Extraction(Input):
+class MaterialExtraction(Input):
     summary: str = Field(min_length=1, max_length=3000)
-    points: List[Point] = Field(min_length=1, max_length=18)
+    points: List[Point] = Field(max_length=18)
+
+MATERIAL_EXTRACTION_PROMPT = """你正在把一批课件原文整理成学生可以逐项复习的课程知识点。只依据本批 sources 中的教学内容，用中文写作，保留原文的专业术语、符号和单位。
+
+先通读本批片段，找出正文实际讲解的概念、原理、方法、判断依据或适用条件。一个知识点应能回答一个具体的学习问题。仅出现在封面、目录、教学目标、页眉页脚或参考书目中的词条跳过。例题中有明确讲解的规则可以提炼。孤立的题干、选项或例子不足以推出一般结论。
+
+用课件中的规范术语命名，让学生只看 name 也知道要复习什么。合并同一概念在多页的定义、别称和补充说明。能独立考查且原文分别讲清的内容分开。description 直接写出可复习的定义、机制或步骤，并保留原文给出的前提、例外和易混区别。避免“了解某概念”“本节介绍了……”等空话。
+
+chapter 沿用原文中能明确归属的章名及编号，无法判断时统一填“学习要点”。keywords 选原文中有检索价值的术语，可为空。每个知识点的 source_ids 只列直接支持其说明的本批 id。不得仅凭标题、页码相邻或常识补写结论。若文字残缺或互相矛盾，保留有明确依据的部分，在 summary 简述有待核对之处。
+
+summary 用一至三句话概括本批实际讲清的内容。points 按知识点首次得到实质讲解的顺序排列。每批最多 18 项，超过上限时优先保留课件重点讲解且依据充分的内容。若本批没有可独立复习的知识点，返回空数组，并在 summary 简述原因。
+按以下结构返回 JSON。
+{"summary":"本批概要","points":[{"name":"知识点名称","chapter":"原文章名或学习要点","description":"原文支持的知识内容","keywords":["原文术语"],"source_ids":["本批来源id"]}]}"""
+
+RETIRED_MEMORY = '已停用从聊天整理知识点，请上传课件或手动添加知识点。'
 
 class GeneratedQuestion(Input):
     question_type: Literal['single_choice', 'true_false', 'short_answer']
@@ -70,11 +83,9 @@ def json_model(instruction, payload, schema):
 
 def extract_batch(sources):
     if config.MODE == 'mock':
-        return Extraction(summary='离线流程示例：以下为原文摘录，未执行 AI 知识理解。', points=[Point(
+        return MaterialExtraction(summary='离线流程示例：以下为原文摘录，未执行 AI 知识理解。', points=[Point(
             name='示例摘录 ' + s['id'], description=s['content'][:500], keywords=['离线示例'], source_ids=[s['id']]) for s in sources[:18]])
-    result = json_model('你是课程知识整理助手。根据输入实际内容提炼知识点、关键词和概要。区分用户问题/误解与可靠结论，指出需核验之处。'
-        'JSON 结构：{"summary":"概要","points":[{"name":"知识点名称","chapter":"主题分组","description":"解释与适用条件",'
-        '"keywords":["关键词"],"source_ids":["输入来源id"]}]}。每点必须引用相关输入，最多18点，保留关键条件，不杜撰。', {'sources':sources}, Extraction)
+    result = json_model(MATERIAL_EXTRACTION_PROMPT, {'sources': sources}, MaterialExtraction)
     allowed = {s['id'] for s in sources}
     for point in result.points:
         if not set(point.source_ids).issubset(allowed) or any(not x.strip() or len(x) > 80 for x in point.keywords):
@@ -86,7 +97,7 @@ def create_task(db, course_id, kind, request_id, parameters=None, material_id=No
     parameters = dict(parameters or {})
     # This snapshot is server-owned; repeated request IDs keep their first model.
     parameters.pop('ai_model', None)
-    # Per-course lock keeps the check/insert atomic, including automatic memory jobs.
+    # Serialize idempotent requests for this course.
     course = db.scalar(select(Course).where(Course.id == course_id).with_for_update())
     if course is None:
         from fastapi import HTTPException
@@ -98,7 +109,7 @@ def create_task(db, course_id, kind, request_id, parameters=None, material_id=No
             from fastapi import HTTPException
             raise HTTPException(409, '相同请求标识不能用于不同任务')
         return old
-    parameters['ai_model'] = effective_model(db.get(User, course.user_id))
+    parameters['ai_model'] = effective_model(db.get(User, course.user_id).ai_model)
     row = StudyTask(course_id=course_id, material_id=material_id, kind=kind, request_id=request_id,
                     parameters=parameters, result={}, progress=0, status='pending', mode=config.MODE)
     db.add(row)
@@ -167,26 +178,29 @@ def heartbeat(db, task_id, token, result, progress):
 
 
 def save_evidence(db, task, batches, source_map):
+    if task.kind != 'material':
+        raise ai.AIError(RETIRED_MEMORY)
     db.scalar(select(Course).where(Course.id==task.course_id).with_for_update())
+    catalog = db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == task.course_id)).all()
+    fixed_catalog = any(p.catalog_number is not None for p in catalog)
+    by_name = {name.casefold(): p for p in catalog for name in [p.name] + p.aliases}
     for batch in batches:
         for raw in batch['points']:
             point=Point.model_validate(raw)
-            catalog=db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id==task.course_id)).all()
-            kp=next((p for p in catalog if point.name.casefold() in {n.casefold() for n in [p.name]+p.aliases}),None)
+            kp = by_name.get(point.name.casefold())
+            if fixed_catalog and kp is None:
+                continue
             if not kp:
                 kp=KnowledgePoint(course_id=task.course_id,name=point.name,chapter=point.chapter,description=point.description,aliases=[])
                 db.add(kp);db.flush()
-            elif not kp.manually_edited:
+                by_name[point.name.casefold()] = kp
+            elif kp.catalog_number is None and not kp.manually_edited:
                 kp.description,kp.chapter=point.description,point.chapter
             for sid in set(point.source_ids):
                 source=source_map[sid]
                 db.add(KnowledgeEvidence(knowledge_point_id=kp.id,task_id=task.id,
-                    message_id=source.get('message_id'),chunk_id=source.get('chunk_id'),
+                    chunk_id=source['chunk_id'],
                     source_snapshot=source['content'],keywords=list(dict.fromkeys(point.keywords))))
-                message=db.get(Message,source['message_id']) if source.get('message_id') else None
-                manual=message and (any(t.get('tool')=='manual_tags' for t in (message.tool_trace or [])) or db.scalar(select(MessageKnowledgePoint.message_id).where(MessageKnowledgePoint.message_id==message.id,MessageKnowledgePoint.source=='manual').limit(1)))
-                if message and not manual:
-                    db.execute(insert(MessageKnowledgePoint).values(message_id=source['message_id'],knowledge_point_id=kp.id,source='ai').on_conflict_do_nothing())
 
 
 def generate_quiz(db, task, sources, batches):
@@ -242,14 +256,15 @@ def generate_quiz(db, task, sources, batches):
 
 
 def process_task(db, task):
-    # Task retries use their creation-time choice, even after account preferences change.
-    with ai.model_scope((task.parameters or {}).get('ai_model') or config.MODEL):
+    with ai.model_scope((task.parameters or {}).get('ai_model')):
         return _process_task(db, task)
 
 
 def _process_task(db, task):
     task_id,token=task.id,task.token
     try:
+        if task.kind == 'memory':
+            raise ai.AIError(RETIRED_MEMORY)
         if task.mode != config.MODE:
             raise ai.AIError('任务使用的模型模式已改变，请重试以采用当前模式。')
         if task.kind=='material':
@@ -305,13 +320,6 @@ def _process_task(db, task):
                 raise ai.AIError('考察生成已被接管')
             result.update(output)
         else:
-            # Revalidate mutable message sources before attaching evidence.
-            actual=set(db.scalars(select(Message.id).join(Conversation).where(Conversation.course_id==task.course_id,Message.status=='success')).all())
-            source_map={sid:s for sid,s in source_map.items() if not s.get('message_id') or s['message_id'] in actual}
-            for batch in batches:
-                for point in batch['points']:
-                    if not set(point['source_ids']).issubset(source_map):
-                        raise ai.AIError('整理来源已删除，请新建整理任务')
             save_evidence(db,task,batches,source_map)
             result['summaries']=[b['summary'] for b in batches]
         result['covered_source_ids']=[s['id'] for s in sources]

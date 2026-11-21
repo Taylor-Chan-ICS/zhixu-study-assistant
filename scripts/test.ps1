@@ -5,7 +5,7 @@ $python = Join-Path (Get-Location) '.venv-win/Scripts/python.exe'
 $env:TEST_DATABASE_URL = $DatabaseUrl
 $env:DATABASE_URL = $DatabaseUrl
 $env:AI_MODE = 'mock'
-$env:DEEPSEEK_API_KEY = ''
+$env:OPENAI_API_KEY = ''
 $env:STUDY_WORKER = 'false'
 & $python -c "from sqlalchemy.engine import make_url; import os; assert (make_url(os.environ['TEST_DATABASE_URL']).database or '').endswith('_test'), 'Use a dedicated database ending in _test'"
 if ($LASTEXITCODE -ne 0) { throw 'Refusing to use a non-test database.' }

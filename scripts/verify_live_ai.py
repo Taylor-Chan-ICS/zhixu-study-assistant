@@ -45,14 +45,14 @@ def main():
         parser.error('--confirm-live is required; this check can consume API credits')
     if not (make_url(config.DATABASE_URL).database or '').endswith('_test'):
         raise RuntimeError('Use only an isolated database ending in _test, also used by the local server')
-    if config.MODE != 'deepseek' or not config.API_KEY:
-        raise RuntimeError('Live verification requires configured DeepSeek, not mock')
+    if config.MODE != 'openai' or not config.API_KEY:
+        raise RuntimeError('Live verification requires configured OpenAI, not mock')
     if not args.base_url.startswith('http://127.0.0.1:'):
         raise RuntimeError('Only the explicit local acceptance server is supported')
-    folder = config.ROOT / '.runtime/premium-20261118'
+    folder = config.RUNTIME / ('live-ai-' + config.MODEL)
     folder.mkdir(exist_ok=True, parents=True)
     report = {'executed_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-              'provider': 'DeepSeek', 'model': config.MODEL, 'database_kind': 'isolated_test',
+              'provider': 'OpenAI', 'model': config.MODEL, 'database_kind': 'isolated_test',
               'source': 'self-authored acceptance material, not a textbook quotation', 'steps': [],
               'quality_claim': 'small integration acceptance only; not the 24-case human quality evaluation'}
     if args.resume:
@@ -69,12 +69,12 @@ def main():
             started=time.monotonic();r=client.request(method,path,**kwargs);r.raise_for_status();data=r.json()
             report['steps'].append({'method':method,'path':path,'seconds':round(time.monotonic()-started,3),'response':data});save()
             return data
-        checked=call('POST','/ai/check');assert checked['status']=='verified'
+        checked=call('POST','/ai/check');assert checked['status']=='verified' and checked['provider']=='OpenAI' and checked['model']==config.MODEL
         if args.resume:
             cid=report['course_id']
             material=next(s['response'] for s in report['steps'] if s['path']==f'/courses/{cid}/materials')
         else:
-            course=call('POST','/courses',json={'name':'真实 AI 接入验收 · 2026-11-18','description':'独立测试库的自编验收材料；非真实学习记录'})
+            course=call('POST','/courses',json={'name':'GPT-6.2 Astra 真实接入验收','description':'独立测试库的自编验收材料；非真实学习记录'})
             report['course_id']=cid=course['id'];save()
             material=call('POST',f'/courses/{cid}/materials',files={'file':('范式验收材料.md',SOURCE.encode(),'text/markdown')})
             process(material['task']['id'])
@@ -95,6 +95,10 @@ def main():
         follow=send('沿用刚才的依赖和候选键，把它分解成两张表，用一个 Markdown 表格说明，并解释为什么无损。不要换例子。')
         history=send('请查找本课程今天关于第三范式的历史消息，简要回顾，并附实际历史引用。')
         assert history['answer']['reference_ids'], 'Expected verified history citations from the real tool call'
+        diagram = send('请画一张陈氏 ER 图，表示学生和课程的多对多选修联系，学生和课程分别以学号和课程号为主键。')
+        assert diagram['answer']['diagram']
+        svg = client.get(f"/messages/{diagram['answer']['id']}/diagram.svg")
+        assert svg.status_code == 200 and 'image/svg+xml' in svg.headers['content-type']
         quiz=call('POST',f'/courses/{cid}/assessments',json={'request_id':uuid.uuid4().hex,'basis':'history','count':2,'difficulty':'基础'})
         process(quiz['id'])
         questions=call('GET',f"/assessments/{quiz['id']}/questions")
@@ -104,7 +108,7 @@ def main():
         call('POST',f"/assessment-questions/{q['id']}/attempts",json={'submitted_answer':answer,'request_id':uuid.uuid4().hex})
         final=call('GET',f"/assessments/{quiz['id']}/questions")
         assert final['items'][0].get('answer') and final['items'][0].get('sources')
-        report.update(status='passed',verified=['provider_auth_and_model','material_extraction_and_grounded_answer','same_conversation_followup','real_history_tool_and_citations','history_quiz_and_answer_visibility','attempt_persistence'])
+        report.update(status='passed',verified=['provider_auth_and_model','material_extraction_and_grounded_answer','same_conversation_followup','real_history_tool_and_citations','chen_diagram_svg','history_quiz_and_answer_visibility','attempt_persistence'])
         save()
         print(json.dumps({'status':report['status'],'model':config.MODEL,'course_id':cid,'steps':len(report['steps']),'evidence':str(folder/'live-ai-acceptance.json')},ensure_ascii=False))
 

@@ -5,16 +5,24 @@ from fastapi import HTTPException
 from . import config
 
 
+# Display order follows the model picker. Only IDs also returned by OpenAI can be selected.
 COMPATIBLE_MODELS = {
-    'deepseek-flash': {
-        'id': 'deepseek-flash', 'label': 'DeepSeek Flash',
-        'description': '当前服务提供的 Flash 模型。',
-    },
-    'deepseek-v4-pro': {
-        'id': 'deepseek-v4-pro', 'label': 'DeepSeek V4 Pro',
-        'description': '当前服务提供的 V4 Pro 模型；费用与响应时间以服务商为准。',
-    },
+    'gpt-6.2-sol': 'GPT-6.2 Sol',
+    'gpt-6.2-astra': 'GPT-6.2 Astra',
+    'gpt-6.1-terra': 'GPT-6.1 Terra',
+    'gpt-6.1-sol': 'GPT-6.1 Sol',
+    'gpt-6-astra': 'GPT-6 Astra',
+    'gpt-6-sol': 'GPT-6 Sol',
+    'gpt-6-luna': 'GPT-6 Luna',
+    'gpt-5.6-sol': 'GPT-5.6 Sol',
+    'gpt-5.6-terra': 'GPT-5.6 Terra',
+    'gpt-5.6-luna': 'GPT-5.6 Luna',
 }
+
+
+def effective_model(model_id):
+    """Resolve old or unset account preferences and worker snapshots locally."""
+    return model_id if model_id in COMPATIBLE_MODELS else config.MODEL
 
 
 def available_model_ids():
@@ -43,7 +51,8 @@ def available_model_ids():
 
 def model_options():
     available = available_model_ids()
-    return [dict(model) for model_id, model in COMPATIBLE_MODELS.items() if model_id in available]
+    return [{'id': model_id, 'label': label, 'description': '用于课程问答、资料整理和出题。'}
+            for model_id, label in COMPATIBLE_MODELS.items() if model_id in available]
 
 
 def validate_model_selection(model_id):

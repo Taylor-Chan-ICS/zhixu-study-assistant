@@ -89,7 +89,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Independent demo startup verification failed.' }
     Write-Host "Demo database: $dbName at 127.0.0.1:$pgPort; original .env preserved."
     if (!$CheckOnly) {
-        Write-Host "Open http://127.0.0.1:$Port . Login: demo_a / StudyDemo123!"
+        Write-Host "Open http://127.0.0.1:$Port and log in as public. See the classmate guide for account access."
         Write-Host 'AI mode and model come from your current local configuration. Use the in-app connection check.'
         Write-Host 'Press Ctrl+C to stop the website. The dedicated local demo database stays running.'
         & $pythonExe -m uvicorn app.main:app --host 127.0.0.1 --port $Port

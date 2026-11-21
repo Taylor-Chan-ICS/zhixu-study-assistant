@@ -92,7 +92,7 @@ def performance_summary(db, user, cid, clock=None):
         AssessmentAttempt.id.in_(select(ranked.c.attempt_id).where(ranked.c.rank == 1))).order_by(
         AssessmentAttempt.answered_at.desc(), AssessmentAttempt.id.desc())
     rows = list(db.execute(query))
-    scored = [row for row in rows if row[2].mode == 'deepseek'
+    scored = [row for row in rows if row[2].mode in ('openai', 'deepseek')
               and row[0].question_type in ('single_choice', 'true_false')
               and isinstance(row[1].is_correct, bool)]
     points = db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == cid)).all()

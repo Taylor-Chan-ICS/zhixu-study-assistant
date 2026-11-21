@@ -3,7 +3,7 @@
 SELECT m.id, m.role, m.content, m.created_at
 FROM messages m JOIN conversations c ON c.id=m.conversation_id
 WHERE c.user_id=:user_id AND c.course_id=:course_id AND m.status='success'
-  AND m.created_at>=:start_time AND m.created_at<:end_time
+  AND m.created_at>=:start_time AND m.created_at<=:end_time
   AND m.content LIKE :escaped_literal_pattern ESCAPE '/'
   AND EXISTS (SELECT 1 FROM message_knowledge_points mk
               WHERE mk.message_id=m.id AND mk.knowledge_point_id IN (:kp1,:kp2))

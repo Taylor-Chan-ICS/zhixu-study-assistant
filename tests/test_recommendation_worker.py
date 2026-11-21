@@ -32,7 +32,7 @@ def generated(stem='陈氏ER图中的菱形表示哪一类概念？', *, topic='
 
 
 def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monkeypatch):
-    monkeypatch.setattr(config,'MODE','deepseek')
+    monkeypatch.setattr(config,'MODE','openai')
     recommendation={'topic':'陈氏 ER 图','reason':'3题错2题','question_count':3,'incorrect_count':2}
     task=NS(id=1,parameters={'basis':'recommendation','count':2,'recommendation':recommendation,'recommendation_prior_stems':['矩形表示什么？']})
     sources=[{'id':'c1','content':'矩形实体、菱形联系、椭圆属性。'}]
@@ -56,7 +56,7 @@ def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monke
     ('SQL GROUP BY 的作用是什么？','SQL','主题'),
 ])
 def test_repeated_or_unfocused_generated_questions_are_not_saved(monkeypatch,stem,topic,reason):
-    monkeypatch.setattr(config,'MODE','deepseek')
+    monkeypatch.setattr(config,'MODE','openai')
     task=NS(id=1,parameters={'basis':'recommendation','count':2,'recommendation':{'topic':'陈氏 ER 图'},'recommendation_prior_stems':['矩形表示什么？']})
     monkeypatch.setattr(study,'json_model',lambda *args:generated(stem,topic=topic))
     class DB:

@@ -17,7 +17,7 @@ FOLDER='知序_最新版_2026-11-20'
 DIRECTORIES=('app','web','migrations','scripts','sql','tests','data','docs','materials')
 ROOT_FILES=('README.md','PLAN.md','alembic.ini','.env.example','.gitignore','requirements.txt',
             'requirements.lock.txt','requirements.windows.lock.txt','启动知序.command',
-            '数据库大作业工作计划.docx','数据准备与导入清单.md','系统测试用例表.xlsx')
+            '数据库系统概论_知识点清单.md','数据库大作业工作计划.docx','数据准备与导入清单.md','系统测试用例表.xlsx')
 EXCLUDE_FILES={'docs/live-ai-acceptance-20261118.json','materials/课程资料/网站导入结果.json'}
 
 
@@ -97,14 +97,14 @@ def main():
 1. 完整解压到固定文件夹（例如D:\\ZhiXu），不要在压缩包内直接运行。需要约1GB可用空间，首次创建Python环境和数据库还需额外空间。
 2. 安装 **Python3.12 x64**：https://www.python.org/downloads/windows/ ，安装时保留py launcher；本包不含Python解释器。无需安装Node.js或另外安装PostgreSQL。
 3. 双击 **双击启动_同学版.cmd**。首次自动建立虚拟环境、从随包离线wheels安装依赖、创建独立本机数据库并迁移初始化。等待终端出现Uvicorn运行信息。
-4. 浏览器打开 **http://127.0.0.1:8002**。可注册自己的账号；演示账号demo_a、demo_b，演示密码均为StudyDemo123!。新账号默认进入数据库系统概论。
+4. 浏览器打开 **http://127.0.0.1:8002**。可注册自己的账号。团队共用测试账号为 `public`，请使用团队约定的固定测试口令。使用同一套服务时，共用账号中的测试记录对团队成员可见。新账号默认进入数据库系统概论。
 5. 保持启动窗口运行。关闭窗口/按Ctrl+C停止网站，再次双击会保留本机学习数据。首次进入数据库课程会建立自己的资料记录，原附件已经随包提供。
 
 ## 在线AI
 
 分享包不含原作者密钥、数据库账号记录、聊天或真实作答。没有API密钥时页面明确显示离线示例，无法进行任意在线答疑或新出题。
 
-需要在线AI时，复制根目录`.env.example`并重命名为`.env`，在本机填写自己的`DEEPSEEK_API_KEY`，保留`AI_MODE=auto`，重启启动窗口。不要把自己的`.env`再发给别人。模型选项以当前服务实际支持为准，浏览器右上角可检查连接。
+需要在线AI时，复制根目录`.env.example`并重命名为`.env`，在本机填写自己的`OPENAI_API_KEY`，保留`AI_MODE=auto`，重启启动窗口。不要把自己的`.env`再发给别人。默认模型为 GPT-6.2 Astra，可在浏览器右上角切换模型或检查连接。
 
 ## 数据与端口
 
@@ -139,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start_share.ps1 -Por
     with (stage/'先看这里_同学运行说明.md').open('a',encoding='utf-8') as output:
         output.write('\n若启动PostgreSQL提示缺少VCRUNTIME140/MSVCP140等DLL，请安装微软官方Visual C++ x64运行库：https://aka.ms/vs/17/release/vc_redist.x64.exe ，再重新启动。\n')
     version={'packaged_at':'2026-11-20','package':'classmate_frontend_backend_full',
-             'database_schema':'006','business_tables':17,'latest_backend_tests':270,'latest_frontend_tests':62,
+             'database_schema':'007','business_tables':17,'latest_backend_tests':270,'latest_frontend_tests':62,
              'original_attachments':31,'attachment_bytes':sum(r['size'] for r in originals),
              'python_required':'3.12 x64','postgresql_bundled':'17.7 Windows x64','offline_dependency_wheels':31,
              'personal_database_included':False,'api_keys_included':False,
@@ -154,7 +154,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start_share.ps1 -Por
         if relative.startswith('.runtime/') and not (relative.startswith('.runtime/materials/shared-attachment-') or relative.startswith('.runtime/review-20261118/postgres/pgsql/')):forbidden.append(relative)
         if path.suffix in {'.py','.js','.md','.json','.csv','.txt','.sql','.ps1','.ini','.example'} and path.stat().st_size<3000000:
             text=path.read_text(encoding='utf-8-sig',errors='replace')
-            if re.search(r'\bsk-[A-Za-z0-9_-]{20,}',text) or re.search(r'(?:DEEPSEEK_API_KEY|APP_SECRET)\s*=\s*[\"\x27]?[A-Za-z0-9_-]{24,}',text):token_findings.append(relative)
+            if re.search(r'\bsk-[A-Za-z0-9_-]{20,}',text) or re.search(r'(?:OPENAI_API_KEY|DEEPSEEK_API_KEY|APP_SECRET)\s*=\s*[\"\x27]?[A-Za-z0-9_-]{24,}',text):token_findings.append(relative)
         rows.append({'path':relative,'size':path.stat().st_size,'sha256':digest(path)})
     if forbidden or token_findings:raise RuntimeError(json.dumps({'forbidden_paths':forbidden,'possible_secret_files':token_findings}))
     (stage/'分享包文件清单.json').write_text(json.dumps({'files':rows,'file_count':len(rows),'bytes':sum(r['size'] for r in rows)},ensure_ascii=False,indent=2),encoding='utf-8')
