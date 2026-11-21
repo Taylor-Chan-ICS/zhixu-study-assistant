@@ -153,10 +153,55 @@ async function renderNotebook(){
   if(!currentRequest(scope)||state.view!=='notebook')return;
   state.notebook=n;state.points=points;
   const counter=$('.course-card>.small');if(counter)counter.textContent=state.points.length+' 个知识点';
-  $('#workspace').innerHTML=heading('03','知识整理','课件与讨论自动沉淀，原始依据随时可回看。','<button class="btn" data-action="organize-memory">整理课程历史 ↗</button>')+`<section class="panel study-card"><h3>关键词</h3><div class="keyword-list">${n.keywords.map(k=>`<button class="tag" data-action="keyword" data-word="${esc(k.name)}">${esc(k.name)}</button>`).join('')||'<p class="small muted">上传课件或完成聊天整理后，关键词会保存在这里。</p>'}</div></section><div id="knowledge-list">${notebookPoints(n.points)}</div><section class="panel study-card"><h3>整理任务与覆盖范围</h3>${n.tasks.map(t=>`<details class="source-chunk"><summary>${t.mode==='local'?'预置资料':t.kind==='material'?'课件梳理':'历史整理'} · ${fmt(t.created_at)} · ${statuses[t.status]}</summary>${taskStatus(t)}<p class="small muted">已处理来源：${t.covered_source_ids.length} 个；概要只覆盖本任务来源。</p>${t.summaries.map(s=>`<p class="message-content">${esc(s)}</p>`).join('')}<details><summary>来源编号</summary><p class="small muted">${esc(t.covered_source_ids.join('、'))}</p></details></details>`).join('')||'<p class="small muted">暂无整理任务。</p>'}</section>`;
+  const preset=n.points.some(p=>p.catalog_number!=null);
+  const title=preset?'课程知识点':'知识整理';
+  const intro=preset?'展开章节，按小节浏览课程知识点。':'课件与讨论自动沉淀，原始依据随时可回看。';
+  const manualTask=n.tasks.find(t=>t.kind==='memory'&&!t.parameters?.message_ids);
+  const taskFeedback=manualTask&&['pending','running','failed'].includes(manualTask.status)?taskStatus(manualTask):'';
+  const action=preset?'':`<div class="row wrap"><button class="btn" data-action="organize-memory">整理课程历史 ↗</button>${taskFeedback}</div>`;
+  const previous=$('#knowledge-list');
+  const openChapters=new Set(previous?Array.from(previous.querySelectorAll('details[open]'),el=>el.dataset.chapter):[]);
+  const filter=n.keywords.find(k=>k.name===previous?.dataset.keyword);
+  const visible=filter?n.points.filter(p=>filter.knowledge_point_ids.includes(p.id)):n.points;
+  const keywords=preset&&!n.keywords.length?'':`<section class="panel study-card"><h3>关键词</h3><div class="keyword-list">${n.keywords.map(k=>`<button class="tag" data-action="keyword" aria-pressed="${filter?.name===k.name}" data-word="${esc(k.name)}">${esc(k.name)}</button>`).join('')||'<p class="small muted">上传课件或完成聊天整理后，关键词会保存在这里。</p>'}</div></section>`;
+  $('#workspace').innerHTML=heading('03',title,intro,action)+keywords+`<div id="knowledge-list" data-keyword="${esc(filter?.name)}">${notebookPoints(visible,openChapters)}</div>`;
   if(n.tasks.some(t=>['pending','running'].includes(t.status)))pollStudy(renderNotebook);
 }
-function notebookPoints(points){return points.map(p=>`<article class="panel study-card"><div class="row between"><h3>${esc(p.name)}</h3><span class="small muted">${esc(p.chapter)}${p.manually_edited?' · 已人工修正':''}</span></div><p class="message-content">${esc(p.description)}</p><div class="row wrap"><button class="btn secondary" data-action="point-sources" data-id="${p.id}">查看来源 ${p.evidence_count||0}</button><button class="btn quiet" data-action="point-edit" data-id="${p.id}">修正 / 合并</button><button class="btn quiet" data-action="point-history" data-id="${p.id}">相关聊天</button></div></article>`).join('')||'<div class="panel empty">暂未整理出知识点。上传课件、开始聊天，或整理已有历史。</div>';}
+function notebookPoints(points,openChapters=new Set(),expandAll=false){
+  if(!points.length)return '<div class="panel empty">暂未整理出知识点。上传课件、开始聊天，或整理已有历史。</div>';
+  const chapters=new Map();
+  for(const p of points){
+    const chapter=p.chapter||'未分章';
+    // Only preset descriptions store the syllabus path; other descriptions are learning notes.
+    const [part='',section='']=p.catalog_number!=null?p.description.split(' · '):[];
+    if(!chapters.has(chapter))chapters.set(chapter,{part,sections:new Map(),count:0});
+    const group=chapters.get(chapter);
+    if(!group.sections.has(section))group.sections.set(section,[]);
+    group.sections.get(section).push(p);
+    group.count++;
+  }
+  let html='',previousPart='';
+  for(const [chapter,{part,sections,count}] of chapters){
+    if(part&&part!==previousPart)html+=`<h2 class="knowledge-part">${esc(part)}</h2>`;
+    previousPart=part;
+    let branches='';
+    for(const [section,items] of sections){
+      const leaves=items.map(notebookLeaf).join('');
+      branches+=section?`<li class="knowledge-section"><strong>${esc(section)}</strong><ul>${leaves}</ul></li>`:leaves;
+    }
+    html+=`<details class="knowledge-chapter" data-chapter="${esc(chapter)}"${expandAll||openChapters.has(chapter)?' open':''}><summary><span>${esc(chapter)}</span><small>${count} 个知识点</small></summary><ul class="knowledge-branches">${branches}</ul></details>`;
+  }
+  return html;
+}
+function notebookLeaf(p){
+  const preset=p.catalog_number!=null;
+  const number=preset?`<span class="knowledge-number">${String(p.catalog_number).padStart(3,'0')}</span>`:'';
+  const note=!preset&&p.description?`<p class="message-content">${esc(p.description)}</p>`:'';
+  const edited=p.manually_edited?' <small class="muted">已人工修正</small>':'';
+  const evidence=!preset||p.evidence_count?`<button class="btn quiet" data-action="point-sources" data-id="${p.id}">${preset?'关联依据':'查看来源'} ${p.evidence_count||0}</button>`:'';
+  const edit=preset?'':`<button class="btn quiet" data-action="point-edit" data-id="${p.id}">修正 / 合并</button>`;
+  return `<li class="knowledge-leaf"><div>${number}${esc(p.name)}${edited}</div>${note}${evidence}${edit}</li>`;
+}
 async function pointSources(id,page=1){const scope=viewRequest('source-modal');const r=await api(`/knowledge-points/${id}/sources?page=${page}`);if(!currentRequest(scope))return;modal('知识点来源',r.items.map(s=>`<article class="source-chunk"><div class="small muted">${esc(s.location)} · 整理任务 #${s.task_id}</div><p class="message-content">${esc(s.content)}</p>${s.message_id?`<button class="btn quiet" data-action="open-conversation" data-id="${s.conversation_id}" data-message-id="${s.message_id}">定位原聊天 ↗</button>`:''}${s.material_id?`<button class="btn quiet" data-action="material-detail" data-id="${s.material_id}">查看课件 ↗</button>`:''}</article>`).join('')+`<p class="small muted">${r.total} 条来源 · 第 ${page} 页</p>${page>1?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page-1}">上一页</button>`:''}${page*20<r.total?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page+1}">下一页</button>`:''}`);}
 async function loadAssessments(){const scope=viewRequest('assessments');const r=await api(`/courses/${state.course.id}/assessments?page=${state.page}`);if(!currentRequest(scope)||state.view!=='assessments')return;$('#assessment-list').innerHTML=r.items.map(t=>`<article class="panel study-card"><div class="row between wrap"><h3>${esc(t.title||'课程历史考察')}</h3>${taskStatus(t)}</div><p class="small muted">${fmt(t.created_at)} · ${t.parameters?.basis==='recommendation'?'推荐练习':t.parameters?.basis==='materials'?'根据课件':'根据历史'} · ${t.question_count||t.parameters?.count||0} 题</p>${recommendationSnapshotHTML(t)}<button class="btn secondary" data-action="open-assessment" data-id="${t.id}">打开考察 ↗</button></article>`).join('')||'<div class="panel empty">还没有考察记录。可根据本课程聊天或课件开始练习。</div>';$('#assessment-list').innerHTML+=pagination(r.total,state.page,20,'study-page');if(r.items.some(t=>['pending','running'].includes(t.status)))pollStudy(loadAssessments);}
 async function openAssessment(id,index=0,questionId=null){
@@ -193,8 +238,14 @@ document.addEventListener('click',async e=>{
     if(a==='retry-task'){b.disabled=true;await post(`/study-tasks/${b.dataset.id}/retry`);if(!sameView(scope))return;if(state.view==='assessment')await openAssessment(state.assessment.task.id);else await renderStudyView(state.view);}
     if(a==='organize-memory'){b.disabled=true;await post(`/courses/${state.course.id}/memory`,{request_id:crypto.randomUUID()});if(!sameView(scope))return;await renderNotebook();}
     if(a==='point-sources'||a==='source-page')await pointSources(Number(b.dataset.id),Number(b.dataset.page)||1);
-    if(a==='keyword'){const k=state.notebook.keywords.find(x=>x.name===b.dataset.word);$('#knowledge-list').innerHTML=notebookPoints(state.notebook.points.filter(p=>k.knowledge_point_ids.includes(p.id)));}
-    if(a==='point-history'){await navigate('history');$('#history-form select').value=b.dataset.id;await loadHistory();}
+    if(a==='keyword'){
+      const list=$('#knowledge-list'),word=b.dataset.word;
+      const filter=list.dataset.keyword===word?null:state.notebook.keywords.find(k=>k.name===word);
+      list.dataset.keyword=filter?.name||'';
+      const visible=filter?state.notebook.points.filter(p=>filter.knowledge_point_ids.includes(p.id)):state.notebook.points;
+      list.innerHTML=notebookPoints(visible,new Set(),Boolean(filter));
+      for(const btn of b.parentElement.querySelectorAll('[data-word]'))btn.setAttribute('aria-pressed',String(btn.dataset.word===filter?.name));
+    }
     if(a==='point-edit'){const p=state.notebook.points.find(x=>x.id===Number(b.dataset.id));modal('修正知识点',`<form id="point-form" data-id="${p.id}"><label>名称<input name="name" value="${esc(p.name)}" maxlength="100" required></label><label>分组<input name="chapter" value="${esc(p.chapter)}" maxlength="100" required></label><label>说明<textarea name="description" maxlength="3000" required>${esc(p.description)}</textarea></label><label>合并到已有知识点（可选）<select name="merge_into"><option value="">不合并</option>${state.notebook.points.filter(x=>x.id!==p.id).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><p class="small muted">人工修正会保留；合并会将标签与来源转到目标知识点。</p><button class="btn" type="submit">保存修正</button></form>`);}
     if(a==='open-assessment')await openAssessment(Number(b.dataset.id));
     if(a==='quiz-prev'||a==='quiz-next')await openAssessment(state.assessment.task.id,state.quizIndex+(a==='quiz-prev'?-1:1));

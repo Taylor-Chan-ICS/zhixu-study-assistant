@@ -81,6 +81,50 @@ test('notebook waits for both requests and ignores navigation during the wait',a
   h.run("beginView('materials')");h.node('#workspace').innerHTML='资料';h.requests[1].resolve([{id:99}]);await p;
   assert.equal(h.node('#workspace').innerHTML,'资料');assert.equal(h.run('state.points.length'),0);
 });
+test('course notebook ends at the chapter tree even when background jobs have records',async()=>{
+  const h=harness(),point={id:1,catalog_number:1,name:'数据',chapter:'第1章 绪论',description:'数据库系统基础'};
+  h.run("beginView('notebook')");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const loading=h.run('renderNotebook()');
+  h.requests[0].resolve({points:[point],keywords:[],tasks:[{kind:'material',mode:'local',status:'success',summaries:['后台收录记录'],covered_source_ids:['c99']}]});
+  h.requests[1].resolve([point]);
+  await loading;
+  const html=h.node('#workspace').innerHTML;
+  assert.match(html,/第1章 绪论/);
+  assert.doesNotMatch(html,/整理任务与覆盖范围|预置资料|来源编号|后台收录记录|c99/);
+  assert.ok(html.endsWith('</details></div>'));
+});
+test('notebook groups numbered points by chapter and subsection and keeps direct chapter leaves',()=>{
+  const h=harness();
+  const points=[
+    {id:61,catalog_number:38,name:'模式的定义与删除',chapter:'第3章 SQL',description:'数据库系统基础 · 数据定义'},
+    {id:20,catalog_number:39,name:'基本表的定义、删除与修改',chapter:'第3章 SQL',description:'数据库系统基础 · 数据定义'},
+    {id:44,catalog_number:83,name:'数据库完整性概述',chapter:'第5章 数据库完整性',description:'数据库系统基础'}
+  ];
+  const html=h.run(`notebookPoints(${JSON.stringify(points)},new Set(['第3章 SQL']))`);
+  assert.equal((html.match(/<details /g)||[]).length,2);
+  assert.equal((html.match(/<strong>数据定义<\/strong>/g)||[]).length,1);
+  assert.match(html,/data-chapter="第3章 SQL" open>[\s\S]*2 个知识点[\s\S]*038[\s\S]*039/);
+  assert.match(html,/data-chapter="第5章 数据库完整性">[\s\S]*<ul class="knowledge-branches"><li class="knowledge-leaf">/);
+  assert.doesNotMatch(html,/相关聊天|point-history|point-edit/);
+});
+test('custom notebook keyword selection shows matching branches and a second click restores the tree',async()=>{
+  const h=harness(),list=h.node('#knowledge-list');
+  list.dataset={keyword:''};
+  h.run("beginView('notebook');state.notebook={keywords:[{name:'复习',knowledge_point_ids:[1]}],points:[{id:1,name:'队列',chapter:'数据结构',description:'自定义 · 说明'},{id:2,name:'进程',chapter:'系统',description:''}]}");
+  const btn={dataset:{action:'keyword',word:'复习'},parentElement:{querySelectorAll:()=>[btn]},setAttribute(k,v){this[k]=v;}};
+  const click=()=>h.dispatch('click',{target:{closest:()=>btn}});
+  await click();
+  assert.equal(btn['aria-pressed'],'true');
+  assert.match(list.innerHTML,/data-chapter="数据结构" open>/);
+  assert.match(list.innerHTML,/自定义 · 说明/);
+  assert.match(list.innerHTML,/point-sources/);
+  assert.match(list.innerHTML,/point-edit/);
+  assert.doesNotMatch(list.innerHTML,/进程|相关聊天/);
+  await click();
+  assert.equal(btn['aria-pressed'],'false');
+  assert.match(list.innerHTML,/进程/);
+});
 test('material paging ignores an older response',async()=>{
   const h=harness();h.run("beginView('materials')");const a=h.run('loadMaterials()');h.run('state.page=2');const b=h.run('loadMaterials()');
   const result=name=>({items:[{id:1,filename:name,size:2,task:{status:'success'}}],total:1});

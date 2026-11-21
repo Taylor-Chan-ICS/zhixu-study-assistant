@@ -43,3 +43,24 @@ table{font-size:13px;line-height:1.7}.btn{font-size:13px}.btn.quiet{font-size:12
 .chen-diagram{display:block;margin:18px 0;padding:15px;border:1px solid #dce5d5;border-radius:10px;background:#fff;min-width:0;max-width:100%;white-space:normal}.chen-diagram>figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px;flex-wrap:wrap;color:#3d5945;font-size:14px}.chen-diagram>figcaption strong{overflow-wrap:anywhere}.chen-diagram>figcaption>span{font-size:11px;font-weight:400;color:#788571}.chen-diagram-viewport{overflow:auto;max-width:100%;background:#fff;overscroll-behavior:contain;border-radius:5px}.chen-diagram-viewport:focus-visible{outline:2px solid #67996e;outline-offset:3px}.chen-diagram-image{display:block;width:100%;height:auto;max-width:100%;background:#fff}.chen-diagram-image[hidden],.chen-diagram-error[hidden]{display:none}.chen-diagram-error{padding:20px 12px;text-align:center;color:#8a6541;font-size:13px}.chen-diagram-error p{margin:0 0 10px}.chen-diagram .chen-diagram-legend{font-size:11px;color:#75816d;line-height:1.8;margin:11px 0}.chen-diagram-actions{gap:8px}.chen-diagram-actions .btn{font-size:12px;white-space:nowrap}.chen-diagram-expanded .chen-diagram-image{width:auto;max-width:none;max-height:none}.chen-diagram-expanded .chen-diagram-viewport{max-height:60dvh}.message-body,.history-item{min-width:0}.message-content:has(.chen-diagram){overflow-wrap:anywhere}dialog:has(.chen-diagram-expanded){max-width:1200px}dialog:has(.chen-diagram-expanded) .modal-header h2{overflow-wrap:anywhere;min-width:0}
 @media(max-width:720px){.chen-diagram{padding:11px;margin:14px 0}.chen-diagram>figcaption{font-size:13px;margin-bottom:11px}.chen-diagram-actions{gap:6px}.chen-diagram-actions .btn{padding:8px 10px;min-height:40px}.chen-diagram .chen-diagram-legend{font-size:11px}.chen-diagram-expanded .chen-diagram-viewport{max-height:58dvh}dialog:has(.chen-diagram-expanded){padding:16px}}
 @media(max-width:720px){.login:has(.registration-form) .login-story{padding-bottom:22px}.login:has(.registration-form) .login-story .brand{margin-bottom:20px}.login:has(.registration-form) .login-story .login-editorial{display:none}.login:has(.registration-form) .login-form-wrap{padding-top:25px}.auth-switch{margin-bottom:22px}.auth-switch button{min-height:42px}.auth-password-field button{min-height:38px}.registration-form h2{font-size:24px}}
+
+/* Course notebook: chapter disclosures and their nested syllabus branches. */
+#knowledge-list{margin-bottom:24px}
+.knowledge-part{margin:22px 0 9px;font-size:15px;color:var(--deep)}
+.knowledge-chapter{background:var(--white);border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
+.knowledge-chapter>summary{display:flex;align-items:center;gap:12px;min-height:46px;padding:10px 16px;list-style:none;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+.knowledge-chapter>summary::-webkit-details-marker{display:none}
+.knowledge-chapter>summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--green);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.knowledge-chapter[open]>summary::before{transform:rotate(45deg)}
+.knowledge-chapter>summary small{margin-left:auto;white-space:nowrap;color:var(--muted);font-weight:400}
+.knowledge-chapter>summary:hover{background:var(--soft);border-radius:9px}
+.knowledge-chapter>summary:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+.knowledge-chapter ul{list-style:none;margin:0 0 10px 21px;padding:0 12px 0 15px;border-left:1px solid var(--line)}
+.knowledge-chapter li{position:relative;overflow-wrap:anywhere}
+.knowledge-chapter li::before{content:"";position:absolute;top:16px;left:-15px;width:10px;border-top:1px solid var(--line)}
+.knowledge-section>strong,.knowledge-leaf>div{display:block;padding:6px 0;line-height:1.5}
+.knowledge-section>strong{font-size:14px;color:var(--deep)}
+.knowledge-section>ul{margin-left:3px;padding-right:0}
+.knowledge-number{display:inline-block;margin-right:10px;font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted)}
+.knowledge-leaf .message-content{margin:0 0 4px}
+.keyword-list [aria-pressed="true"]{color:var(--deep);background:var(--soft);box-shadow:inset 0 0 0 1px var(--green)}
