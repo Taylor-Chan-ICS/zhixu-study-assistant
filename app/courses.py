@@ -6,6 +6,13 @@ from .course_defaults import (
 )
 
 
+def add_preset_points(db, course):
+    points = [KnowledgePoint(course_id=course.id, **entry.fields()) for entry in DEFAULT_KNOWLEDGE_POINTS]
+    db.add_all(points)
+    db.flush()
+    return points
+
+
 def ensure_default_course(db, user):
     """Initialize a course-less account in the caller's transaction.
 
@@ -25,10 +32,7 @@ def ensure_default_course(db, user):
                     description=DEFAULT_COURSE_DESCRIPTION)
     db.add(course)
     db.flush()
-    db.add_all(KnowledgePoint(course_id=course.id, name=name, aliases=list(aliases),
-                              chapter=chapter, description='')
-               for name, aliases, chapter in DEFAULT_KNOWLEDGE_POINTS)
-    db.flush()
+    add_preset_points(db, course)
     return course
 
 

@@ -168,15 +168,20 @@ def heartbeat(db, task_id, token, result, progress):
 
 def save_evidence(db, task, batches, source_map):
     db.scalar(select(Course).where(Course.id==task.course_id).with_for_update())
+    catalog = db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == task.course_id)).all()
+    fixed_catalog = any(p.catalog_number is not None for p in catalog)
+    by_name = {name.casefold(): p for p in catalog for name in [p.name] + p.aliases}
     for batch in batches:
         for raw in batch['points']:
             point=Point.model_validate(raw)
-            catalog=db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id==task.course_id)).all()
-            kp=next((p for p in catalog if point.name.casefold() in {n.casefold() for n in [p.name]+p.aliases}),None)
+            kp = by_name.get(point.name.casefold())
+            if fixed_catalog and kp is None:
+                continue
             if not kp:
                 kp=KnowledgePoint(course_id=task.course_id,name=point.name,chapter=point.chapter,description=point.description,aliases=[])
                 db.add(kp);db.flush()
-            elif not kp.manually_edited:
+                by_name[point.name.casefold()] = kp
+            elif kp.catalog_number is None and not kp.manually_edited:
                 kp.description,kp.chapter=point.description,point.chapter
             for sid in set(point.source_ids):
                 source=source_map[sid]

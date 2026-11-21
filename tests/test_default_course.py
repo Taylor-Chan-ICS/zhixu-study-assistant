@@ -44,7 +44,7 @@ def test_empty_existing_account_gets_one_course_across_logins(client, db):
         login(client, user.login_name)
         assert client.get(A + '/me').status_code == 200
     assert [c['id'] for c in client.get(A + '/courses').json()] == [cid]
-    assert db.scalar(select(func.count()).select_from(KnowledgePoint).where(KnowledgePoint.course_id == cid)) == 24
+    assert db.scalar(select(func.count()).select_from(KnowledgePoint).where(KnowledgePoint.course_id == cid)) == 254
 
 
 def test_restoring_an_old_empty_account_session_initializes_the_default(client, db):
@@ -106,7 +106,7 @@ def test_simultaneous_empty_account_initialization_creates_one_private_course():
             courses = session.scalars(select(Course).where(Course.user_id == uid)).all()
             assert len(courses) == 1
             assert session.scalar(select(func.count()).select_from(KnowledgePoint).where(
-                KnowledgePoint.course_id == courses[0].id)) == 24
+                KnowledgePoint.course_id == courses[0].id)) == 254
     finally:
         with Session(engine) as session:
             course_ids = select(Course.id).where(Course.user_id == uid)

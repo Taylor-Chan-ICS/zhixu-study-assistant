@@ -131,7 +131,7 @@ def test_valid_import_repeat_confirm_and_practice(client,db):
     assert confirm(client,p['preview_id']).json()['id']==b['id']
     q=client.get(A+'/questions',params={'bank_id':b['id']}).json()['items'][0]
     assert 'answer' not in q and 'explanation' not in q
-    assert q['knowledge_points'][0]['id']==6
+    assert q['knowledge_points'][0]['name']=='3NF 定义以及潜在异常'
     rid=key();payload={'submitted_answer':'我的答案','request_id':rid}
     a=client.post(f"{A}/questions/{q['id']}/attempts",json=payload).json()
     assert a['is_correct'] is None
@@ -212,7 +212,8 @@ def test_database_constraints(client,db):
 def test_question_filters_pagination_and_stable_order(client):
     all_rows=client.get(A+'/questions',params={'page_size':100}).json()
     assert all_rows['total']==12
-    r=client.get(A+'/questions',params=[('question_type','short_answer'),('knowledge_point_ids',6),('keyword','第三范式')]).json()
+    third_nf=next(p['id'] for p in client.get(A+'/knowledge-points').json() if p['catalog_number']==110)
+    r=client.get(A+'/questions',params=[('question_type','short_answer'),('knowledge_point_ids',third_nf),('keyword','第三范式')]).json()
     assert r['total']==1
     p1=client.get(A+'/history',params={'page_size':3,'page':1}).json()
     p2=client.get(A+'/history',params={'page_size':3,'page':2}).json()
@@ -221,14 +222,15 @@ def test_question_filters_pagination_and_stable_order(client):
 
 def test_real_adapter_tool_contract_and_forged_citation(client,db,monkeypatch):
     monkeypatch.setattr(config,'MODE','deepseek')
+    third_nf=next(p['id'] for p in client.get(A+'/knowledge-points').json() if p['catalog_number']==110)
     calls=[]
     def fake(messages,tools):
         calls.append(messages)
         if len(calls)==1:
-            return {'tool_calls':[{'id':'call1','type':'function','function':{'name':'search_history','arguments':json.dumps({'knowledge_point_ids':[6],'limit':2})}}]}
+            return {'tool_calls':[{'id':'call1','type':'function','function':{'name':'search_history','arguments':json.dumps({'knowledge_point_ids':[third_nf],'limit':2})}}]}
         tool=json.loads(messages[-1]['content'])
         mid=tool['records'][0]['id']
-        return {'content':json.dumps({'content':'找到了历史记录','knowledge_point_ids':[6,99999],'reference_ids':[mid]})}
+        return {'content':json.dumps({'content':'找到了历史记录','knowledge_point_ids':[third_nf,99999],'reference_ids':[mid]})}
     monkeypatch.setattr(ai,'completion',fake)
     r=send(client,new_chat(client),'查第三范式历史').json()
     assert r['answer']['reference_ids'] and len(r['answer']['knowledge_points'])==1

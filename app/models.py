@@ -57,6 +57,7 @@ class Message(Base):
 
 class KnowledgePoint(Base):
     __tablename__ = 'knowledge_points'
+    catalog_number = Column(Integer)
     manually_edited = Column(Boolean, nullable=False, default=False)
     id = Column(Integer, primary_key=True)
     course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
@@ -64,7 +65,8 @@ class KnowledgePoint(Base):
     chapter = Column(String(100), nullable=False)
     aliases = Column(JSONB, nullable=False, default=list)
     description = Column(Text, nullable=False, default='')
-    __table_args__ = (UniqueConstraint('course_id', 'name'),)
+    __table_args__ = (UniqueConstraint('course_id', 'name'),
+                      UniqueConstraint('course_id', 'catalog_number', name='uq_course_catalog_number'))
 
 class MessageKnowledgePoint(Base):
     __tablename__ = 'message_knowledge_points'

@@ -11,7 +11,8 @@ from sqlalchemy.dialects.postgresql import insert
 from . import config, study, materials, material_attachments as attachments
 from .db import get_db
 from .security import current_user
-from .courses import own_course
+from .course_defaults import DEFAULT_COURSE_NAME
+from .courses import add_preset_points, own_course
 from .history import valid_tags
 from .schemas import Input, Attempt, SearchArgs
 from .models import (User, Course, Conversation, Message, Material, MaterialChunk, StudyTask, KnowledgePoint,
@@ -82,7 +83,10 @@ def own_material(db,user,mid):
 
 @router.post('/courses',status_code=201)
 def create_course(body:CourseInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
-    c=Course(user_id=user.id,**body.model_dump());db.add(c);db.commit()
+    c=Course(user_id=user.id,**body.model_dump());db.add(c);db.flush()
+    if c.name == DEFAULT_COURSE_NAME:
+        add_preset_points(db, c)
+    db.commit()
     return dict(id=c.id,name=c.name,description=c.description)
 
 @router.get('/courses/{cid}')
@@ -253,13 +257,13 @@ def assessments(cid:int,page:int=Query(1,ge=1),user:User=Depends(current_user),d
 @router.get('/courses/{cid}/notebook')
 def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     own_course(db,user,cid)
-    points=db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id==cid).order_by(KnowledgePoint.id)).all()
+    points=db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id==cid).order_by(KnowledgePoint.catalog_number, KnowledgePoint.id)).all()
     evidence=db.scalars(select(KnowledgeEvidence).join(KnowledgePoint).where(KnowledgePoint.course_id==cid).order_by(KnowledgeEvidence.id)).all()
     keywords={}
     for e in evidence:
         for word in e.keywords:
             keywords.setdefault(word,set()).add(e.knowledge_point_id)
-    return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,manually_edited=p.manually_edited,
+    return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,catalog_number=p.catalog_number,manually_edited=p.manually_edited,
                     evidence_count=sum(e.knowledge_point_id==p.id for e in evidence)) for p in points],
         keywords=[dict(name=k,knowledge_point_ids=sorted(v)) for k,v in keywords.items()],
         tasks=[task_data(t) for t in db.scalars(select(StudyTask).where(StudyTask.course_id==cid,StudyTask.kind!='quiz').order_by(StudyTask.id.desc()).limit(40))])
@@ -285,6 +289,8 @@ def edit_point(pid:int,body:PointEdit,user:User=Depends(current_user),db:DBSessi
     if not p:raise HTTPException(404,'知识点不存在')
     own_course(db,user,p.course_id)
     db.scalar(select(Course).where(Course.id==p.course_id).with_for_update())
+    if p.catalog_number is not None:
+        raise HTTPException(409,'预置知识点由课程清单维护')
     if body.merge_into:
         target=db.get(KnowledgePoint,body.merge_into)
         if not target or target.course_id!=p.course_id or target.id==p.id:raise HTTPException(422,'合并目标必须是同课程的其他知识点')

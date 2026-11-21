@@ -17,7 +17,7 @@ FOLDER='知序_最新版_2026-11-20'
 DIRECTORIES=('app','web','migrations','scripts','sql','tests','data','docs','materials')
 ROOT_FILES=('README.md','PLAN.md','alembic.ini','.env.example','.gitignore','requirements.txt',
             'requirements.lock.txt','requirements.windows.lock.txt','启动知序.command',
-            '数据库大作业工作计划.docx','数据准备与导入清单.md','系统测试用例表.xlsx')
+            '数据库系统概论_知识点清单.md','数据库大作业工作计划.docx','数据准备与导入清单.md','系统测试用例表.xlsx')
 EXCLUDE_FILES={'docs/live-ai-acceptance-20261118.json','materials/课程资料/网站导入结果.json'}
 
 
@@ -139,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start_share.ps1 -Por
     with (stage/'先看这里_同学运行说明.md').open('a',encoding='utf-8') as output:
         output.write('\n若启动PostgreSQL提示缺少VCRUNTIME140/MSVCP140等DLL，请安装微软官方Visual C++ x64运行库：https://aka.ms/vs/17/release/vc_redist.x64.exe ，再重新启动。\n')
     version={'packaged_at':'2026-11-20','package':'classmate_frontend_backend_full',
-             'database_schema':'006','business_tables':17,'latest_backend_tests':270,'latest_frontend_tests':62,
+             'database_schema':'007','business_tables':17,'latest_backend_tests':270,'latest_frontend_tests':62,
              'original_attachments':31,'attachment_bytes':sum(r['size'] for r in originals),
              'python_required':'3.12 x64','postgresql_bundled':'17.7 Windows x64','offline_dependency_wheels':31,
              'personal_database_included':False,'api_keys_included':False,

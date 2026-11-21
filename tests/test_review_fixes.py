@@ -30,7 +30,7 @@ def test_history_counts_are_owned_successful_messages(client, db):
     other = db.scalar(select(Conversation).join(User).where(User.login_name == 'demo_b'))
     m = Message(conversation_id=other.id, role='user', content='not mine', status='success')
     db.add(m); db.flush()
-    db.add(MessageKnowledgePoint(message_id=m.id, knowledge_point_id=db.scalar(select(KnowledgePoint.id).where(KnowledgePoint.course_id==other.course_id,KnowledgePoint.name=='第三范式')), source='manual'))
+    db.add(MessageKnowledgePoint(message_id=m.id, knowledge_point_id=db.scalar(select(KnowledgePoint.id).where(KnowledgePoint.course_id==other.course_id,KnowledgePoint.catalog_number==110)), source='manual'))
     db.commit()
     points = client.get(A + '/knowledge-points').json()
     assert next(p['history_count'] for p in points if p['id'] == 6) == initial[6] + 1

@@ -221,8 +221,8 @@ def knowledge_points(course_id: Optional[int] = None, user: User = Depends(curre
               .group_by(MessageKnowledgePoint.knowledge_point_id).subquery())
     rows = db.execute(select(KnowledgePoint, func.coalesce(counts.c.message_count, 0))
                       .outerjoin(counts, counts.c.point_id == KnowledgePoint.id)
-                      .where(KnowledgePoint.course_id == course_id).order_by(KnowledgePoint.id)).all()
-    return [dict(id=p.id, name=p.name, chapter=p.chapter, aliases=p.aliases, description=p.description, history_count=count) for p, count in rows]
+                      .where(KnowledgePoint.course_id == course_id).order_by(KnowledgePoint.catalog_number, KnowledgePoint.id)).all()
+    return [dict(id=p.id, name=p.name, chapter=p.chapter, aliases=p.aliases, description=p.description, catalog_number=p.catalog_number, history_count=count) for p, count in rows]
 
 def expire_stale_generations(db, cid):
     db.execute(update(Message).where(Message.conversation_id == cid, Message.status == 'pending',

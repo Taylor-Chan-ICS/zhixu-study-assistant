@@ -343,3 +343,25 @@ def test_auto_organization_preserves_manually_cleared_tags(client,db):
     assert run(db,t['id']).status=='success'
     assert client.get(f'{A}/messages/{m.id}').json()['knowledge_points']==[]
     assert client.get(f'{A}/courses/{cid}/notebook').json()['points']
+
+
+def test_database_syllabus_only_attaches_evidence_to_existing_items(client, db, monkeypatch):
+    cid = course(client, '数据库系统概论')
+    original = client.get(f'{A}/courses/{cid}/notebook').json()['points']
+    assert len(original) == 254
+    third_nf = original[109]
+    message = chat(db, cid, '第三范式如何判断？')
+    sources = [f'm{message.id}']
+    def extract(group):
+        return study.Extraction(summary='本轮整理', points=[
+            study.Point(name=name, chapter='临时分组', description='临时描述', source_ids=sources)
+            for name in ('第三范式', '这是一条流程提示')])
+    monkeypatch.setattr(study, 'extract_batch', extract)
+    task = study.create_task(db, cid, 'memory', key(), {'message_ids': [message.id]})
+    db.commit()
+    assert run(db, task.id).status == 'success'
+    points = client.get(f'{A}/courses/{cid}/notebook').json()['points']
+    assert points[109] == {**third_nf, 'evidence_count': 1}
+    assert [p['name'] for p in points] == [p['name'] for p in original]
+    assert client.patch(f"{A}/knowledge-points/{third_nf['id']}", json={
+        'name': '覆盖', 'description': '覆盖', 'chapter': '覆盖'}).status_code == 409
