@@ -37,7 +37,7 @@ LIMIT :page_size OFFSET :page_offset''',
 FROM messages m JOIN conversations c ON c.id = m.conversation_id
 WHERE c.user_id = :user_id AND c.course_id = :course_id
   AND m.status = 'success'
-  AND m.created_at >= :start_time AND m.created_at < :end_time
+  AND m.created_at >= :start_time AND m.created_at <= :end_time
   AND m.content LIKE :pattern ESCAPE '/'
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT :page_size''',

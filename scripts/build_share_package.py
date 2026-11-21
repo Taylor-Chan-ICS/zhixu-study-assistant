@@ -104,7 +104,7 @@ def main():
 
 分享包不含原作者密钥、数据库账号记录、聊天或真实作答。没有API密钥时页面明确显示离线示例，无法进行任意在线答疑或新出题。
 
-需要在线AI时，复制根目录`.env.example`并重命名为`.env`，在本机填写自己的`DEEPSEEK_API_KEY`，保留`AI_MODE=auto`，重启启动窗口。不要把自己的`.env`再发给别人。模型选项以当前服务实际支持为准，浏览器右上角可检查连接。
+需要在线AI时，复制根目录`.env.example`并重命名为`.env`，在本机填写自己的`OPENAI_API_KEY`，保留`AI_MODE=auto`，重启启动窗口。不要把自己的`.env`再发给别人。默认模型为 GPT-6.2 Astra，可在浏览器右上角切换模型或检查连接。
 
 ## 数据与端口
 
@@ -154,7 +154,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start_share.ps1 -Por
         if relative.startswith('.runtime/') and not (relative.startswith('.runtime/materials/shared-attachment-') or relative.startswith('.runtime/review-20261118/postgres/pgsql/')):forbidden.append(relative)
         if path.suffix in {'.py','.js','.md','.json','.csv','.txt','.sql','.ps1','.ini','.example'} and path.stat().st_size<3000000:
             text=path.read_text(encoding='utf-8-sig',errors='replace')
-            if re.search(r'\bsk-[A-Za-z0-9_-]{20,}',text) or re.search(r'(?:DEEPSEEK_API_KEY|APP_SECRET)\s*=\s*[\"\x27]?[A-Za-z0-9_-]{24,}',text):token_findings.append(relative)
+            if re.search(r'\bsk-[A-Za-z0-9_-]{20,}',text) or re.search(r'(?:OPENAI_API_KEY|DEEPSEEK_API_KEY|APP_SECRET)\s*=\s*[\"\x27]?[A-Za-z0-9_-]{24,}',text):token_findings.append(relative)
         rows.append({'path':relative,'size':path.stat().st_size,'sha256':digest(path)})
     if forbidden or token_findings:raise RuntimeError(json.dumps({'forbidden_paths':forbidden,'possible_secret_files':token_findings}))
     (stage/'分享包文件清单.json').write_text(json.dumps({'files':rows,'file_count':len(rows),'bytes':sum(r['size'] for r in rows)},ensure_ascii=False,indent=2),encoding='utf-8')

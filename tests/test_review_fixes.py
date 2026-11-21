@@ -87,7 +87,7 @@ def test_pending_response_reports_retry_wait(client, db):
     assert client.post(f'{A}/messages/{m.id}/retry').status_code == 409
 
 def test_current_question_keeps_essential_suffix(client, db, monkeypatch):
-    monkeypatch.setattr(config, 'MODE', 'deepseek')
+    monkeypatch.setattr(config, 'MODE', 'openai')
     cid = create_chat(client)
     db.add(Message(conversation_id=cid, role='user', content='previous ' * 700, status='success'))
     db.commit()
@@ -102,13 +102,13 @@ def test_current_question_keeps_essential_suffix(client, db, monkeypatch):
     r = client.post(f'{A}/conversations/{cid}/messages', json={'content': question, 'request_id': uuid.uuid4().hex})
     assert r.json()['question']['status'] == 'success'
 
-@pytest.mark.parametrize('reason', ['length', 'content_filter', 'insufficient_system_resource'])
+@pytest.mark.parametrize('reason', ['max_output_tokens', 'content_filter', 'unknown_reason'])
 def test_incomplete_model_outputs_are_not_accepted(monkeypatch, reason):
     monkeypatch.setattr(config, 'API_KEY', 'test-placeholder')
     real = httpx.Client
     def handler(request):
-        assert json.loads(request.content)['max_tokens'] == config.AI_MAX_TOKENS
-        return httpx.Response(200, json={'choices': [{'finish_reason': reason, 'message': {'content': '{"content":"partial"}'}}]})
+        assert json.loads(request.content)['max_output_tokens'] == config.AI_MAX_TOKENS
+        return httpx.Response(200, json={'status':'incomplete','incomplete_details':{'reason':reason},'output':[{'type':'message','content':[{'type':'output_text','text':'{"content":"partial"}'}]}]})
     monkeypatch.setattr(ai.httpx, 'Client', lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     with pytest.raises(ai.AIError):
         ai.completion([{'role': 'user', 'content': 'test'}], False)

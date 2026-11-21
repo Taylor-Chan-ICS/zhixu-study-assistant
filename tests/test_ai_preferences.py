@@ -1,8 +1,6 @@
-"""Account model choices must reach real wire payloads and durable job snapshots."""
+"""Selected models reach the wire, including on retries and in queued jobs."""
 import json
-import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace as NS
 
 import httpx
@@ -16,14 +14,14 @@ from app.preferences import ANSWER_STYLES
 
 def controlled_http(monkeypatch, handler):
     real = httpx.Client
-    monkeypatch.setattr(config, 'MODE', 'deepseek')
+    monkeypatch.setattr(config, 'MODE', 'openai')
     monkeypatch.setattr(config, 'API_KEY', 'controlled-model-test-key')
     monkeypatch.setattr(ai.httpx, 'Client', lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr(ai.time, 'sleep', lambda seconds: None)
 
 
 def response(content):
-    return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]})
+    return httpx.Response(200, json={'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': content}]}]})
 
 
 class CatalogDB:
@@ -35,15 +33,15 @@ class CatalogDB:
 
 
 @pytest.mark.parametrize('style', list(ANSWER_STYLES))
-def test_chat_style_and_account_model_reach_completion_payload(monkeypatch, style):
+def test_style_and_astra_reach_wire_for_legacy_account(monkeypatch, style):
     seen = []
 
     def handler(request):
         payload = json.loads(request.content)
         seen.append(payload)
-        assert payload['model'] == 'deepseek-v4-pro'
-        assert ANSWER_STYLES[style]['prompt'] in payload['messages'][0]['content']
-        assert payload['thinking'] == {'type': 'disabled'}
+        assert payload['model'] == config.MODEL
+        assert ANSWER_STYLES[style]['prompt'] in payload['input'][0]['content']
+        assert payload['text']['format'] == {'type':'json_object'}
         return response('{"content":"条件明确的课程解释。"}')
 
     controlled_http(monkeypatch, handler)
@@ -51,10 +49,9 @@ def test_chat_style_and_account_model_reach_completion_payload(monkeypatch, styl
     user = NS(id=1, answer_style=style, ai_model='deepseek-v4-pro')
     answer, _, _ = ai.generate(CatalogDB(), user, NS(id=2, course_id=3), NS(id=4, content='解释事务'), [])
     assert answer.content == '条件明确的课程解释。' and len(seen) == 1
-    assert ai.current_model() == config.MODEL
 
 
-def test_format_recovery_keeps_selected_model_and_resets_after_failure(monkeypatch):
+def test_format_recovery_keeps_selected_model(monkeypatch):
     models = []
 
     def handler(request):
@@ -63,73 +60,56 @@ def test_format_recovery_keeps_selected_model_and_resets_after_failure(monkeypat
 
     controlled_http(monkeypatch, handler)
     monkeypatch.setattr(ai, 'course_materials', lambda *args: [])
-    user = NS(id=1, answer_style='guided', ai_model='deepseek-v4-pro')
+    user = NS(id=1, answer_style='guided', ai_model='gpt-6.1-terra')
     with pytest.raises(ai.AIError, match='两次'):
         ai.generate(CatalogDB(), user, NS(id=2, course_id=3), NS(id=4, content='解释事务'), [])
-    assert models == ['deepseek-v4-pro', 'deepseek-v4-pro']
-    assert ai.current_model() == config.MODEL
+    assert models == ['gpt-6.1-terra', 'gpt-6.1-terra']
 
 
-def test_concurrent_accounts_never_share_mutable_model_configuration(monkeypatch):
-    barrier = threading.Barrier(2)
-    seen = []
-    mutex = threading.Lock()
+def test_astra_replays_reasoning_and_function_result(monkeypatch):
+    reasoning = {'type': 'reasoning', 'id': 'rs_1', 'summary': [], 'encrypted_content': 'opaque'}
+    call = {'type': 'function_call', 'call_id': 'c1', 'name': 'search_history', 'arguments': '{}'}
+    payloads = []
 
     def handler(request):
-        payload = json.loads(request.content)
-        with mutex:
-            seen.append((payload['messages'][0]['content'], payload['model']))
-        return response('{}')
+        body = json.loads(request.content)
+        payloads.append(body)
+        if len(payloads) == 1:
+            assert body['include'] == ['reasoning.encrypted_content']
+            assert body['tools'][0]['name'] == 'search_history'
+            return httpx.Response(200, json={'status': 'completed', 'output': [reasoning, call]})
+        assert body['input'][-3:-1] == [reasoning, call]
+        result = body['input'][-1]
+        assert result['type'] == 'function_call_output' and result['call_id'] == 'c1'
+        assert json.loads(result['output'])['records'] == []
+        return response('{"content":"没有找到相关历史。"}')
 
     controlled_http(monkeypatch, handler)
-    initial = config.MODEL
-
-    def call(model):
-        with ai.model_scope(model):
-            barrier.wait(timeout=5)
-            ai.completion([{'role': 'user', 'content': model}], False)
-        return ai.current_model()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(call, ['deepseek-flash', 'deepseek-v4-pro']))
-    assert set(seen) == {('deepseek-flash', 'deepseek-flash'), ('deepseek-v4-pro', 'deepseek-v4-pro')}
-    assert results == [initial, initial] and config.MODEL == initial
+    monkeypatch.setattr(ai, 'course_materials', lambda *args: [])
+    monkeypatch.setattr(ai, 'run_search', lambda *args, **kwargs: [])
+    answer, trace, _ = ai.generate(CatalogDB(), NS(id=1, answer_style='basic'),
+                                   NS(id=2, course_id=3), NS(id=4, content='查找本课程的历史'), [])
+    assert answer.content == '没有找到相关历史。' and len(payloads) == 2
+    assert 'opaque' not in str(trace)
 
 
-def test_worker_model_scope_supports_legacy_jobs_and_resets_on_unexpected_error(monkeypatch):
-    calls = []
-
-    def process(db, task):
-        calls.append(ai.current_model())
-        if task.id == 3:
-            raise RuntimeError('controlled unexpected failure')
-
-    monkeypatch.setattr(study, '_process_task', process)
-    study.process_task(None, NS(id=1, parameters={'ai_model': 'deepseek-v4-pro'}))
-    study.process_task(None, NS(id=2, parameters={}))
-    with pytest.raises(RuntimeError, match='controlled'):
-        study.process_task(None, NS(id=3, parameters={'ai_model': 'deepseek-v4-pro'}))
-    assert calls == ['deepseek-v4-pro', config.MODEL, 'deepseek-v4-pro']
-    assert ai.current_model() == config.MODEL
-
-
-def test_task_snapshots_account_model_and_idempotent_replay_keeps_original(db):
+def test_new_tasks_snapshot_selection_and_replay_preserves_task(db):
     user = db.scalar(select(User).where(User.login_name == 'demo_a'))
     course = db.scalar(select(Course).where(Course.user_id == user.id).order_by(Course.id))
-    user.ai_model = 'deepseek-v4-pro'
+    user.ai_model = 'gpt-6.2-sol'
     request_id = uuid.uuid4().hex
     params = {'basis': 'materials', 'count': 1}
     first = study.create_task(db, course.id, 'quiz', request_id, params)
-    assert first.parameters['ai_model'] == 'deepseek-v4-pro'
+    assert first.parameters['ai_model'] == 'gpt-6.2-sol'
     assert params == {'basis': 'materials', 'count': 1}
-    user.ai_model = 'deepseek-flash'
+    user.ai_model = 'gpt-5.6-luna'
     replay = study.create_task(db, course.id, 'quiz', request_id, params)
-    assert replay.id == first.id and replay.parameters['ai_model'] == 'deepseek-v4-pro'
+    assert replay.id == first.id and replay.parameters['ai_model'] == 'gpt-6.2-sol'
     newer = study.create_task(db, course.id, 'quiz', uuid.uuid4().hex, params)
-    assert newer.parameters['ai_model'] == 'deepseek-flash'
+    assert newer.parameters['ai_model'] == 'gpt-5.6-luna'
 
 
-def test_quiz_worker_uses_creation_time_model_after_account_switch(db, monkeypatch):
+def test_quiz_worker_uses_model_snapshot_after_account_switch(db, monkeypatch):
     user = db.scalar(select(User).where(User.login_name == 'demo_a'))
     course = Course(user_id=user.id, name='模型任务验收', description='受控测试')
     db.add(course)
@@ -141,10 +121,10 @@ def test_quiz_worker_uses_creation_time_model_after_account_switch(db, monkeypat
     chunk = MaterialChunk(material_id=material.id, position=0, location='第 1 段', content='事务具有原子性与持久性。')
     db.add(chunk)
     db.flush()
-    user.ai_model = 'deepseek-v4-pro'
-    monkeypatch.setattr(config, 'MODE', 'deepseek')
+    user.ai_model = 'gpt-6.2-sol'
+    monkeypatch.setattr(config, 'MODE', 'openai')
     task = study.create_task(db, course.id, 'quiz', uuid.uuid4().hex, {'basis': 'materials', 'count': 1})
-    user.ai_model = 'deepseek-flash'
+    user.ai_model = 'gpt-5.6-luna'
     db.commit()
     models = []
 
@@ -162,8 +142,25 @@ def test_quiz_worker_uses_creation_time_model_after_account_switch(db, monkeypat
     study.process_task(db, claimed)
     db.expire_all()
     completed = db.get(StudyTask, task.id)
-    assert completed.status == 'success' and completed.parameters['ai_model'] == 'deepseek-v4-pro'
-    assert models == ['deepseek-v4-pro']
+    assert completed.status == 'success' and completed.parameters['ai_model'] == 'gpt-6.2-sol'
+    assert models == ['gpt-6.2-sol']
     assert db.scalar(select(AssessmentQuestion).where(AssessmentQuestion.task_id == task.id)) is not None
-    assert ai.current_model() == config.MODEL
 
+
+
+def test_retry_legacy_task_adopts_astra_and_keeps_scope(client, db, monkeypatch):
+    user = db.scalar(select(User).where(User.login_name == 'demo_a'))
+    course = db.scalar(select(Course).where(Course.user_id == user.id).order_by(Course.id))
+    params = {'basis': 'history', 'count': 2, 'ai_model': 'deepseek-v4-pro'}
+    task = StudyTask(course_id=course.id, kind='quiz', mode='deepseek', status='failed',
+                     request_id=uuid.uuid4().hex, parameters=params, result={'batches': [1]}, progress=30)
+    user.ai_model = 'deepseek-flash'
+    db.add(task)
+    db.commit()
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    assert client.get('/api/v1/me').json()['ai_model'] == config.MODEL
+    result = client.post(f'/api/v1/study-tasks/{task.id}/retry')
+    assert result.status_code == 202
+    db.refresh(task)
+    assert (task.status, task.mode, task.result, task.progress) == ('pending', 'openai', {}, 0)
+    assert task.parameters == {**params, 'ai_model': config.MODEL}

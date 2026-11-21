@@ -23,8 +23,7 @@ from .schemas import AIAnswer, Login, Register, Preference, NewConversation, Sen
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_query, valid_tags
 from .courses import own_course, ensure_default_course
-from .preferences import effective_model
-from .model_catalog import validate_model_selection
+from .model_catalog import effective_model, validate_model_selection
 
 from contextlib import asynccontextmanager
 
@@ -152,7 +151,7 @@ def login(body: Login, response: Response, db: DBSession = Depends(get_db)):
     ensure_default_course(db, u)
     db.commit()
     response.set_cookie('study_session', signer.dumps({'user_id': u.id}), httponly=True, secure=config.COOKIE_SECURE, samesite='strict', max_age=86400)
-    return {'id': u.id, 'login_name': u.login_name, 'answer_style': u.answer_style, 'ai_model': effective_model(u)}
+    return {'id': u.id, 'login_name': u.login_name, 'answer_style': u.answer_style, 'ai_model': effective_model(u.ai_model)}
 
 @app.post(API + '/auth/register', status_code=201)
 def register(body: Register, request: Request, response: Response, db: DBSession = Depends(get_db)):
@@ -181,7 +180,7 @@ def register(body: Register, request: Request, response: Response, db: DBSession
         raise HTTPException(409, duplicate) from None
     response.set_cookie('study_session', signer.dumps({'user_id': user.id}), httponly=True,
                         secure=config.COOKIE_SECURE, samesite='strict', max_age=86400)
-    return {'id': user.id, 'login_name': user.login_name, 'answer_style': user.answer_style, 'ai_model': effective_model(user)}
+    return {'id': user.id, 'login_name': user.login_name, 'answer_style': user.answer_style, 'ai_model': effective_model(user.ai_model)}
 
 @app.post(API + '/auth/logout')
 def logout(response: Response):
@@ -194,7 +193,7 @@ def me(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     # default course without requiring the learner to log out first.
     ensure_default_course(db, user)
     db.commit()
-    return {'id': user.id, 'login_name': user.login_name, 'answer_style': user.answer_style, 'ai_model': effective_model(user)}
+    return {'id': user.id, 'login_name': user.login_name, 'answer_style': user.answer_style, 'ai_model': effective_model(user.ai_model)}
 
 @app.patch(API + '/me/preferences')
 def preferences(body: Preference, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
@@ -206,7 +205,7 @@ def preferences(body: Preference, user: User = Depends(current_user), db: DBSess
     if 'ai_model' in body.model_fields_set:
         user.ai_model = selected_model
     db.commit()
-    return {'answer_style': user.answer_style, 'ai_model': effective_model(user)}
+    return {'answer_style': user.answer_style, 'ai_model': effective_model(user.ai_model)}
 
 @app.get(API + '/courses')
 def courses(user: User = Depends(current_user), db: DBSession = Depends(get_db)):
@@ -331,8 +330,8 @@ def do_generate(db, user, c, q):
                 trace=[{'tool':'learning_recommendation','recommendation':candidate}]
             allowed=set()
         elif re.search(r'考考我|(?:根据|基于).{0,80}(?:历史|聊过|聊天).{0,30}出题', q.content):
-            from .study_api import make_history_job, QuizInput
-            task = make_history_job(db, user, c.course_id, QuizInput(request_id='chat-quiz-' + str(q.id)), 'quiz')
+            from .study_api import make_quiz_job, QuizInput
+            task = make_quiz_job(db, user, c.course_id, QuizInput(request_id='chat-quiz-' + str(q.id)))
             answer = AIAnswer(content='已根据本课程历史创建考察。题目生成后，可以点击下方入口逐题作答并查看解析。')
             trace, allowed = [{'tool': 'assessment', 'task_id': task['id']}], set()
         else:
@@ -368,8 +367,6 @@ def do_generate(db, user, c, q):
         db.add_all([MessageKnowledgePoint(message_id=a.id, knowledge_point_id=i, source='ai') for i in ids])
         db.add_all([MessageReference(answer_message_id=a.id, source_message_id=i) for i in refs])
         q.status, q.error, q.generation_token = 'success', None, None
-        if not any(t.get('tool') in {'assessment','learning_recommendation'} for t in trace):
-            study.create_task(db, c.course_id, 'memory', 'auto-memory-' + str(q.id), {'message_ids': [q.id, a.id]})
         db.commit()
     except HTTPException:
         raise
@@ -418,6 +415,7 @@ def retry_message(mid: int, user: User = Depends(current_user), db: DBSession = 
         raise HTTPException(409, '回答正在生成，请稍后刷新')
     if db.scalar(select(Message.id).where(Message.conversation_id == c.id, Message.status == 'pending', Message.id != q.id)):
         raise HTTPException(409, '此会话有另一个问题正在生成，请稍后重试')
+    q.mode = config.MODE
     q.status, q.error, q.generation_token, q.updated_at = 'pending', None, uuid.uuid4().hex, now()
     db.commit()
     return do_generate(db, user, c, q)

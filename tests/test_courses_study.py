@@ -75,6 +75,25 @@ def test_material_job_persists_keywords_sources_and_deduplicates(client,db):
     assert db.scalar(select(func.count()).select_from(KnowledgeEvidence).where(KnowledgeEvidence.task_id==tid))==1
 
 
+def test_outline_only_material_accepts_empty_points(client, db, monkeypatch):
+    cid = course(client)
+    outline = '目录\n第一章 栈\n第二章 队列'
+    summary = '本批只有目录，未展开讲解。'
+    monkeypatch.setattr(config, 'MODE', 'openai')
+
+    def respond(messages, tools_enabled):
+        assert messages[0]['content'].startswith(study.MATERIAL_EXTRACTION_PROMPT)
+        assert json.loads(messages[1]['content'])['sources'][0]['content'] == outline
+        return {'content': json.dumps({'summary': summary, 'points': []})}
+
+    monkeypatch.setattr(ai, 'completion', respond)
+    uploaded = upload(client, cid, outline).json()
+    task = run(db, uploaded['task']['id'])
+    assert task.status == 'success', task.error
+    assert task.result['summaries'] == [summary]
+    assert not client.get(f'{A}/courses/{cid}/notebook').json()['points']
+
+
 @pytest.mark.parametrize('filename,body',[('坏文件.pdf',b'broken'),('空白.txt',b'  '),('编码.txt',b'\xff\xff')])
 def test_material_parse_failure_visible_and_retryable(client,db,filename,body):
     cid=course(client);data=upload(client,cid,body,filename).json()
@@ -158,16 +177,34 @@ def test_material_search_english_case_and_relevance(client,db):
     assert [h['content'] for h in hits]==['SQL JOIN example','JOIN combines tables.']
 
 
-def test_memory_cross_conversations_coverage_and_keyword_persistence(client,db):
-    cid=course(client);m1=chat(db,cid,'栈先进后出。');m2=chat(db,cid,'队列先进先出。')
-    foreign=chat(db,course(client,'另一门课'),'不能混入的历史')
-    rid=key();t=client.post(f'{A}/courses/{cid}/memory',json={'request_id':rid}).json();tid=t['id']
-    chat(db,cid,'任务创建后新增的历史')
-    assert client.post(f'{A}/courses/{cid}/memory',json={'request_id':rid}).json()['id']==tid
-    result=run(db,tid);assert result.status=='success',result.error
-    assert set(result.result['covered_source_ids'])=={f'm{m1.id}',f'm{m2.id}'}
-    assert f'm{foreign.id}' not in result.result['covered_source_ids']
-    assert client.get(f'{A}/courses/{cid}/notebook').json()['keywords']
+def test_retired_memory_route_and_queued_jobs_cannot_change_catalog(client, db):
+    cid = course(client)
+    chat(db, cid)
+    assert client.post(f'{A}/courses/{cid}/memory', json={'request_id': key()}).status_code == 410
+    # Simulate work persisted before the feature was retired, including a cached batch.
+    task = StudyTask(course_id=cid, kind='memory', request_id=key(), mode='mock',
+                     result={'batches': [{'points': [{'name':'过期知识点'}]}]})
+    db.add(task); db.commit()
+    assert run(db, task.id).status == 'failed'
+    assert client.post(f'{A}/study-tasks/{task.id}/retry').status_code == 410
+    assert client.get(f'{A}/courses/{cid}/notebook').json()['points'] == []
+
+
+def test_manual_add_deduplicates_names_and_aliases_and_respects_course_scope(client, db):
+    cid = course(client)
+    fixed = course(client, '数据库系统概论')
+    data = {'name':'FIFO','chapter':'队列','description':'先进先出'}
+    path = f'{A}/courses/{cid}/knowledge-points'
+    created = client.post(path, json=data)
+    assert created.status_code == 201
+    pid = created.json()['id']
+    assert db.get(KnowledgePoint, pid).manually_edited
+    assert client.post(path, json={**data, 'name':' fifo '}).status_code == 409
+    assert client.patch(f'{A}/knowledge-points/{pid}', json={**data, 'name':'先进先出'}).status_code == 200
+    assert client.post(path, json=data).status_code == 409
+    assert client.post(f'{A}/courses/{fixed}/knowledge-points', json=data).status_code == 409
+    other = db.scalar(select(Course).where(Course.user_id != db.get(Course, cid).user_id))
+    assert client.post(f'{A}/courses/{other.id}/knowledge-points', json=data).status_code == 404
 
 
 def test_empty_history_is_not_replaced_by_later_messages(client,db):
@@ -195,7 +232,7 @@ def test_history_quiz_without_question_bank_and_answers_hidden(client,db):
 
 def test_real_structured_quiz_validates_answers_and_scores_objective(client,db,monkeypatch):
     cid=course(client);m=chat(db,cid)
-    monkeypatch.setattr(config,'MODE','deepseek')
+    monkeypatch.setattr(config,'MODE','openai')
     def fake(messages,tools):
         assert tools is False
         return {'content':json.dumps({'title':'链表测试','questions':[{'question_type':'single_choice','stem':'链表使用什么连接节点？','options':{'A':'指针','B':'固定数组下标'},'answer':'A','explanation':'依据历史中的节点与指针关系。','knowledge_points':['链表'],'source_ids':[f'm{m.id}']}]})}
@@ -209,7 +246,7 @@ def test_real_structured_quiz_validates_answers_and_scores_objective(client,db,m
 
 @pytest.mark.parametrize('invalid',['source','answer','duplicate'])
 def test_bad_model_quiz_not_saved_and_recoverable(client,db,monkeypatch,invalid):
-    cid=course(client);m=chat(db,cid);monkeypatch.setattr(config,'MODE','deepseek')
+    cid=course(client);m=chat(db,cid);monkeypatch.setattr(config,'MODE','openai')
     question={'question_type':'single_choice','stem':'测试题','options':{'A':'甲','B':'乙'},'answer':'A','explanation':'解释','knowledge_points':['知识点'],'source_ids':[f'm{m.id}']}
     if invalid=='source':question['source_ids']=['m999999']
     if invalid=='answer':question['answer']='X'
@@ -221,16 +258,19 @@ def test_bad_model_quiz_not_saved_and_recoverable(client,db,monkeypatch,invalid)
 
 
 def test_bad_extraction_source_rejected(client,db,monkeypatch):
-    cid=course(client);m=chat(db,cid);monkeypatch.setattr(config,'MODE','deepseek')
+    cid=course(client)
+    monkeypatch.setattr(config,'MODE','openai')
     monkeypatch.setattr(ai,'completion',lambda *args:{'content':json.dumps({'summary':'概要','points':[{'name':'知识点','description':'说明','source_ids':['c9999']}]})})
-    task=client.post(f'{A}/courses/{cid}/memory',json={'request_id':key()}).json()
+    task=upload(client,cid).json()['task']
     assert run(db,task['id']).status=='failed'
     assert not client.get(f'{A}/courses/{cid}/notebook').json()['points']
 
 
 def test_manual_edit_and_merge_preserves_sources(client,db):
-    cid=course(client);chat(db,cid,'栈');chat(db,cid,'队列')
-    t=client.post(f'{A}/courses/{cid}/memory',json={'request_id':key()}).json();assert run(db,t['id']).status=='success'
+    cid=course(client)
+    for chapter in ['栈','队列']:
+        t=upload(client,cid,chapter).json()['task']
+        assert run(db,t['id']).status=='success'
     ps=client.get(f'{A}/courses/{cid}/notebook').json()['points'];one,two=ps[:2]
     data={'name':'人工名称','chapter':'分组','description':'人工解释'}
     assert client.patch(f"{A}/knowledge-points/{one['id']}",json=data).status_code==200
@@ -252,13 +292,16 @@ def test_worker_lease_takeover_and_retry_no_duplicate_evidence(client,db):
     assert study.claim(db,tid) is None
 
 
-def test_course_chat_automatically_enqueues_memory_and_chat_quiz(client,db):
+def test_course_chat_only_tags_existing_points_and_can_request_quiz(client,db):
     cid=course(client)
+    added=client.post(f'{A}/courses/{cid}/knowledge-points',json={'name':'链表','chapter':'线性表','description':'节点构成的线性表'}).json()
     conv=client.post(A+'/conversations',json={'course_id':cid,'title':'学习'}).json()['id']
     first=client.post(f'{A}/conversations/{conv}/messages',json={'content':'链表是什么','request_id':key()}).json()
     assert first['question']['status']=='success'
     task=db.scalar(select(StudyTask).where(StudyTask.course_id==cid,StudyTask.kind=='memory'))
-    assert task.parameters['message_ids']==[first['question']['id'],first['answer']['id']]
+    assert task is None
+    assert first['answer']['knowledge_points']==[{'id':added['id'],'name':'链表'}]
+    assert len(client.get(f'{A}/courses/{cid}/notebook').json()['points'])==1
     quiz=client.post(f'{A}/conversations/{conv}/messages',json={'content':'根据这门课的历史聊天考考我','request_id':key()}).json()
     assert quiz['answer']['assessment_task_id']
     assert db.get(StudyTask,quiz['answer']['assessment_task_id']).kind=='quiz'
@@ -270,7 +313,7 @@ def test_material_retrieval_scoped_and_forged_citation_fails(client,db,monkeypat
         m=upload(client,cid,content).json();run(db,m['task']['id'])
     snippets=ai.course_materials(db,two,'链表')
     assert snippets and all('ACID' not in s['content'] for s in snippets)
-    monkeypatch.setattr(config,'MODE','deepseek')
+    monkeypatch.setattr(config,'MODE','openai')
     monkeypatch.setattr(ai,'completion',lambda *args:{'content':json.dumps({'content':'回答','material_reference_ids':[999999]})})
     conv=client.post(A+'/conversations',json={'course_id':two}).json()['id']
     r=client.post(f'{A}/conversations/{conv}/messages',json={'content':'课件讲了什么','request_id':key()}).json()
@@ -292,9 +335,7 @@ def test_pdf_text_extraction_and_scanned_blank_detection():
 
 def test_failed_batch_resumes_without_repeating_completed_batch(client,db,monkeypatch):
     cid=course(client)
-    # One 9000-character message becomes two separate extraction groups.
-    chat(db,cid,'链'*9000)
-    t=client.post(f'{A}/courses/{cid}/memory',json={'request_id':key()}).json()
+    t=upload(client,cid,'链'*9000).json()['task']
     original=study.extract_batch;calls=[]
     def fail_second(sources):
         calls.append(sources[0]['id'])
@@ -332,15 +373,15 @@ def test_material_based_quiz_and_history_parameter_validation(client,db):
     task=client.post(f'{A}/courses/{cid}/assessments',json={'request_id':key(),'basis':'materials'}).json()
     assert run(db,task['id']).status=='success'
     assert client.post(f'{A}/courses/{cid}/assessments',json={'request_id':key(),'count':0}).status_code==422
-    assert client.post(f'{A}/courses/{cid}/memory',json={'request_id':key(),'start_time':'2026-11-01T00:00:00'}).status_code==422
-    assert client.post(f'{A}/courses/{cid}/memory',json={'request_id':key(),'start_time':'2026-11-02T00:00:00+08:00','end_time':'2026-11-01T00:00:00+08:00'}).status_code==422
+    assert client.post(f'{A}/courses/{cid}/assessments',json={'request_id':key(),'start_time':'2026-11-01T00:00:00'}).status_code==422
+    assert client.post(f'{A}/courses/{cid}/assessments',json={'request_id':key(),'start_time':'2026-11-02T00:00:00+08:00','end_time':'2026-11-01T00:00:00+08:00'}).status_code==422
 
 
-def test_auto_organization_preserves_manually_cleared_tags(client,db):
+def test_chat_tags_stay_cleared_when_uploading_material(client,db):
     cid=course(client);m=chat(db,cid)
     assert client.put(f'{A}/messages/{m.id}/knowledge-points',json={'knowledge_point_ids':[]}).status_code==200
-    t=client.post(f'{A}/courses/{cid}/memory',json={'request_id':key()}).json()
-    assert run(db,t['id']).status=='success'
+    task=upload(client,cid).json()['task']
+    assert run(db,task['id']).status=='success'
     assert client.get(f'{A}/messages/{m.id}').json()['knowledge_points']==[]
     assert client.get(f'{A}/courses/{cid}/notebook').json()['points']
 
@@ -350,16 +391,13 @@ def test_database_syllabus_only_attaches_evidence_to_existing_items(client, db, 
     original = client.get(f'{A}/courses/{cid}/notebook').json()['points']
     assert len(original) == 254
     third_nf = original[109]
-    message = chat(db, cid, '第三范式如何判断？')
-    sources = [f'm{message.id}']
     def extract(group):
-        return study.Extraction(summary='本轮整理', points=[
-            study.Point(name=name, chapter='临时分组', description='临时描述', source_ids=sources)
+        return study.MaterialExtraction(summary='本轮整理', points=[
+            study.Point(name=name, chapter='临时分组', description='临时描述', source_ids=[group[0]['id']])
             for name in ('第三范式', '这是一条流程提示')])
     monkeypatch.setattr(study, 'extract_batch', extract)
-    task = study.create_task(db, cid, 'memory', key(), {'message_ids': [message.id]})
-    db.commit()
-    assert run(db, task.id).status == 'success'
+    task = upload(client, cid, '第三范式如何判断？').json()['task']
+    assert run(db, task['id']).status == 'success'
     points = client.get(f'{A}/courses/{cid}/notebook').json()['points']
     assert points[109] == {**third_nf, 'evidence_count': 1}
     assert [p['name'] for p in points] == [p['name'] for p in original]

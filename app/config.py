@@ -6,13 +6,16 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / '.env')
 DATABASE_URL = os.getenv('DATABASE_URL', 'postgresql+psycopg2:///study_assistant')
-MODEL = os.getenv('DEEPSEEK_MODEL', 'deepseek-flash')
-BASE_URL = os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com').rstrip('/')
-API_KEY = os.getenv('DEEPSEEK_API_KEY', '')
+MODEL = 'gpt-6.2-astra'
+BASE_URL = 'https://api.openai.com/v1'
+API_KEY = os.getenv('OPENAI_API_KEY', '').strip()
 AI_MODE = os.getenv('AI_MODE', 'auto')
-if AI_MODE not in ('auto', 'mock', 'deepseek'):
-    raise RuntimeError('AI_MODE must be auto, mock, or deepseek')
-MODE = 'deepseek' if AI_MODE == 'deepseek' or (AI_MODE == 'auto' and API_KEY) else 'mock'
+# Existing installs used this value to explicitly request online generation.
+if AI_MODE == 'deepseek':
+    AI_MODE = 'openai'
+if AI_MODE not in ('auto', 'mock', 'openai'):
+    raise RuntimeError('AI_MODE must be auto, mock, or openai')
+MODE = 'openai' if AI_MODE == 'openai' or (AI_MODE == 'auto' and API_KEY) else 'mock'
 AI_TIMEOUT = float(os.getenv('AI_TIMEOUT', '35'))
 AI_MAX_TOKENS = int(os.getenv('AI_MAX_TOKENS', '4096'))
 GENERATION_LEASE = max(300, int(AI_TIMEOUT * 6 + 30))

@@ -2,15 +2,15 @@
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from app import ai_status, config
+from app import model_catalog, config
 from app.main import app
 
 
 def transport(monkeypatch, handler):
     real = httpx.Client
-    monkeypatch.setattr(config, 'MODE', 'deepseek')
+    monkeypatch.setattr(config, 'MODE', 'openai')
     monkeypatch.setattr(config, 'API_KEY', 'status-test-secret')
-    monkeypatch.setattr(ai_status.httpx, 'Client', lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(model_catalog.httpx, 'Client', lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
 
 
 def test_ai_diagnostics_require_login():
@@ -21,7 +21,7 @@ def test_ai_diagnostics_require_login():
 
 
 def test_ai_configuration_is_not_claimed_connected(client, monkeypatch):
-    monkeypatch.setattr(config, 'MODE', 'deepseek')
+    monkeypatch.setattr(config, 'MODE', 'openai')
     monkeypatch.setattr(config, 'API_KEY', 'status-test-secret')
     r = client.get('/api/v1/ai/status')
     assert r.json()['status'] == 'not_checked'
@@ -30,7 +30,7 @@ def test_ai_configuration_is_not_claimed_connected(client, monkeypatch):
 
 
 def test_mock_connection_check_never_calls_provider(client, monkeypatch):
-    monkeypatch.setattr(ai_status.httpx, 'Client', lambda **kw: pytest.fail('Mock must not contact a provider'))
+    monkeypatch.setattr(model_catalog.httpx, 'Client', lambda **kw: pytest.fail('Mock must not contact a provider'))
     assert client.post('/api/v1/ai/check').json()['status'] == 'demo'
 
 

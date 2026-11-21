@@ -1,5 +1,4 @@
-"""Account-scoped answer styles and model defaults shared by API and workers."""
-from . import config
+"""Account-scoped answer styles for course questions."""
 
 
 ANSWER_STYLES = {
@@ -24,10 +23,6 @@ ANSWER_STYLES = {
         'prompt': '考前复习：按核心结论、适用条件、易混点整理；需要时使用紧凑对比表，不预测教师未提供的考点或考试范围。',
     },
 }
-
-
-def effective_model(user=None):
-    return getattr(user, 'ai_model', None) or config.MODEL
 
 
 def answer_prompt(user):

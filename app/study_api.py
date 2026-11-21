@@ -14,6 +14,7 @@ from .security import current_user
 from .course_defaults import DEFAULT_COURSE_NAME
 from .courses import add_preset_points, own_course
 from .history import valid_tags
+from .model_catalog import effective_model
 from .schemas import Input, Attempt, SearchArgs
 from .models import (User, Course, Conversation, Message, Material, MaterialChunk, StudyTask, KnowledgePoint,
     KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, AssessmentQuestion, AssessmentAttempt, now)
@@ -24,10 +25,8 @@ class CourseInput(Input):
     name: str=Field(min_length=1,max_length=160)
     description: str=Field(default='',max_length=3000)
 
-class MemoryInput(SearchArgs):
+class QuizInput(SearchArgs):
     request_id: str=Field(min_length=8,max_length=80)
-
-class QuizInput(MemoryInput):
     basis: Literal['history','materials']='history'
     count: int=Field(default=5,ge=1,le=10)
     difficulty: Literal['基础','适中','进阶']='适中'
@@ -38,10 +37,12 @@ class RecommendedQuizInput(Input):
     difficulty: Literal['基础','适中','进阶']='适中'
     topic_key: Optional[str]=Field(default=None,min_length=1,max_length=160)
 
-class PointEdit(Input):
+class PointInput(Input):
     name: str=Field(min_length=1,max_length=100)
     chapter: str=Field(min_length=1,max_length=100)
     description: str=Field(min_length=1,max_length=3000)
+
+class PointEdit(PointInput):
     merge_into: Optional[int]=Field(default=None,gt=0)
 
 
@@ -201,16 +202,18 @@ def get_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
 def retry_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     own_task(db,user,tid)
     t=db.scalar(select(StudyTask).where(StudyTask.id==tid).with_for_update().execution_options(populate_existing=True))
+    if t.kind=='memory':raise HTTPException(410,study.RETIRED_MEMORY)
     if t.status=='running' and t.updated_at>now()-timedelta(seconds=study.LEASE):
         raise HTTPException(409,'任务仍在处理，请稍后刷新')
     if t.status=='success':return task_data(t)
     if t.mode!=config.MODE:
         t.mode=config.MODE;t.result={};t.progress=0
+        t.parameters = {**(t.parameters or {}), 'ai_model': effective_model(user.ai_model)}
     t.status,t.token,t.error,t.updated_at='pending',None,None,now();db.commit()
     return task_data(t)
 
 
-def make_history_job(db,user,cid,body,kind):
+def make_quiz_job(db,user,cid,body):
     own_course(db,user,cid)
     valid_tags(db,cid,body.knowledge_point_ids)
     if body.start_time and body.end_time and body.start_time>=body.end_time:
@@ -224,16 +227,17 @@ def make_history_job(db,user,cid,body,kind):
     if cutoff is None:
         cutoff=db.scalar(select(func.max(Message.id)).join(Conversation).where(Conversation.course_id==cid,Message.status=='success')) or 0
     params['cutoff_id']=cutoff
-    task=study.create_task(db,cid,kind,body.request_id,params);db.commit()
+    task=study.create_task(db,cid,'quiz',body.request_id,params);db.commit()
     return task_data(task)
 
-@router.post('/courses/{cid}/memory',status_code=202)
-def organize_memory(cid:int,body:MemoryInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
-    return make_history_job(db,user,cid,body,'memory')
+@router.post('/courses/{cid}/memory',deprecated=True)
+def organize_memory(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    own_course(db,user,cid)
+    raise HTTPException(410,study.RETIRED_MEMORY)
 
 @router.post('/courses/{cid}/assessments',status_code=202)
 def create_assessment(cid:int,body:QuizInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
-    return make_history_job(db,user,cid,body,'quiz')
+    return make_quiz_job(db,user,cid,body)
 
 @router.get('/courses/{cid}/recommendations')
 def recommendations(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
@@ -266,7 +270,23 @@ def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
     return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,catalog_number=p.catalog_number,manually_edited=p.manually_edited,
                     evidence_count=sum(e.knowledge_point_id==p.id for e in evidence)) for p in points],
         keywords=[dict(name=k,knowledge_point_ids=sorted(v)) for k,v in keywords.items()],
-        tasks=[task_data(t) for t in db.scalars(select(StudyTask).where(StudyTask.course_id==cid,StudyTask.kind!='quiz').order_by(StudyTask.id.desc()).limit(40))])
+        tasks=[task_data(t) for t in db.scalars(select(StudyTask).where(StudyTask.course_id==cid,StudyTask.kind=='material').order_by(StudyTask.id.desc()).limit(40))])
+
+@router.post('/courses/{cid}/knowledge-points',status_code=201)
+def add_point(cid:int,body:PointInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    course=db.scalar(select(Course).where(Course.id==cid,Course.user_id==user.id).with_for_update())
+    if not course:
+        raise HTTPException(404,'课程不存在')
+    points=db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id==cid)).all()
+    if any(p.catalog_number is not None for p in points):
+        raise HTTPException(409,'预置知识点由课程清单维护')
+    for point in points:
+        if body.name.casefold() in {name.casefold() for name in [point.name,*point.aliases]}:
+            raise HTTPException(409,'已有知识点使用该名称或别名：'+point.name)
+    point=KnowledgePoint(course_id=cid,**body.model_dump(),aliases=[],manually_edited=True)
+    db.add(point)
+    db.commit()
+    return dict(id=point.id,name=point.name)
 
 @router.get('/knowledge-points/{pid}/sources')
 def point_sources(pid:int,page:int=Query(1,ge=1),user:User=Depends(current_user),db:DBSession=Depends(get_db)):

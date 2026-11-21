@@ -29,7 +29,7 @@
 | POST `/questions/{id}/attempts` | `submitted_answer,request_id`，重复请求不重复保存；不同作答应使用新请求编号 |
 | GET `/questions/{id}/attempts` | 当前用户历次作答，按时间、编号倒序 |
 
-`keyword` 按正文/题干字面子串匹配，不把 `%`、`_` 当通配符。时间必须包含时区，如 `2026-11-02T00:00:00+08:00`，结束时间不包含。查询参数应由 URL 编码工具生成，避免 `+` 被当空格。
+`keyword` 按正文/题干字面子串匹配，不把 `%`、`_` 当通配符。时间必须包含时区，如 `2026-11-02T00:00:00+08:00`，历史检索包含起止两个时刻，允许起止相同。学习记忆页面按北京时间选择到分钟，结束分钟内的记录均计入。查询参数应由 URL 编码工具生成，避免 `+` 被当空格。
 
 ## A 复杂业务与 AI
 
@@ -48,7 +48,7 @@
 
 消息新增 `diagram=null` 或 `{kind:"chen_er",title,svg_url,download_url}`。在线绘图回答通过可选 `AIAnswer.diagram` 返回受限结构，校验后存入既有 `tool_trace` 的 `chen_diagram` 项，服务器绘制安全 SVG，浏览器可转换为 PNG；原文字回答及来源保留。支持2至4个普通实体、简单属性和二元联系；明确画图请求缺少有效结构时至多修正一次。详见 [陈氏图绘制](CHEN-DIAGRAMS.md)。
 
-注册、登录和 `/me` 响应含 `ai_model`（账号选择或服务端默认）。偏好与模型的保存互不覆盖；模型选择只作用于当前账号。新建资料整理、历史整理和考察任务把模型编号保存到 `parameters.ai_model`，处理及重试沿用该快照；旧任务缺少快照时采用服务端默认。任务响应含 `ai_model`，本地预置文字入库任务为 null。
+注册、登录和 `/me` 返回账号所选模型。未选择或保留旧服务商偏好的账号使用默认模型 `gpt-6.2-astra`。模型与回答风格按账号保存。新建资料整理和考察任务在 `parameters.ai_model` 记录模型编号，跨服务商重试时更新任务模式与模型编号。已完成的历史任务保留创建时的记录。任务响应含 `ai_model`，本地预置文字入库任务为 null。
 
 导入预览有效期 15 分钟，绑定用户，保存在 `.runtime/previews`；到期需重新上传。重复确认先查已入库记录，即使预览过期也返回原题库。单机文件预览适用于本地演示，多实例部署需共享存储。
 
@@ -71,7 +71,7 @@ JSON 顶层为题目数组；CSV 一行一题，必须有表头。支持 UTF-8 �
 
 `search_history(start_time?,end_time?,keyword?,knowledge_point_ids?,limit=20)`，`limit` 为 1～20 的整数。额外参数拒绝，最多两次工具调用；不允许 AI 传入 user_id、course_id、SQL。
 
-DeepSeek 最终回答须为 JSON：`content,knowledge_point_ids,reference_ids,material_reference_ids`。Markdown 放在 content 字符串内；历史助手消息也以同一 JSON 协议传递。无法解析时至多执行一次格式恢复，再按同样的模式和引用规则验证，仍不合规则失败。无效课程标签过滤；历史引用必须来自本轮工具实际返回且发给模型的消息集合，课件引用必须来自本轮实际发送的片段，再核验当前权限与记录存在性。不保存虚构引用。未找到记录明确显示，含糊条件先澄清。
+模型最终回答须为 JSON：`content,knowledge_point_ids,reference_ids,material_reference_ids`。Markdown 放在 content 字符串内；历史助手消息也以同一 JSON 协议传递。无法解析时至多执行一次格式恢复，再按同样的模式和引用规则验证，仍不合规则失败。无效课程标签过滤；历史引用必须来自本轮工具实际返回且发给模型的消息集合，课件引用必须来自本轮实际发送的片段，再核验当前权限与记录存在性。不保存虚构引用。未找到记录明确显示，含糊条件先澄清。
 
 课程名称、知识目录和资料属于用户数据，放在用户上下文而非系统指令中；总上下文有字符预算，完整保留本次问题。可重试的传输/服务端错误有上限与退避，401/402/403/404/429 等显示脱敏的具体原因。`/ai/status` 的已配置状态不代表连接可用；`/ai/check` 验证鉴权和模型目录，不代表回答质量通过，也不会返回密钥。
 
@@ -101,7 +101,8 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 | GET /materials/{id}/original | 当前用户私有原附件下载；inline=true 仅让 PDF 内联打开，支持 Range；其他格式下载 |
 | GET /study-tasks/{id} | pending/running/success/failed、progress、error、覆盖来源、处理模式（含local文字收录） |
 | POST /study-tasks/{id}/retry | 失败或租约过期可重试；已完成返回原任务，活跃任务409 |
-| POST /courses/{id}/memory | request_id、start_time?、end_time?、knowledge_point_ids?；创建历史整理任务 |
+| POST /courses/{id}/knowledge-points | 普通课程手动添加，填写 name、chapter、description。重名、已有别名或预置目录返回 409 |
+| POST /courses/{id}/memory | 已停用，返回 410 |
 | GET /courses/{id}/notebook | 知识点、持久化关键词、最近40个整理任务及覆盖范围 |
 | GET /knowledge-points/{id}/sources | 分页来源，含原文快照与消息/课件定位 |
 | PATCH /knowledge-points/{id} | name、chapter、description、merge_into?；人工修正或合并同课程知识点 |
@@ -132,6 +133,6 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 
 历史任务在创建时固定消息 ID 截止点，跨当前课程的会话读取成功消息。最多1000条、20万字符，超出须缩小范围；长消息分段并记录范围。考察最终提示最多选用2.4万字符，响应的 selected_sources/available_source_count 明确显示实际范围，不能声称覆盖整门课程。
 
-消息保存成功后自动排队整理本轮问答；“考考我”等明确意图会创建同一考察服务的任务，回答的 assessment_task_id 提供打开入口。命令消息本身不作为知识自动整理。课件检索仅在当前课程候选片段中按字面相关度排序，最多选4段，不是向量检索；message.material_references 返回实际验证过的引用。
+消息可以关联已有课程知识点。“考考我”等明确意图会创建同一考察服务的任务，回答的 assessment_task_id 提供打开入口。命令消息本身不作为知识自动整理。课件检索仅在当前课程候选片段中按字面相关度排序，最多选4段，不是向量检索；message.material_references 返回实际验证过的引用。
 
 AI生成题与上传题分表保存；单选、判断可按校验后的答案判定，简答保存为未评分并显示参考要点。模拟考察始终未评分。既有导入题库及作答的原约定继续有效。

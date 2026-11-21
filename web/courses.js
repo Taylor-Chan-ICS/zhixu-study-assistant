@@ -155,20 +155,17 @@ async function renderNotebook(){
   const counter=$('.course-card>.small');if(counter)counter.textContent=state.points.length+' 个知识点';
   const preset=n.points.some(p=>p.catalog_number!=null);
   const title=preset?'课程知识点':'知识整理';
-  const intro=preset?'展开章节，按小节浏览课程知识点。':'课件与讨论自动沉淀，原始依据随时可回看。';
-  const manualTask=n.tasks.find(t=>t.kind==='memory'&&!t.parameters?.message_ids);
-  const taskFeedback=manualTask&&['pending','running','failed'].includes(manualTask.status)?taskStatus(manualTask):'';
-  const action=preset?'':`<div class="row wrap"><button class="btn" data-action="organize-memory">整理课程历史 ↗</button>${taskFeedback}</div>`;
+  const intro=preset?'展开章节，按小节浏览课程知识点。':'按章节浏览课件提取和手动添加的知识点。';
+  const action=preset?'':'<button class="btn" data-action="point-add">添加知识点</button>';
   const previous=$('#knowledge-list');
   const openChapters=new Set(previous?Array.from(previous.querySelectorAll('details[open]'),el=>el.dataset.chapter):[]);
   const filter=n.keywords.find(k=>k.name===previous?.dataset.keyword);
   const visible=filter?n.points.filter(p=>filter.knowledge_point_ids.includes(p.id)):n.points;
-  const keywords=preset&&!n.keywords.length?'':`<section class="panel study-card"><h3>关键词</h3><div class="keyword-list">${n.keywords.map(k=>`<button class="tag" data-action="keyword" aria-pressed="${filter?.name===k.name}" data-word="${esc(k.name)}">${esc(k.name)}</button>`).join('')||'<p class="small muted">上传课件或完成聊天整理后，关键词会保存在这里。</p>'}</div></section>`;
+  const keywords=!n.keywords.length?'':`<section class="panel study-card"><h3>关键词</h3><div class="keyword-list">${n.keywords.map(k=>`<button class="tag" data-action="keyword" aria-pressed="${filter?.name===k.name}" data-word="${esc(k.name)}">${esc(k.name)}</button>`).join('')}</div></section>`;
   $('#workspace').innerHTML=heading('03',title,intro,action)+keywords+`<div id="knowledge-list" data-keyword="${esc(filter?.name)}">${notebookPoints(visible,openChapters)}</div>`;
   if(n.tasks.some(t=>['pending','running'].includes(t.status)))pollStudy(renderNotebook);
 }
-function notebookPoints(points,openChapters=new Set(),expandAll=false){
-  if(!points.length)return '<div class="panel empty">暂未整理出知识点。上传课件、开始聊天，或整理已有历史。</div>';
+function knowledgeChapters(points){
   const chapters=new Map();
   for(const p of points){
     const chapter=p.chapter||'未分章';
@@ -180,8 +177,12 @@ function notebookPoints(points,openChapters=new Set(),expandAll=false){
     group.sections.get(section).push(p);
     group.count++;
   }
+  return chapters;
+}
+function notebookPoints(points,openChapters=new Set(),expandAll=false){
+  if(!points.length)return '<div class="panel empty">暂无知识点。可以上传课件整理，也可以手动添加。</div>';
   let html='',previousPart='';
-  for(const [chapter,{part,sections,count}] of chapters){
+  for(const [chapter,{part,sections,count}] of knowledgeChapters(points)){
     if(part&&part!==previousPart)html+=`<h2 class="knowledge-part">${esc(part)}</h2>`;
     previousPart=part;
     let branches='';
@@ -197,8 +198,8 @@ function notebookLeaf(p){
   const preset=p.catalog_number!=null;
   const number=preset?`<span class="knowledge-number">${String(p.catalog_number).padStart(3,'0')}</span>`:'';
   const note=!preset&&p.description?`<p class="message-content">${esc(p.description)}</p>`:'';
-  const edited=p.manually_edited?' <small class="muted">已人工修正</small>':'';
-  const evidence=!preset||p.evidence_count?`<button class="btn quiet" data-action="point-sources" data-id="${p.id}">${preset?'关联依据':'查看来源'} ${p.evidence_count||0}</button>`:'';
+  const edited=p.manually_edited?' <small class="muted">人工维护</small>':'';
+  const evidence=p.evidence_count?`<button class="btn quiet" data-action="point-sources" data-id="${p.id}">${preset?'关联依据':'查看来源'} ${p.evidence_count||0}</button>`:'';
   const edit=preset?'':`<button class="btn quiet" data-action="point-edit" data-id="${p.id}">修正 / 合并</button>`;
   return `<li class="knowledge-leaf"><div>${number}${esc(p.name)}${edited}</div>${note}${evidence}${edit}</li>`;
 }
@@ -223,7 +224,17 @@ document.addEventListener('submit',async e=>{
     if(f.id==='course-form'){const data=Object.fromEntries(new FormData(f));const c=f.dataset.rename==='yes'?await api('/courses/'+state.course.id,{method:'PATCH',body:JSON.stringify(data)}):await post('/courses',data);state.courses=await api('/courses');$('#modal').close();await switchCourse(c.id);}
     if(f.id==='material-form'){const attachmentOnly=f.elements.attachment_only.value==='true',file=f.elements.file.files[0];if(!file)throw new Error('请选择要上传的文件');if(file.size>materialUploadLimit(attachmentOnly))throw new Error(`文件超过${attachmentOnly?'附件':'自动整理'}大小限制（${materialUploadLimit(attachmentOnly)/1024/1024} MB）`);const data=new FormData(f);data.set('attachment_only',String(attachmentOnly));const saved=await api(`/courses/${state.course.id}/materials`,{method:'POST',body:data});if(!sameView(scope))return;f.reset();updateMaterialUploadMode(f);await loadMaterials();if(sameView(scope))toast((saved.attachment_only??saved.task?.parameters?.attachment_only??attachmentOnly)?'原始附件已保存，尚未进行文字解析':saved.task?.status==='success'?'课件已保存，可查看已有整理结果':'原始课件已保存，正在后台解析与整理');}
     if(f.id==='quiz-form'){const p=filterParams(f),payload={basis:p.get('basis'),count:Number(p.get('count')),difficulty:p.get('difficulty'),knowledge_point_ids:p.getAll('knowledge_point_ids').map(Number)};if(p.get('start_time'))payload.start_time=p.get('start_time');if(p.get('end_time'))payload.end_time=p.get('end_time');const signature=JSON.stringify(payload);if(f.dataset.signature!==signature){f.dataset.requestId=crypto.randomUUID();f.dataset.signature=signature;}const t=await post(`/courses/${state.course.id}/assessments`,{...payload,request_id:f.dataset.requestId});if(!sameView(scope))return;await openAssessment(t.id);}
-    if(f.id==='point-form'){const data=Object.fromEntries(new FormData(f));data.merge_into=Number(data.merge_into)||null;await api('/knowledge-points/'+f.dataset.id,{method:'PATCH',body:JSON.stringify(data)});if(!sameView(scope))return;$('#modal').close();await renderNotebook();}
+    if(f.id==='point-form'){
+      const data=Object.fromEntries(new FormData(f));
+      if(f.dataset.id){
+        data.merge_into=Number(data.merge_into)||null;
+        await api('/knowledge-points/'+f.dataset.id,{method:'PATCH',body:JSON.stringify(data)});
+      }else{
+        await post(`/courses/${state.course.id}/knowledge-points`,data);
+      }
+      if(!sameView(scope))return;
+      $('#modal').close();await renderNotebook();
+    }
     if(f.id==='assessment-answer'){const taskId=state.assessment.task.id,index=state.quizIndex;const answer=new FormData(f).get('answer').trim();if(!answer)throw new Error('请先填写答案');if(f.dataset.answer!==answer){f.dataset.requestId=crypto.randomUUID();f.dataset.answer=answer;}await post(`/assessment-questions/${f.dataset.id}/attempts`,{submitted_answer:answer,request_id:f.dataset.requestId});if(!sameView(scope))return;await openAssessment(taskId,index);}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
@@ -236,7 +247,6 @@ document.addEventListener('click',async e=>{
     if(a==='recommendation-evidence')await openAssessment(Number(b.dataset.id),0,Number(b.dataset.questionId));
     if(a==='material-detail'||a==='material-page')await materialDetail(Number(b.dataset.id),Number(b.dataset.page)||1);
     if(a==='retry-task'){b.disabled=true;await post(`/study-tasks/${b.dataset.id}/retry`);if(!sameView(scope))return;if(state.view==='assessment')await openAssessment(state.assessment.task.id);else await renderStudyView(state.view);}
-    if(a==='organize-memory'){b.disabled=true;await post(`/courses/${state.course.id}/memory`,{request_id:crypto.randomUUID()});if(!sameView(scope))return;await renderNotebook();}
     if(a==='point-sources'||a==='source-page')await pointSources(Number(b.dataset.id),Number(b.dataset.page)||1);
     if(a==='keyword'){
       const list=$('#knowledge-list'),word=b.dataset.word;
@@ -246,7 +256,15 @@ document.addEventListener('click',async e=>{
       list.innerHTML=notebookPoints(visible,new Set(),Boolean(filter));
       for(const btn of b.parentElement.querySelectorAll('[data-word]'))btn.setAttribute('aria-pressed',String(btn.dataset.word===filter?.name));
     }
-    if(a==='point-edit'){const p=state.notebook.points.find(x=>x.id===Number(b.dataset.id));modal('修正知识点',`<form id="point-form" data-id="${p.id}"><label>名称<input name="name" value="${esc(p.name)}" maxlength="100" required></label><label>分组<input name="chapter" value="${esc(p.chapter)}" maxlength="100" required></label><label>说明<textarea name="description" maxlength="3000" required>${esc(p.description)}</textarea></label><label>合并到已有知识点（可选）<select name="merge_into"><option value="">不合并</option>${state.notebook.points.filter(x=>x.id!==p.id).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label><p class="small muted">人工修正会保留；合并会将标签与来源转到目标知识点。</p><button class="btn" type="submit">保存修正</button></form>`);}
+    if(a==='point-add'||a==='point-edit'){
+      const p=a==='point-edit'?state.notebook.points.find(x=>x.id===Number(b.dataset.id)):null;
+      const merge=p?`<label>合并到已有知识点（可选）<select name="merge_into"><option value="">不合并</option>${state.notebook.points.filter(x=>x.id!==p.id).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label>`:'';
+      modal(p?'修正知识点':'添加知识点',`<form id="point-form" data-id="${p?.id||''}">
+        <label>名称<input name="name" value="${esc(p?.name)}" maxlength="100" required></label>
+        <label>章节<input name="chapter" value="${esc(p?.chapter)}" maxlength="100" required></label>
+        <label>说明<textarea name="description" maxlength="3000" required>${esc(p?.description)}</textarea></label>
+        ${merge}<button class="btn" type="submit">${p?'保存修正':'添加知识点'}</button></form>`);
+    }
     if(a==='open-assessment')await openAssessment(Number(b.dataset.id));
     if(a==='quiz-prev'||a==='quiz-next')await openAssessment(state.assessment.task.id,state.quizIndex+(a==='quiz-prev'?-1:1));
     if(a==='study-page'){state.page=Number(b.dataset.page);if(state.view==='materials')await loadMaterials();else await loadAssessments();}
