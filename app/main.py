@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import uuid
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional, List
 from urllib.parse import urlparse
@@ -19,7 +20,7 @@ from .study_api import router as study_router
 from .ai_status import router as ai_status_router
 from .db import get_db
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
-                     MessageReference, QuestionBank, Question, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, now)
+                     MessageReference, Question, QuestionBank, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, ChatAttachment, now)
 from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_excerpt, history_excerpt_pattern, history_keyword_plan, history_query, valid_tags
@@ -113,16 +114,23 @@ def page_result(db, query, serializer, page, size):
     rows = db.scalars(query.offset((page - 1) * size).limit(size)).all()
     return {'items': [serializer(r) for r in rows], 'total': total, 'page': page, 'page_size': size}
 
+def attachment_data(a):
+    return dict(id=a.id, filename=a.filename, size=a.size, checksum=a.checksum,
+                download_url=API + '/chat-attachments/' + str(a.id) + '/file',
+                created_at=a.created_at)
+
 def message_data(db, m):
     tags = db.scalars(select(KnowledgePoint).join(MessageKnowledgePoint).where(MessageKnowledgePoint.message_id == m.id)).all()
     refs = db.scalars(select(MessageReference.source_message_id).where(MessageReference.answer_message_id == m.id)).all()
+    attachments = db.scalars(select(ChatAttachment).where(ChatAttachment.message_id == m.id).order_by(ChatAttachment.id)).all()
     retry_after = max(0, int((m.updated_at + timedelta(seconds=config.GENERATION_LEASE) - now()).total_seconds()) + 1) if m.status == 'pending' else 0
     material_refs = [r for t in (m.tool_trace or []) if t.get('tool') == 'course_materials' for r in t.get('records', [])]
     assessment = next((t['task_id'] for t in (m.tool_trace or []) if t.get('tool') == 'assessment'), None)
     recommendation = next((t.get('recommendation') for t in (m.tool_trace or []) if t.get('tool') == 'learning_recommendation'), None)
     return dict(material_references=material_refs, assessment_task_id=assessment, recommendation=recommendation, diagram=chen.diagram_descriptor(m), id=m.id, conversation_id=m.conversation_id, role=m.role, content=m.content, status=m.status, retry_after_seconds=retry_after,
                 reply_to_id=m.reply_to_id, created_at=m.created_at, error=m.error, mode=m.mode,
-                knowledge_points=[dict(id=p.id, name=p.name) for p in tags], reference_ids=list(refs), tool_trace=m.tool_trace or [])
+                knowledge_points=[dict(id=p.id, name=p.name) for p in tags], reference_ids=list(refs),
+                attachments=[attachment_data(a) for a in attachments], tool_trace=m.tool_trace or [])
 
 def bank_data(db, b):
     return dict(id=b.id, name=b.name, course_id=b.course_id, source_filename=b.source_filename, created_at=b.created_at,
@@ -385,6 +393,27 @@ def do_generate(db, user, c, q):
             logging.getLogger(__name__).error('Generation failed: %s', type(e).__name__)
     return generation_result(db, q)
 
+def staged_attachments(db, cid, attachment_ids):
+    """Validate reference files before any message row is created, so a rejected
+    request never leaves a pending message that blocks the conversation."""
+    if not attachment_ids:
+        return []
+    ordered = list(dict.fromkeys(attachment_ids))
+    rows = db.scalars(select(ChatAttachment).where(ChatAttachment.id.in_(ordered))).all()
+    found = {a.id: a for a in rows}
+    if any(i not in found for i in ordered):
+        raise HTTPException(404, '附件不存在或已失效，请重新选择后上传')
+    for i in ordered:
+        a = found[i]
+        if a.conversation_id != cid or a.message_id is not None:
+            raise HTTPException(422, '附件不属于当前会话或已被使用，请重新选择')
+    return [found[i] for i in ordered]
+
+def link_attachments(db, q, staged):
+    for a in staged:
+        a.message_id = q.id
+    db.commit()
+
 @app.post(API + '/conversations/{cid}/messages')
 def send_message(cid: int, body: SendMessage, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     c = own_conv(db, user, cid, lock=True)
@@ -396,11 +425,65 @@ def send_message(cid: int, body: SendMessage, user: User = Depends(current_user)
         return generation_result(db, old)
     if db.scalar(select(Message.id).where(Message.conversation_id == cid, Message.status == 'pending')):
         raise HTTPException(409, '此会话仍有正在生成的回答，请先等待或重试原问题')
+    staged = staged_attachments(db, cid, body.attachment_ids)
     q = Message(conversation_id=cid, role='user', content=body.content, status='pending', request_id=body.request_id,
                 generation_token=uuid.uuid4().hex, mode=config.MODE)
     db.add(q)
     db.commit()
+    link_attachments(db, q, staged)
     return do_generate(db, user, c, q)
+
+@app.post(API + '/conversations/{cid}/attachments', status_code=201)
+async def upload_chat_attachment(cid: int, file: UploadFile = File(...),
+                                 user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    own_conv(db, user, cid)
+    filename = Path((file.filename or '').replace('\\', '/')).name
+    if not material_attachments.valid_chat_filename(filename):
+        await file.close()
+        raise HTTPException(422, '仅支持可提取文字的 PDF、PPTX、DOCX、TXT、Markdown，文件名最长255字符')
+    staged = db.scalars(select(ChatAttachment).where(
+        ChatAttachment.conversation_id == cid, ChatAttachment.message_id.is_(None)).order_by(ChatAttachment.id)).all()
+    if len(staged) >= material_attachments.MAX_CHAT_ATTACHMENTS:
+        await file.close()
+        raise HTTPException(422, f'每条消息最多上传 {material_attachments.MAX_CHAT_ATTACHMENTS} 个附件')
+    key = 'chat-' + uuid.uuid4().hex
+    path = material_attachments.chat_managed_path(key)
+    checksum, size = await material_attachments.save_upload(file, path, config.MAX_UPLOAD_BYTES)
+    a = ChatAttachment(conversation_id=cid, message_id=None, filename=filename,
+                       storage_key=key, checksum=checksum, size=size)
+    db.add(a)
+    db.commit()
+    db.refresh(a)
+    return attachment_data(a)
+
+@app.delete(API + '/conversations/{cid}/attachments/{aid}', status_code=204)
+def delete_chat_attachment(cid: int, aid: int, user: User = Depends(current_user),
+                           db: DBSession = Depends(get_db)):
+    own_conv(db, user, cid)
+    a = db.get(ChatAttachment, aid)
+    if not a or a.conversation_id != cid:
+        raise HTTPException(404, '附件不存在')
+    if a.message_id is not None:
+        raise HTTPException(422, '已发送的附件不能移除')
+    material_attachments.chat_managed_path(a.storage_key).unlink(missing_ok=True)
+    db.delete(a)
+    db.commit()
+    return Response(status_code=204)
+
+@app.get(API + '/chat-attachments/{aid}/file')
+def download_chat_attachment(aid: int, user: User = Depends(current_user),
+                             db: DBSession = Depends(get_db)):
+    a = db.get(ChatAttachment, aid)
+    if not a:
+        raise HTTPException(404, '附件不存在')
+    # Ownership check: raises unless the attachment's conversation belongs to the user.
+    own_conv(db, user, a.conversation_id)
+    full = material_attachments.chat_managed_path(a.storage_key)
+    if not full.is_file():
+        raise HTTPException(404, '附件文件已丢失')
+    ext = Path(a.filename).suffix.lower()
+    return FileResponse(full, filename=a.filename,
+                        media_type=material_attachments.MIME_TYPES.get(ext))
 
 @app.post(API + '/messages/{mid}/retry')
 def retry_message(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):

@@ -197,3 +197,20 @@ class AssessmentAttempt(Base):
     request_id = Column(String(80), nullable=False)
     answered_at = Column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (UniqueConstraint('question_id', 'request_id'),)
+
+
+class ChatAttachment(Base):
+    """Files uploaded with a chat question; kept separate from course materials."""
+    __tablename__ = 'chat_attachments'
+    id = Column(Integer, primary_key=True)
+    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'),
+                             nullable=False, index=True)
+    # Nullable while staged, filled once the message is persisted.
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'),
+                        nullable=True, index=True)
+    filename = Column(String(255), nullable=False)
+    storage_key = Column(String(80), nullable=False, unique=True)
+    checksum = Column(String(64), nullable=False)
+    size = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (CheckConstraint('size > 0', name='ck_chat_attachment_size'),)
