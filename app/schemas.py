@@ -54,6 +54,7 @@ class NewConversation(Input):
 class SendMessage(Input):
     content: str = Field(min_length=1, max_length=12000)
     request_id: str = Field(min_length=8, max_length=80)
+    attachment_ids: List[int] = Field(default_factory=list, max_length=5)
 
 class Tags(Input):
     knowledge_point_ids: List[int] = Field(max_length=40)

@@ -46,6 +46,32 @@ def managed_path(storage_key):
     return path
 
 
+# Chat attachments live in their own directory and are kept apart from course materials.
+CHAT_FILES = config.RUNTIME / 'chat_attachments'
+CHAT_FILES.mkdir(exist_ok=True)
+# Only text-extractable references can feed the AI; legacy .doc/.ppt are excluded.
+CHAT_EXTENSIONS = {'.pdf', '.pptx', '.docx', '.txt', '.md'}
+MAX_CHAT_ATTACHMENTS = 5
+
+
+def chat_managed_path(storage_key):
+    """Resolve a chat attachment strictly inside the chat attachment directory."""
+    if not isinstance(storage_key, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,119}', storage_key):
+        raise ValueError('附件缓存标识不正确')
+    root = CHAT_FILES.resolve()
+    path = (root / storage_key).resolve()
+    if path.parent != root:
+        raise ValueError('附件缓存路径不正确')
+    return path
+
+
+def valid_chat_filename(filename):
+    return (isinstance(filename, str) and 0 < len(filename) <= 255
+            and '/' not in filename and '\\' not in filename
+            and not any(ord(char) < 32 for char in filename)
+            and Path(filename).suffix.lower() in CHAT_EXTENSIONS)
+
+
 def attachment_metadata(value):
     if not isinstance(value, dict) or not valid_filename(value.get('filename')):
         raise ValueError('附件文件名不正确')

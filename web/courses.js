@@ -11,7 +11,7 @@ async function switchCourse(id){
   state.course=state.courses.find(c=>c.id===Number(id))||null;
   try{if(state.course)sessionStorage.setItem('study:course:'+state.user.id,String(state.course.id));}catch{}
   document.body?.classList.remove('menu-open');
-  Object.assign(state,{pendingMessage:null,cid:null,anchorId:null,points:[],messages:[],messagePage:1,messageTotal:0,conversations:[],bank:null,question:null,preview:null,draftKey:null,draftText:null,assessment:null,recommendationData:null,page:1});
+  Object.assign(state,{pendingMessage:null,cid:null,anchorId:null,points:[],messages:[],messagePage:1,messageTotal:0,conversations:[],bank:null,question:null,preview:null,draftKey:null,draftText:null,assessment:null,recommendationData:null,page:1,materialTab:'all',materialPage:1,materialItems:[]});
   if(state.course){
     state.courseLibrary=null;
     const scope=viewScope();
@@ -56,6 +56,52 @@ function materialFileSummary(m){
 function materialFileActions(m){
   const f=materialFiles(m);
   return `${f.preview?`<a class="btn secondary" href="${esc(f.preview)}" target="_blank" rel="noopener noreferrer">打开 PDF ↗</a>`:''}${f.download?`<a class="btn secondary" href="${esc(f.download)}" download>下载原始附件 ↓</a>`:''}${f.text?`<a class="btn quiet" href="${esc(f.text)}" download>下载文字提取版 ↓</a>`:''}${!f.download?`<span class="small muted">${f.original?'原始附件暂不可用':f.text?'原始附件未提供':'暂无下载'}</span>`:''}`;
+}
+const MATERIAL_TABS=[
+  {key:'all',label:'全部'},
+  {key:'slides',label:'课件'},
+  {key:'classwork',label:'课堂练习'},
+  {key:'lab',label:'实验'},
+  {key:'textbook',label:'教材'}
+];
+function materialName(m){return m.display_name||m.original_file?.filename||m.filename||'';}
+function materialCategory(name){
+  const n=String(name);
+  if(n.includes('王珊')&&n.includes('第6版'))return 'textbook';
+  if(n.includes('课堂练习'))return 'classwork';
+  if(n.trim().startsWith('实验')||n.includes('s-c-sc'))return 'lab';
+  if(/第\s*\d+\s*章/.test(n))return 'slides';
+  return 'other';
+}
+function materialTabs(active,counts){
+  return `<div class="sub-tabs" role="tablist" aria-label="课程资料分类">${MATERIAL_TABS.map(t=>`<button role="tab" data-action="material-tab" data-tab="${t.key}" class="${active===t.key?'active':''}" aria-selected="${active===t.key}">${esc(t.label)}<span class="tab-count">${counts[t.key]||0}</span></button>`).join('')}</div>`;
+}
+function materialCard(m){
+  return `<article class="panel study-card material-card"><div class="row between wrap"><h3>${esc(materialName(m))}</h3>${taskStatus(m.task,m.attachment_only)}</div><p class="small muted">${materialFileSummary(m)} · ${fmt(m.created_at)}</p><div class="row wrap material-actions"><button class="btn quiet" data-action="material-detail" data-id="${m.id}">${m.attachment_only?'查看附件详情':'查看文字'}</button>${materialFileActions(m)}</div></article>`;
+}
+async function loadAllMaterials(){
+  const first=await api(`/courses/${state.course.id}/materials?page=1`);
+  const size=first.page_size||20;
+  let items=[...first.items];
+  const pages=Math.max(1,Math.ceil(first.total/size));
+  for(let p=2;p<=pages;p++){
+    const r=await api(`/courses/${state.course.id}/materials?page=${p}`);
+    items=items.concat(r.items);
+  }
+  return items;
+}
+function renderMaterials(){
+  const all=state.materialItems||[];
+  const tab=state.materialTab||'all';
+  const counts={};
+  for(const t of MATERIAL_TABS){counts[t.key]=t.key==='all'?all.length:all.filter(m=>materialCategory(materialName(m))===t.key).length;}
+  const filtered=tab==='all'?all:all.filter(m=>materialCategory(materialName(m))===tab);
+  const size=20,max=Math.max(1,Math.ceil(filtered.length/size));
+  const page=Math.min(state.materialPage||1,max);
+  state.materialPage=page;
+  const slice=filtered.slice((page-1)*size,page*size);
+  const cards=slice.map(materialCard).join('')||'<div class="panel empty">该分类下还没有资料。</div>';
+  $('#materials-list').innerHTML=materialTabs(tab,counts)+cards+(filtered.length>size?pagination(filtered.length,page,size,'material-list-page'):'');
 }
 function materialUploadLimit(attachmentOnly){const limit=Number(state.health?.limits?.[attachmentOnly?'material_attachment_bytes':'material_bytes']);return Number.isFinite(limit)&&limit>0?limit:(attachmentOnly?250:20)*1024*1024;}
 function materialUploadHelp(attachmentOnly){return attachmentOnly?`PDF / PPT / PPTX / DOC / DOCX / TXT / MD · 最大 ${materialUploadLimit(true)/1024/1024} MB，支持扫描件。`:`文本型 PDF / PPTX / DOCX / UTF-8 文本 · 最大 ${materialUploadLimit(false)/1024/1024} MB。扫描件可选择「仅保存附件」。`;}
@@ -151,17 +197,17 @@ async function renderStudyView(view){
   }else if(view==='notebook')await renderNotebook();
   else {
     state.recommendationData=null;
-    $('#workspace').innerHTML=heading('04','考察练习','')+`<div id="practice-recommendations"></div><section class="panel filter-panel"><h2 class="manual-practice-heading">自选练习</h2><form id="quiz-form"><div class="filter-grid"><label>出题依据<select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select></label><label>题型<select name="question_type"><option value="">混合题型</option><option value="single_choice">单选</option><option value="true_false">判断</option><option value="short_answer">简答</option><option value="extended_answer">大题</option></select></label><label>题量<input name="count" type="number" min="1" max="10" value="5" required></label><label>难度<select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><details data-quiz-history><summary>历史范围（可选）</summary><div class="filter-grid"><label>开始时间<input type="datetime-local" name="start"></label><label>结束时间<input type="datetime-local" name="end"></label><label>知识点<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div></details><button class="btn" type="submit">开始考察 ↗</button></form></section><div id="assessment-list"></div>`;
+    $('#workspace').innerHTML=heading('04','题库练习','')+practiceTabs('assessments')+`<div id="practice-recommendations"></div><section class="panel filter-panel"><h2 class="manual-practice-heading">自选练习</h2><form id="quiz-form"><div class="filter-grid"><label>出题依据<select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select></label><label>题型<select name="question_type"><option value="">混合题型</option><option value="single_choice">单选</option><option value="true_false">判断</option><option value="short_answer">简答</option><option value="extended_answer">大题</option></select></label><label>题量<input name="count" type="number" min="1" max="10" value="5" required></label><label>难度<select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><details data-quiz-history><summary>历史范围（可选）</summary><div class="filter-grid"><label>开始时间<input type="datetime-local" name="start"></label><label>结束时间<input type="datetime-local" name="end"></label><label>知识点<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div></details><button class="btn" type="submit">开始考察 ↗</button></form></section><div id="assessment-list"></div>`;
     await Promise.all([loadAssessments(),loadRecommendations()]);
   }
 }
 async function loadMaterials(){
   const scope=viewRequest('materials');
-  const r=await api(`/courses/${state.course.id}/materials?page=${state.page}`);
+  const items=await loadAllMaterials();
   if(!currentRequest(scope)||state.view!=='materials')return;
-  $('#materials-list').innerHTML=r.items.map(m=>`<article class="panel study-card material-card"><div class="row between wrap"><h3>${esc(m.display_name||m.original_file?.filename||m.filename)}</h3>${taskStatus(m.task,m.attachment_only)}</div><p class="small muted">${materialFileSummary(m)} · ${fmt(m.created_at)}</p><div class="row wrap material-actions"><button class="btn quiet" data-action="material-detail" data-id="${m.id}">${m.attachment_only?'查看附件详情':'查看文字'}</button>${materialFileActions(m)}</div></article>`).join('')||'<div class="panel empty">暂无资料</div>';
-  $('#materials-list').innerHTML+=pagination(r.total,state.page,20,'study-page');
-  if(r.items.some(m=>['pending','running'].includes(m.task?.status)))pollStudy(loadMaterials);
+  state.materialItems=items;
+  renderMaterials();
+  if(items.some(m=>['pending','running'].includes(m.task?.status)))pollStudy(loadMaterials);
 }
 async function materialDetail(id,page=1){
   const scope=viewRequest('source-modal');
@@ -306,6 +352,8 @@ document.addEventListener('click',async e=>{
     if(a==='open-assessment')await openAssessment(Number(b.dataset.id),Number(b.dataset.index)||0,Number(b.dataset.questionId)||null);
     if(a==='quiz-prev'||a==='quiz-next')await openAssessment(state.assessment.task.id,state.quizIndex+(a==='quiz-prev'?-1:1));
     if(a==='study-page'){state.page=Number(b.dataset.page);if(state.view==='materials')await loadMaterials();else await loadAssessments();}
+    if(a==='material-tab'){state.materialTab=b.dataset.tab;state.materialPage=1;renderMaterials();}
+    if(a==='material-list-page'){state.materialPage=Number(b.dataset.page);renderMaterials();}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
 document.addEventListener('change',async e=>{if(e.target.name==='attachment_only'&&e.target.closest('#material-form'))updateMaterialUploadMode(e.target.closest('#material-form'));if(e.target.name==='basis'&&e.target.form?.id==='quiz-form')syncQuizBasis(e.target.form);if(e.target.id==='course-select'){try{await switchCourse(Number(e.target.value));}catch(err){toast(err.message);}}});
