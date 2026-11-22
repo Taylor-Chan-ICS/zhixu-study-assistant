@@ -361,7 +361,7 @@ function gradingDetails(attempt){
   return `<p>${Number.isInteger(result.score)?`得分 ${result.score}/100 · `:''}${esc(result.feedback||'')}</p>${result.attachment?`<p class="small muted">附件 ${esc(result.attachment.filename)}</p>`:''}`;
 }
 async function submitPracticeAnswer(form,path,answer){
-  const file=form.elements.attachment?.files[0];
+  const file=form.elements?.attachment?.files[0];
   if(!answer&&!file)throw new Error('请填写答案或添加附件');
   if(file?.size>5*1024*1024)throw new Error('附件不能超过 5 MB');
   if(!form.dataset.requestId||form.dataset.answer!==answer||form.answerAttachment!==file){
@@ -521,3 +521,4 @@ document.addEventListener('input',e=>{
 document.addEventListener('keydown',e=>{if(e.target.id==='chat-input'&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('#chat-form').requestSubmit();}});
 async function initialize(){state.health=await api('/health');state.courses=await api('/courses');let selected;try{selected=Number(sessionStorage.getItem('study:course:'+state.user.id));}catch{}await switchCourse(state.courses.some(c=>c.id===selected)?selected:(state.courses.find(c=>c.name==='数据库系统概论')||state.courses[0])?.id);}
 document.addEventListener('DOMContentLoaded',async()=>{try{state.health=await api('/health');state.user=await api('/me');await initialize();}catch(e){if(state.user)toast(e.message);else renderLogin();}});
+
