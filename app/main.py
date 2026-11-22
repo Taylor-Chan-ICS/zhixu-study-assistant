@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.openapi.utils import get_openapi
 from sqlalchemy import select, func, delete, update, or_, and_, literal, case, union_all
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from . import config, ai, imports, study, material_attachments, chen, grading
@@ -517,16 +518,19 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
                        AssessmentQuestion.question_type, AssessmentQuestion.stem, StudyTask.id.label('task_id')).join(
         StudyTask, StudyTask.id == AssessmentQuestion.task_id).where(StudyTask.course_id == cid, StudyTask.status == 'success')
     questions = union_all(uploaded, generated).subquery()
-    upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct).where(
+    upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct, AnswerAttempt.grading).where(
         AnswerAttempt.question_id == questions.c.id, AnswerAttempt.user_id == user.id,
-        questions.c.source == 'upload').order_by(AnswerAttempt.id.desc()).limit(1).lateral()
-    system_last = select(AssessmentAttempt.id, AssessmentAttempt.is_correct).where(
+        questions.c.source == 'upload').order_by(AnswerAttempt.answered_at.desc(), AnswerAttempt.id.desc()).limit(1).lateral()
+    system_last = select(AssessmentAttempt.id, AssessmentAttempt.is_correct, AssessmentAttempt.grading).where(
         AssessmentAttempt.question_id == questions.c.id, questions.c.source == 'system'
-    ).order_by(AssessmentAttempt.id.desc()).limit(1).lateral()
+    ).order_by(AssessmentAttempt.answered_at.desc(), AssessmentAttempt.id.desc()).limit(1).lateral()
     attempted = func.coalesce(upload_last.c.id, system_last.c.id)
     correct = func.coalesce(upload_last.c.is_correct, system_last.c.is_correct)
-    outcome = case((attempted.is_(None), 'unanswered'), (correct.is_(None), 'ungraded'),
-                   (correct.is_(True), 'correct'), else_='incorrect')
+    score = func.coalesce(upload_last.c.grading['score'], system_last.c.grading['score'])
+    subjective = questions.c.question_type.in_(grading.SUBJECTIVE_TYPES)
+    outcome = case((attempted.is_(None), 'unanswered'),
+                   (subjective & (func.jsonb_typeof(score) == 'number'), 'graded'),
+                   (correct.is_(None), 'ungraded'), (correct.is_(True), 'correct'), else_='incorrect')
     query = select(questions, outcome.label('status')).select_from(questions).outerjoin(upload_last, literal(True)).outerjoin(system_last, literal(True))
     if question_type:
         query = query.where(questions.c.question_type == question_type)
@@ -582,19 +586,33 @@ def submit_attachment_attempt(qid: int, request_id: str = Form(..., min_length=8
     return save_attempt(qid, submitted_answer, request_id, user, db, grading.read_attachment(attachment))
 
 
+def stored_answer_attempt(db, user, qid, request_id, answer, attachment):
+    old = db.scalar(select(AnswerAttempt).where(AnswerAttempt.user_id == user.id, AnswerAttempt.request_id == request_id))
+    if old and (old.question_id != qid or old.submitted_answer != answer
+                or (old.grading or {}).get('attachment') != (attachment[0] if attachment else None)):
+        raise HTTPException(409, '相同请求标识不能用于不同作答')
+    return old
+
+
 def save_attempt(qid, answer, request_id, user, db, attachment=None):
     q = own_question(db, user, qid)
-    own_bank(db, user, q.bank_id, lock=True)
-    old = db.scalar(select(AnswerAttempt).where(AnswerAttempt.user_id == user.id, AnswerAttempt.request_id == request_id))
+    old = stored_answer_attempt(db, user, qid, request_id, answer, attachment)
     if old:
-        if old.question_id != qid or old.submitted_answer != answer or (old.grading or {}).get('attachment') != (attachment[0] if attachment else None):
-            raise HTTPException(409, '相同请求标识不能用于不同作答')
         return attempt_data(old)
-    if attachment and q.question_type not in ('short_answer', 'extended_answer'):
+    if attachment and q.question_type not in grading.SUBJECTIVE_TYPES:
         raise HTTPException(422, '仅简答题和大题支持作答附件')
+    answered_at = now()
+    # End the read transaction before potentially waiting for the model.
+    db.commit()
     correct, feedback = grading.grade(user, q, answer, attachment)
-    a = AnswerAttempt(user_id=user.id, question_id=qid, submitted_answer=answer, request_id=request_id, is_correct=correct, grading=feedback)
-    db.add(a)
+    # Serialize the final write against deletion of the same question bank.
+    own_bank(db, user, q.bank_id, lock=True)
+    statement = insert(AnswerAttempt).values(user_id=user.id, question_id=qid, submitted_answer=answer,
+        request_id=request_id, is_correct=correct, grading=feedback, answered_at=answered_at).on_conflict_do_nothing(
+        index_elements=['user_id', 'request_id']).returning(AnswerAttempt)
+    a = db.scalar(statement)
+    if a is None:
+        a = stored_answer_attempt(db, user, qid, request_id, answer, attachment)
     db.commit()
     return attempt_data(a)
 

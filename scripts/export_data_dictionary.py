@@ -22,7 +22,7 @@ def main():
     lines=['# 当前数据库数据字典','',
         '从执行迁移后的 PostgreSQL 结构读取，不包含业务行数据。共 17 张业务表，另有 alembic_version 管理表。字段类型、默认值、外键删除行为、唯一约束及 CHECK 如下。',
         '', '模型中的 Python 默认值可能不等于数据库 DEFAULT；以下默认值只报告数据库实际定义。可空 UNIQUE 只保证非空组合唯一，不能直接当作全表候选键。',
-        '', '重建方式：在正确的 DATABASE_URL 下运行 `python -m scripts.export_data_dictionary`。触发器与归属规则见 [DATABASE.md](DATABASE.md) 和 migrations/001～006。','']
+        '', '重建方式：在正确的 DATABASE_URL 下运行 `python -m scripts.export_data_dictionary`。触发器与归属规则见 [DATABASE.md](DATABASE.md) 和 现行 Alembic 迁移。','']
     def fmt(v):return str(v).replace('|','\\|').replace('\n',' ')
     for name in names:
         lines.extend([f'## {name}：{DESCRIPTIONS[name]}','', '| 字段 | PostgreSQL 类型 | 可空 | 键或引用 | 数据库默认值 |','|---|---|---|---|---|'])

@@ -4,7 +4,7 @@
 
 模型中的 Python 默认值可能不等于数据库 DEFAULT；以下默认值只报告数据库实际定义。可空 UNIQUE 只保证非空组合唯一，不能直接当作全表候选键。
 
-重建方式：在正确的 DATABASE_URL 下运行 `python -m scripts.export_data_dictionary`。触发器与归属规则见 [DATABASE.md](DATABASE.md) 和 migrations/001～006。
+重建方式：在正确的 DATABASE_URL 下运行 `python -m scripts.export_data_dictionary`。触发器与归属规则见 [DATABASE.md](DATABASE.md) 和 现行 Alembic 迁移。
 
 ## answer_attempts：导入题目的历次作答
 
@@ -17,6 +17,7 @@
 | is_correct | BOOLEAN | 是 |  | — |
 | request_id | VARCHAR(80) | 否 |  | — |
 | answered_at | TIMESTAMP WITH TIME ZONE | 否 |  | — |
+| grading | JSONB | 是 |  | — |
 
 - UNIQUE：`user_id,request_id`。
 - 索引：`ix_attempt_history`，字段 `user_id,question_id,answered_at`。
@@ -31,6 +32,7 @@
 | is_correct | BOOLEAN | 是 |  | — |
 | request_id | VARCHAR(80) | 否 |  | — |
 | answered_at | TIMESTAMP WITH TIME ZONE | 否 |  | — |
+| grading | JSONB | 是 |  | — |
 
 - UNIQUE：`question_id,request_id`。
 - 索引：`ix_assessment_attempts_question_id`，字段 `question_id`。
@@ -51,7 +53,7 @@
 | sources | JSONB | 否 |  | — |
 
 - UNIQUE：`task_id,position`。
-- CHECK：`question_type::text = ANY (ARRAY['single_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying]::text[])`。
+- CHECK：`question_type::text = ANY (ARRAY['single_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying]::text[])`。
 - 索引：`ix_assessment_questions_task_id`，字段 `task_id`。
 
 ## conversations：课程内会话
@@ -105,8 +107,10 @@
 | aliases | JSONB | 否 |  | — |
 | description | TEXT | 否 |  | — |
 | manually_edited | BOOLEAN | 否 |  | false |
+| catalog_number | INTEGER | 是 |  | — |
 
 - UNIQUE：`course_id,name`。
+- UNIQUE：`course_id,catalog_number`。
 
 ## material_chunks：按来源位置保存的资料文本
 
@@ -221,9 +225,9 @@
 | answer | TEXT | 是 |  | — |
 | explanation | TEXT | 是 |  | — |
 
-- CHECK：`question_type::text = ANY (ARRAY['single_choice'::character varying, 'multiple_choice'::character varying]::text[])) AND options IS NOT NULL AND jsonb_typeof(options) = 'object'::text OR (question_type::text = ANY (ARRAY['true_false'::character varying, 'short_answer'::character varying]::text[])) AND (options IS NULL OR options = 'null'::jsonb`。
+- CHECK：`question_type::text = ANY (ARRAY['single_choice'::character varying, 'multiple_choice'::character varying]::text[])) AND options IS NOT NULL AND jsonb_typeof(options) = 'object'::text OR (question_type::text = ANY (ARRAY['true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying]::text[])) AND (options IS NULL OR options = 'null'::jsonb`。
+- CHECK：`question_type::text = ANY (ARRAY['single_choice'::character varying, 'multiple_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying]::text[])`。
 - CHECK：`length(TRIM(BOTH FROM stem)) > 0`。
-- CHECK：`question_type::text = ANY (ARRAY['single_choice'::character varying, 'multiple_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying]::text[])`。
 - 索引：`ix_question_type`，字段 `bank_id,question_type`。
 
 ## study_tasks：持久化整理或考察任务、状态与覆盖范围

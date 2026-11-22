@@ -6,7 +6,7 @@ from app import ai, config
 API = '/api/v1'
 
 
-def test_unified_library_and_attachment_grading(client, monkeypatch):
+def test_unified_library_and_attachment_grading(client, db, monkeypatch):
     questions = [{'question_type': 'extended_answer', 'stem': '比较两种关系模式',
                   'answer': '需要说明键、依赖和分解条件'}]
     preview = client.post(API + '/question-banks/preview',
@@ -22,6 +22,7 @@ def test_unified_library_and_attachment_grading(client, monkeypatch):
     assert question['source'] == 'upload'
 
     def fake(messages, tools):
+        assert not db.in_transaction()
         assert not tools
         assert '关系模式' in messages[-1]['content'][0]['text']
         assert messages[-1]['content'][1]['type'] == 'input_image'
@@ -35,13 +36,13 @@ def test_unified_library_and_attachment_grading(client, monkeypatch):
     attempt = client.post(path, data=params, files=files)
     assert attempt.status_code == 201, attempt.text
     assert attempt.json()['grading']['score'] == 80
-    assert attempt.json()['is_correct'] is False
+    assert attempt.json()['is_correct'] is None
     assert client.post(path, data=params, files=files).json()['id'] == attempt.json()['id']
-    page = client.get(query, params={'question_type': 'extended_answer', 'status': 'incorrect'})
+    page = client.get(query, params={'question_type': 'extended_answer', 'status': 'graded'})
     assert [q['id'] for q in page.json()['items']] == [question['id']]
 
 
-def test_system_question_appears_in_same_library(client, db):
+def test_system_question_appears_in_same_library(client, db, monkeypatch):
     from app.models import AssessmentQuestion, StudyTask
     course_id = client.get(API + '/courses').json()[0]['id']
     task = StudyTask(course_id=course_id, kind='quiz', request_id=uuid.uuid4().hex,
@@ -59,3 +60,50 @@ def test_system_question_appears_in_same_library(client, db):
     entry = next(item for item in result.json()['items'] if item['id'] == question.id)
     assert entry['task_id'] == task.id
     assert entry['status'] == 'unanswered'
+
+    def model_grade(messages, tools):
+        assert not db.in_transaction()
+        return {'content': '{"score":75,"feedback":"列出了主要步骤。"}'}
+
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    monkeypatch.setattr(ai, 'completion', model_grade)
+    path = f'{API}/assessment-questions/{question.id}/attempts'
+    answer = {'submitted_answer': '先验明候选键，再分解。', 'request_id': uuid.uuid4().hex}
+    attempt = client.post(path, json=answer)
+    assert attempt.status_code == 201, attempt.text
+    assert attempt.json()['grading']['score'] == 75
+    assert attempt.json()['is_correct'] is None
+    assert client.post(path, json=answer).json()['id'] == attempt.json()['id']
+    result = client.get(API + '/my-questions', params={'course_id': course_id, 'source': 'system',
+                                                       'status': 'graded'})
+    assert any(item['id'] == question.id for item in result.json()['items'])
+
+
+def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(client, monkeypatch):
+    def unexpected_model_call(*args, **kwargs):
+        raise AssertionError('Objective questions must not call the grading model')
+
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    monkeypatch.setattr(ai, 'completion', unexpected_model_call)
+    options = {'A': '主键约束', 'B': '整页文本', 'C': '外键约束'}
+    questions = [
+        {'question_type': 'multiple_choice', 'stem': '完整的选项编号', 'options': options,
+         'answer': '["A", "C"]'},
+        {'question_type': 'multiple_choice', 'stem': '未给出选项编号', 'options': options,
+         'answer': '答案取决于实现中的约束类型。'},
+    ]
+    preview = client.post(API + '/question-banks/preview',
+                          files={'file': ('multi.json', json.dumps(questions))}).json()
+    bank = client.post(API + '/question-banks/confirm',
+                       json={'preview_id': preview['preview_id'], 'name': '客观题判定'}).json()
+    listed = client.get(API + '/questions', params={'bank_id': bank['id']}).json()['items']
+    standard, unknown = [f"{API}/questions/{item['id']}/attempts" for item in listed]
+
+    attempt = client.post(standard, json={'submitted_answer': 'c， a', 'request_id': uuid.uuid4().hex}).json()
+    assert attempt['is_correct'] is True and attempt['grading']['score'] == 100
+    attempt = client.post(standard, json={'submitted_answer': 'A', 'request_id': uuid.uuid4().hex}).json()
+    assert attempt['is_correct'] is False and attempt['grading']['score'] == 0
+    invalid = client.post(standard, json={'submitted_answer': 'X', 'request_id': uuid.uuid4().hex})
+    assert invalid.status_code == 422
+    attempt = client.post(unknown, json={'submitted_answer': 'A,C', 'request_id': uuid.uuid4().hex}).json()
+    assert attempt['is_correct'] is None and 'score' not in attempt['grading']

@@ -3,7 +3,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.models import KnowledgePoint, Message, MessageKnowledgePoint
+from app import ai
+from app.models import Conversation, KnowledgePoint, Message, MessageKnowledgePoint
 
 
 API = '/api/v1'
@@ -143,6 +144,24 @@ def test_english_alias_expansion_does_not_match_inside_unrelated_words(client, d
     assert message_ids(result) == [hit.id]
     assert [part['text'] for part in result['items'][0]['search_excerpt'] if part['match']] == ['SUM', 'COUNT']
     assert near_miss.id in message_ids(search(client, course_id, keyword='count'))
+
+
+def test_ai_history_uses_the_page_match_rules_without_reading_future_messages(client, db):
+    course_id, chat_id = conversation(client, '历史工具检索')
+    keyword_point(db, course_id, '第三范式', ['3NF'])
+    direct = saved_message(db, chat_id, '第三范式涉及函数依赖。')
+    alias = saved_message(db, chat_id, '3NF 也讨论了函数依赖。', minute=1)
+    current = saved_message(db, chat_id, '查询今天的范式讨论。', minute=2)
+    later = saved_message(db, chat_id, '范式在问答之后又有新的记录。', minute=3)
+    db.commit()
+
+    conv = db.get(Conversation, chat_id)
+    trace, allowed = [], set()
+    hits = ai.run_search(db, type('Learner', (), {'id':conv.user_id})(), conv, current,
+                         {'keyword':'范式'}, trace, allowed)
+    assert message_ids(search(client, course_id, keyword='范式')) == [later.id, current.id, direct.id, alias.id]
+    assert [hit['id'] for hit in hits] == [direct.id, alias.id]
+    assert allowed == {direct.id, alias.id}
 
 
 def test_excerpt_and_role_filters_work_with_literal_symbols_time_and_tags(client, db):

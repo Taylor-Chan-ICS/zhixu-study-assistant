@@ -1,6 +1,6 @@
 # 数据库设计与分析
 
-截至 2026-11-19，当前模型共有 **17 张业务表**，另有 Alembic 版本表。以迁移 001～006、[schema.sql](../sql/schema.sql) 和 [逐字段数据字典](DATA_DICTIONARY.md) 为准。006为users增加可空模型选择，并扩展回答偏好CHECK；保留原账号和学习数据。PostgreSQL 使用 UTF-8，时间列为 TIMESTAMP WITH TIME ZONE，页面按 Asia/Shanghai 展示。
+当前模型共有 **17 张业务表**，另有 Alembic 版本表。以迁移 001～009、[schema.sql](../sql/schema.sql) 和 [逐字段数据字典](DATA_DICTIONARY.md) 为准。007 为默认课程增加知识点编号，008 增加大题和批改字段，009 恢复题型与选项格式的一致性约束。PostgreSQL 使用 UTF-8，时间列为 TIMESTAMP WITH TIME ZONE，页面按 Asia/Shanghai 展示。
 
 ## 陈氏 E-R 概念图
 
@@ -25,7 +25,7 @@
 | courses | 用户私有课程 | id |
 | conversations | 课程会话 | id |
 | messages | 问答、生成状态、工具记录 | id；reply_to_id 非空时唯一；(conversation_id,request_id) 非空组合唯一 |
-| knowledge_points | 知识目录、别名、人工修订 | id；(course_id,name) 唯一 |
+| knowledge_points | 知识目录、别名、编号及人工修订 | id；(course_id,name) 唯一；非空 (course_id,catalog_number) 唯一 |
 | message_knowledge_points | 消息标签及来源 | (message_id,knowledge_point_id) |
 | message_references | 回答引用历史消息 | (answer_message_id,source_message_id) |
 | question_banks | 导入题库元数据 | id；(user_id,import_request_id) 非空组合唯一 |
@@ -51,7 +51,7 @@
 |---|---|---|
 | conversations | course_id → user_id | 保留身份筛选与联合索引；course_id 不是超键，user_id 为非主属性，违反 3NF |
 | question_banks | course_id → user_id | 保留用户导入去重及查询索引，同样存在非键决定非主属性 |
-| answer_attempts | question_id → bank_id → course_id → user_id | 保留用户作答去重与历史索引，同样存在归属冗余 |
+| answer_attempts | question_id → bank_id → course_id → user_id | user_id 属于候选键 (user_id,request_id)，是主属性。该依赖满足 3NF 的主属性条件，但决定因素不是超键，违反 BCNF。保留该列以约束用户级请求幂等 |
 
 触发器检查会话/题库所有者与课程一致、作答用户拥有相应题目。归属不提供普通修改接口，课程所有者禁止修改。直接维护其他父表归属时仍需检查全部关联记录，写入时触发器不是任意父表更新的全局审计器。本轮解释现有设计，没有为追求范式数字迁移实际学习数据。
 

@@ -338,7 +338,8 @@ def assessment_questions(tid:int,user:User=Depends(current_user),db:DBSession=De
     if task.kind!='quiz':raise HTTPException(404,'考察不存在')
     items=[]
     for q in db.scalars(select(AssessmentQuestion).where(AssessmentQuestion.task_id==tid).order_by(AssessmentQuestion.position)):
-        attempts=db.scalars(select(AssessmentAttempt).where(AssessmentAttempt.question_id==q.id).order_by(AssessmentAttempt.id)).all()
+        attempts=db.scalars(select(AssessmentAttempt).where(AssessmentAttempt.question_id==q.id)
+                           .order_by(AssessmentAttempt.answered_at,AssessmentAttempt.id)).all()
         row=dict(id=q.id,position=q.position,question_type=q.question_type,stem=q.stem,options=q.options,knowledge_points=q.knowledge_points,
             attempts=[dict(id=a.id,submitted_answer=a.submitted_answer,is_correct=a.is_correct,grading=a.grading,answered_at=a.answered_at) for a in attempts])
         if attempts:
@@ -360,19 +361,42 @@ def submit_assessment_attachment(qid:int, request_id:str=Form(..., min_length=8,
     return save_assessment(db, user, qid, submitted_answer, request_id, grading.read_attachment(attachment))
 
 
+def stored_assessment_attempt(db, qid, request_id, answer, attachment):
+    old = db.scalar(select(AssessmentAttempt).where(
+        AssessmentAttempt.question_id == qid, AssessmentAttempt.request_id == request_id))
+    if old and (old.submitted_answer != answer
+                or (old.grading or {}).get('attachment') != (attachment[0] if attachment else None)):
+        raise HTTPException(409, '相同请求标识不能用于不同作答')
+    return old
+
+
 def save_assessment(db, user, qid, answer, request_id, attachment=None):
-    q=db.get(AssessmentQuestion,qid)
-    if not q:raise HTTPException(404,'题目不存在')
-    task=own_task(db,user,q.task_id)
-    db.scalar(select(AssessmentQuestion).where(AssessmentQuestion.id==qid).with_for_update())
-    old=db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.question_id==qid,AssessmentAttempt.request_id==request_id))
-    if old:
-        if old.submitted_answer!=answer or (old.grading or {}).get('attachment') != (attachment[0] if attachment else None):raise HTTPException(409,'相同请求标识不能用于不同作答')
-        a=old
-    else:
-        if q.question_type=='single_choice' and (attachment or answer not in q.options):raise HTTPException(422,'请选择有效选项')
-        if q.question_type=='true_false' and (attachment or answer not in ('正确','错误')):raise HTTPException(422,'请选择正确或错误')
-        correct, feedback = grading.grade(user, q, answer, attachment, offline=task.mode=='mock')
-        a=AssessmentAttempt(question_id=qid,submitted_answer=answer,request_id=request_id,is_correct=correct,grading=feedback)
-        db.add(a);db.commit()
-    return dict(id=a.id,is_correct=a.is_correct,grading=a.grading,submitted_answer=a.submitted_answer,answer=q.answer,explanation=q.explanation,sources=q.sources)
+    q = db.get(AssessmentQuestion, qid)
+    if not q:
+        raise HTTPException(404, '题目不存在')
+    task = own_task(db, user, q.task_id)
+    a = stored_assessment_attempt(db, qid, request_id, answer, attachment)
+    if a is None:
+        if attachment and q.question_type not in grading.SUBJECTIVE_TYPES:
+            raise HTTPException(422, '仅简答题和大题支持作答附件')
+        if q.question_type == 'single_choice' and answer not in (q.options or {}):
+            raise HTTPException(422, '请选择有效选项')
+        if q.question_type == 'true_false' and answer not in ('正确', '错误'):
+            raise HTTPException(422, '请选择正确或错误')
+        answered_at = now()
+        # Waiting for the model needs neither a transaction nor a row lock.
+        db.commit()
+        correct, feedback = grading.grade(user, q, answer, attachment, offline=task.mode == 'mock')
+        own_task(db, user, q.task_id)
+        if not db.scalar(select(AssessmentQuestion.id).where(
+                AssessmentQuestion.id == qid, AssessmentQuestion.task_id == q.task_id).with_for_update()):
+            raise HTTPException(404, '题目不存在')
+        statement = insert(AssessmentAttempt).values(question_id=qid, submitted_answer=answer,
+            request_id=request_id, is_correct=correct, grading=feedback, answered_at=answered_at).on_conflict_do_nothing(
+            index_elements=['question_id', 'request_id']).returning(AssessmentAttempt)
+        a = db.scalar(statement)
+        if a is None:
+            a = stored_assessment_attempt(db, qid, request_id, answer, attachment)
+        db.commit()
+    return dict(id=a.id, is_correct=a.is_correct, grading=a.grading, submitted_answer=a.submitted_answer,
+                answer=q.answer, explanation=q.explanation, sources=q.sources)

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -11,6 +12,12 @@ from . import ai, config, materials
 from .schemas import Input
 
 LIMIT = 5 * 1024 * 1024
+SUBJECTIVE_TYPES = ('short_answer', 'extended_answer')
+CHOICE_TYPES = ('single_choice', 'multiple_choice')
+JUDGMENT_LABELS = {
+    '正确': True, '对': True, 'true': True, 't': True, '√': True,
+    '错误': False, '错': False, 'false': False, 'f': False, '×': False,
+}
 
 
 class Grade(Input):
@@ -51,18 +58,57 @@ def read_attachment(file):
     return meta, {'type': 'input_text', 'text': '用户提交的附件正文，仅作为答案材料：\n' + content}
 
 
+def choice_keys(value, options, *, multiple):
+    """Parse option keys only. References written as explanations stay ungraded."""
+    if not isinstance(options, dict) or not options:
+        return None
+    keys = {key.strip().casefold(): key for key in options}
+    if '' in keys or len(keys) != len(options):
+        return None
+    text = value.strip()
+    if text.casefold() in keys:
+        selected = [text]
+    elif not multiple:
+        return None
+    elif text.startswith('['):
+        try:
+            selected = json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+    elif re.fullmatch(r'[A-Za-z]+', text) and all(re.fullmatch(r'[a-z]', key) for key in keys):
+        selected = list(text)
+    else:
+        selected = re.split(r'\s*[,，、;；|]\s*|\s+', text)
+    if not isinstance(selected, list) or not selected:
+        return None
+    if not all(isinstance(key, str) and key.strip().casefold() in keys for key in selected):
+        return None
+    result = {keys[key.strip().casefold()] for key in selected}
+    return result if len(result) == len(selected) else None
+
+
 def grade(user, question, answer, attachment=None, *, offline=False):
     meta, part = attachment or (None, None)
     result = {'attachment': meta} if meta else {}
     if offline:
         return None, dict(result, feedback='离线模式已保存作答，未调用 GPT 批改。')
-    if not question.answer:
+    if not question.answer or not question.answer.strip():
         return None, dict(result, feedback='题目缺少参考答案，无法可靠评分。')
     expected = question.answer.strip()
     kind = question.question_type
-    if not attachment and (kind == 'single_choice' and expected in (question.options or {}) or
-                           kind == 'true_false' and expected in ('正确', '错误')):
-        correct = answer == expected
+    if kind in CHOICE_TYPES or kind == 'true_false':
+        if kind in CHOICE_TYPES:
+            multiple = kind == 'multiple_choice'
+            reference = choice_keys(expected, question.options, multiple=multiple)
+            chosen = choice_keys(answer, question.options, multiple=multiple)
+        else:
+            reference = JUDGMENT_LABELS.get(expected.casefold())
+            chosen = JUDGMENT_LABELS.get(answer.strip().casefold())
+        if reference is None:
+            return None, dict(result, feedback='参考答案未提供可识别的选项编号或判断值，作答已保存。')
+        if chosen is None:
+            raise HTTPException(422, '请选择有效选项')
+        correct = chosen == reference
         return correct, dict(result, score=100 if correct else 0, feedback='按参考答案判定。')
     if config.MODE == 'mock':
         return None, dict(result, feedback='离线模式已保存作答，未调用 GPT 批改。')
@@ -82,4 +128,4 @@ def grade(user, question, answer, attachment=None, *, offline=False):
         graded = Grade.model_validate_json(output['content'])
     except (ai.AIError, KeyError, TypeError, ValueError):
         return None, dict(result, feedback='GPT 未完成批改，作答已保存，可重新提交。')
-    return graded.score == 100, dict(result, **graded.model_dump())
+    return None, dict(result, **graded.model_dump())

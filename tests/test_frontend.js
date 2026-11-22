@@ -10,7 +10,7 @@ function harness(){
   const c=vm.createContext({document,console,Intl,URLSearchParams,FormData,crypto:require('node:crypto').webcrypto,setTimeout(){return 1;},clearTimeout(){}});
   for(const file of ['app.js','courses.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),c);
   c.pending=requests;
-  vm.runInContext(`api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));shell=()=>{};saveChatDraft=()=>{};heading=(n,title)=>title;Object.assign(state,{user:{id:1},course:{id:1},courses:[{id:1}],health:{limits:{}},points:[]});`,c);
+  vm.runInContext(`const realAPI=api;api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));shell=()=>{};saveChatDraft=()=>{};heading=(n,title,subtitle,extra='')=>title+extra;Object.assign(state,{user:{id:1},course:{id:1},courses:[{id:1}],health:{limits:{}},points:[]});`,c);
   return {run:s=>vm.runInContext(s,c),requests,node:s=>document.querySelector(s),dispatch:(type,e)=>Promise.all(handlers[type].map(fn=>fn(e)))};
 }
 const assessment=title=>({task:{id:1,title,status:'success',mode:'mock'},items:[]});
@@ -70,6 +70,23 @@ test('latest assessment wins when responses finish in reverse order',async()=>{
   const h=harness(),a=h.run('openAssessment(1)'),b=h.run('openAssessment(2)');
   h.requests[1].resolve(assessment('新考察'));await b;h.requests[0].resolve(assessment('旧考察'));await a;
   assert.match(h.node('#workspace').innerHTML,/新考察/);assert.doesNotMatch(h.node('#workspace').innerHTML,/旧考察/);
+});
+test('assessment details retry the same question after a fetch failure',async()=>{
+  const h=harness(),failed=h.run('openAssessment(7,2,9)');
+  h.requests[0].reject(new Error('暂时中断 <script>'));
+  await failed;
+  const html=h.node('#workspace').innerHTML;
+  assert.match(html,/暂时中断 &lt;script&gt;/);
+  assert.match(html,/data-action="open-assessment" data-id="7" data-index="2" data-question-id="9"/);
+  const button={dataset:{action:'open-assessment',id:'7',index:'2',questionId:'9'}};
+  const retried=h.dispatch('click',{target:{closest:()=>button}});
+  assert.equal(h.requests[1].url,'/assessments/7/questions');
+  h.requests[1].resolve({task:{id:7,title:'重新读取成功',status:'success',mode:'mock'},items:[
+    {id:8,stem:'另一道题',question_type:'short_answer',knowledge_points:[],attempts:[]},
+    {id:9,stem:'目标题目',question_type:'short_answer',knowledge_points:[],attempts:[]}
+  ]});
+  await retried;
+  assert.match(h.node('#workspace').innerHTML,/目标题目/);
 });
 test('leaving and returning to the same view invalidates old requests',async()=>{
   const h=harness(),p=h.run('openAssessment(1)');h.run("beginView('materials');beginView('assessment')");h.node('#workspace').innerHTML='重新打开的页';
@@ -456,7 +473,7 @@ test('diagram cards reject external and cross-message addresses and escape model
   assert.match(html,/&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>|onerror=/);
   assert.equal(h.run("chenDiagramUrl('/api/v1/messages/42/diagram.svg',-1)"),'');
 });
-test('history picker folds chapters, preserves cross-chapter selections, and only shows the requested hint',()=>{
+test('history picker folds chapters and preserves cross-chapter checkbox selections',()=>{
   const h=harness();
   h.run("state.points=[{id:1,name:'数据',chapter:'第1章 绪论',catalog_number:1,description:'基础 · 概述'},{id:2,name:'数据类型',chapter:'SQL',history_count:2}]");
   const form=h.run('historyFilters()');
@@ -464,13 +481,13 @@ test('history picker folds chapters, preserves cross-chapter selections, and onl
   assert.match(form,/<input id="history-keyword" name="keyword" type="search"/);
   assert.match(form,/<select name="sort"><option value="auto">优先最相关<\/option><option value="recent">优先最新<\/option>/);
   assert.match(form,/<select name="role"><option value="">全部问答<\/option><option value="user">仅提问<\/option><option value="assistant">仅回答<\/option>/);
-  assert.match(form,/id="history-points-hint"[^>]*>按住 ⌘ \/ Ctrl 可多选或取消选中。<\/p>/);
+  assert.match(form,/id="history-points-hint"[^>]*>可跨章节勾选，匹配任一选中的知识点。<\/p>/);
   assert.doesNotMatch(form,/筛选维度|不选即不限|时间（|<details[^>]* open/);
   const html=h.run("historyPointChapters(state.points,new Set(['1','2']),new Set(['SQL']))");
-  assert.equal((html.match(/ selected>/g)||[]).length,2);
+  assert.equal((html.match(/type="checkbox" name="knowledge_point_ids" value="\d+" checked>/g)||[]).length,2);
   assert.equal((html.match(/已选 1 \/ 1/g)||[]).length,2);
   assert.match(html,/data-chapter="SQL" open>/);
-  assert.match(html,/<optgroup label="概述">/);
+  assert.match(html,/<div role="group" aria-label="概述">/);
 });
 test('history uses closed minute boundaries and the last week shortcut follows Beijing time',()=>{
   const h=harness();
@@ -481,7 +498,7 @@ test('history uses closed minute boundaries and the last week shortcut follows B
   assert.equal(params.get('end_time'),'2026-11-08T23:59:59.999999+08:00');
   assert.deepEqual(params.getAll('knowledge_point_ids'),['1','2']);
   const other=h.run("filterParams({id:'quiz-form',fields:[['end','2026-11-08T23:59']]}).get('end_time')");
-  assert.equal(other,'2026-11-08T23:59:00+08:00');
+  assert.equal(other,'2026-11-09T00:00:00+08:00');
   assert.deepEqual(JSON.parse(h.run("JSON.stringify(lastWeekInputs(new Date('2026-11-08T16:00:00Z')))")),{start:'2026-11-02T00:00',end:'2026-11-08T23:59'});
 });
 test('submitted history keywords are literal text and pagination keeps the applied search',async()=>{
@@ -511,6 +528,98 @@ test('submitted history keywords are literal text and pagination keeps the appli
   h.requests[2].resolve(result);
   h.requests[3].resolve([]);
   await nextPage;
+});
+test('returning from an original message restores the course search form and result page',async()=>{
+  const h=harness(),result={items:[diagramMessage()],total:44,page_size:20,filters:{keyword:'SQL & 表',role:'assistant',knowledge_point_ids:[2]}};
+  h.run(`beginView('history');state.points=[{id:2,name:'数据类型',chapter:'SQL'}];
+    state.historySearches.set('1:1',new URLSearchParams([
+      ['page','2'],['keyword','SQL & 表'],['role','assistant'],['sort','recent'],['end_time','2026-11-08T23:59:59.999999+08:00'],['knowledge_point_ids','2']
+    ]).toString());`);
+  h.node('#message-42').scrollIntoView=()=>{};
+  const open=h.dispatch('click',{target:{closest:()=>({dataset:{action:'open-conversation',id:'8',messageId:'42'}})}});
+  assert.equal(h.requests[0].url,'/conversations/8/messages?page=1&anchor_id=42');
+  h.requests[0].resolve({items:[diagramMessage()],total:1,page:1});
+  await open;
+  assert.match(h.node('#workspace').innerHTML,/返回检索结果/);
+  const back=h.dispatch('click',{target:{closest:()=>({dataset:{action:'return-history'}})}});
+  const restored=new URLSearchParams(h.requests[1].url.split('?')[1]);
+  assert.equal(restored.get('page'),'2');
+  assert.equal(restored.get('keyword'),'SQL & 表');
+  assert.equal(restored.get('end_time'),'2026-11-08T23:59:59.999999+08:00');
+  assert.equal(restored.get('role'),'assistant');
+  assert.equal(restored.get('sort'),'recent');
+  assert.deepEqual(restored.getAll('knowledge_point_ids'),['2']);
+  assert.match(h.node('#workspace').innerHTML,/value="SQL &amp; 表"/);
+  assert.match(h.node('#workspace').innerHTML,/type="datetime-local" value="2026-11-08T23:59" data-filled/);
+  assert.match(h.node('#workspace').innerHTML,/value="2" checked/);
+  h.requests[1].resolve(result);
+  h.requests[2].resolve([{id:2,name:'数据类型',chapter:'SQL'}]);
+  await back;
+  assert.match(h.node('#history-results').innerHTML,/2 \/ 3 页/);
+
+  h.run('state.course={id:27};state.points=[]');
+  const other=h.run("navigate('history')");
+  const otherParams=new URLSearchParams(h.requests[3].url.split('?')[1]);
+  assert.equal(otherParams.get('page'),'1');
+  assert.equal(otherParams.get('keyword'),null);
+  h.requests[3].resolve({items:[],total:0,filters:{}});
+  h.requests[4].resolve([]);
+  await other;
+});
+test('history errors stay in the results area and retry the same submitted conditions',async()=>{
+  const h=harness();
+  h.run("beginView('history');filterParams=()=>new URLSearchParams({keyword:'数据库索引'});");
+  const first=h.run('loadHistory()');
+  h.requests[0].reject(new Error('请求失败 <script>'));
+  h.requests[1].resolve([]);
+  await first;
+  assert.match(h.node('#history-results').innerHTML,/请求失败 &lt;script&gt;/);
+  assert.match(h.node('#history-results').innerHTML,/data-action="retry-history"/);
+  h.run("filterParams=()=>new URLSearchParams({keyword:'尚未提交的词'});");
+  const retry=h.dispatch('click',{target:{closest:()=>({dataset:{action:'retry-history'}})}});
+  assert.equal(h.requests[2].url,h.requests[0].url);
+  h.requests[2].resolve({items:[],total:0,filters:{keyword:'数据库索引'}});
+  h.requests[3].resolve([]);
+  await retry;
+  assert.match(h.node('#history-results').innerHTML,/正文关键词：数据库索引/);
+});
+test('the unified question library sends the active course to the server',async()=>{
+  const h=harness();
+  const raw=await h.run(`(async ()=>{
+    beginView('banks');
+    state.course={id:27};state.myQuestionFilters={source:'system'};
+    const calls=[];globalThis.fetch=async url=>{calls.push(url);return {ok:true,json:async()=>({items:[],total:0,page_size:20})};};
+    api=realAPI;await renderBanks();state.course={id:9};await renderBanks();return JSON.stringify(calls);
+  })()`);
+  const calls=JSON.parse(raw);
+  assert.deepEqual(calls.map(url=>new URL(url,'http://localhost').searchParams.get('course_id')),['27','9']);
+  assert.ok(calls.every(url=>new URL(url,'http://localhost').pathname==='/api/v1/my-questions'));
+});
+test('subjective attempt labels keep a partial score separate from objective correctness',()=>{
+  const h=harness();
+  assert.equal(h.run("practiceStatusLabel({is_correct:false,grading:{score:80}},'extended_answer')"),'已评分');
+  assert.equal(h.run("practiceStatusLabel({is_correct:null,grading:{score:80}},'short_answer')"),'已评分');
+  assert.equal(h.run("practiceStatusLabel({is_correct:false,grading:{score:0}},'multiple_choice')"),'错误');
+  assert.equal(h.run("practiceStatusLabel({is_correct:null,grading:{feedback:'暂无评分'}},'short_answer')"),'未评分');
+});
+test('materials-based assessments omit history-only inputs even if they contain old values',async()=>{
+  const h=harness();
+  h.run('FormData=class{constructor(form){return form.fields;}}');
+  const form=h.node('#quiz-form'),details={hidden:false};
+  const fields=basis=>[['basis',basis],['count','3'],['difficulty','适中'],['question_type','single_choice'],['start','2026-11-08T22:10'],['end','2026-11-08T22:11'],['knowledge_point_ids','2']];
+  Object.assign(form,{id:'quiz-form',fields:fields('materials'),elements:{basis:{name:'basis',value:'materials',form},start:{},end:{},knowledge_point_ids:{}},querySelector:()=>details});
+  await h.dispatch('change',{target:form.elements.basis});
+  assert.equal(details.hidden,true);
+  for(const input of ['start','end','knowledge_point_ids'])assert.equal(form.elements[input].disabled,true);
+  const payload=JSON.parse(h.run("JSON.stringify(quizPayload(document.querySelector('#quiz-form')))"));
+  assert.deepEqual(payload,{basis:'materials',count:3,difficulty:'适中',question_type:'single_choice'});
+  form.elements.basis.value='history';form.fields=fields('history');
+  await h.dispatch('change',{target:form.elements.basis});
+  assert.equal(details.hidden,false);
+  for(const input of ['start','end','knowledge_point_ids'])assert.equal(form.elements[input].disabled,false);
+  const history=JSON.parse(h.run("JSON.stringify(quizPayload(document.querySelector('#quiz-form')))"));
+  assert.equal(history.end_time,'2026-11-08T22:12:00+08:00');
+  assert.deepEqual(history.knowledge_point_ids,[2]);
 });
 test('ranked history escapes highlighted excerpts and keeps the original answer available',async()=>{
   const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams({keyword:'3NF'});");

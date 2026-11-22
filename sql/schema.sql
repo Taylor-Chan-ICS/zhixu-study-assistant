@@ -1,5 +1,8 @@
 --
--- PostgreSQL database dump
+-- PostgreSQL database schema for Alembic revision 009.
+-- For the application, prefer `alembic upgrade head` on an empty database.
+-- If this SQL is used on an empty database, run `alembic stamp 009` afterward
+-- to record that its schema is already at revision 009.
 --
 
 \restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
@@ -123,7 +126,8 @@ CREATE TABLE public.answer_attempts (
     submitted_answer text NOT NULL,
     is_correct boolean,
     request_id character varying(80) NOT NULL,
-    answered_at timestamp with time zone NOT NULL
+    answered_at timestamp with time zone NOT NULL,
+    grading jsonb
 );
 
 
@@ -157,7 +161,8 @@ CREATE TABLE public.assessment_attempts (
     submitted_answer text NOT NULL,
     is_correct boolean,
     request_id character varying(80) NOT NULL,
-    answered_at timestamp with time zone NOT NULL
+    answered_at timestamp with time zone NOT NULL,
+    grading jsonb
 );
 
 
@@ -196,7 +201,7 @@ CREATE TABLE public.assessment_questions (
     explanation text NOT NULL,
     knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
-    CONSTRAINT assessment_questions_question_type_check CHECK (((question_type)::text = ANY ((ARRAY['single_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying])::text[])))
+    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'true_false', 'short_answer', 'extended_answer'))
 );
 
 
@@ -553,9 +558,15 @@ CREATE TABLE public.questions (
     options jsonb,
     answer text,
     explanation text,
-    CONSTRAINT ck_options_shape CHECK (((((question_type)::text = ANY ((ARRAY['single_choice'::character varying, 'multiple_choice'::character varying])::text[])) AND (options IS NOT NULL) AND (jsonb_typeof(options) = 'object'::text)) OR (((question_type)::text = ANY ((ARRAY['true_false'::character varying, 'short_answer'::character varying])::text[])) AND ((options IS NULL) OR (options = 'null'::jsonb))))),
+    CONSTRAINT ck_options_shape CHECK (
+        (question_type IN ('single_choice', 'multiple_choice')
+            AND options IS NOT NULL AND jsonb_typeof(options) = 'object')
+        OR
+        (question_type IN ('true_false', 'short_answer', 'extended_answer')
+            AND (options IS NULL OR options = 'null'::jsonb))
+    ),
     CONSTRAINT ck_stem_nonempty CHECK ((length(TRIM(BOTH FROM stem)) > 0)),
-    CONSTRAINT questions_question_type_check CHECK (((question_type)::text = ANY ((ARRAY['single_choice'::character varying, 'multiple_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying])::text[])))
+    CONSTRAINT ck_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer'))
 );
 
 
