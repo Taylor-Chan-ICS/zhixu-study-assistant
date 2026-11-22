@@ -1,13 +1,19 @@
 -- B: parameterized examples. :user_id always comes from authenticated identity.
--- 1. History: AND across dimensions, OR among selected knowledge points.
+-- 1. Ranked history: two fragments, one known alias, any selected knowledge point.
+-- Bind each ILIKE pattern with surrounding %. Escape literal /, % and _ with /.
+-- :alias_regex is an escaped English alias with word boundaries.
 SELECT m.id, m.role, m.content, m.created_at
 FROM messages m JOIN conversations c ON c.id=m.conversation_id
 WHERE c.user_id=:user_id AND c.course_id=:course_id AND m.status='success'
   AND m.created_at>=:start_time AND m.created_at<=:end_time
-  AND m.content LIKE :escaped_literal_pattern ESCAPE '/'
+  AND (m.content ILIKE :escaped_pattern1 ESCAPE '/' OR m.content ~* :alias_regex)
+  AND m.content ILIKE :escaped_pattern2 ESCAPE '/'
   AND EXISTS (SELECT 1 FROM message_knowledge_points mk
               WHERE mk.message_id=m.id AND mk.knowledge_point_id IN (:kp1,:kp2))
-ORDER BY m.created_at DESC, m.id DESC LIMIT :limit OFFSET :offset;
+ORDER BY (CASE WHEN m.content ILIKE :escaped_phrase ESCAPE '/' THEN 3 ELSE 0 END
+        + CASE WHEN m.content ILIKE :escaped_pattern1 ESCAPE '/' THEN 1 ELSE 0 END
+        + CASE WHEN m.content ILIKE :escaped_pattern2 ESCAPE '/' THEN 1 ELSE 0 END) DESC,
+         m.created_at DESC, m.id DESC LIMIT :limit OFFSET :offset;
 
 -- 2. Owned question list. Reference answers intentionally fetched separately.
 SELECT q.id, q.question_type, q.stem, q.options

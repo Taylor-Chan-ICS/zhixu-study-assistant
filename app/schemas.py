@@ -73,6 +73,15 @@ class SearchArgs(Input):
     knowledge_point_ids: List[int] = Field(default_factory=list, max_length=40)
     limit: int = Field(default=20, ge=1, le=20, strict=True)
 
+    @field_validator('keyword')
+    @classmethod
+    def normalize_keyword(cls, value):
+        if value is None:
+            return None
+        if '\x00' in value:
+            raise ValueError('关键词不能包含空字符')
+        return ' '.join(value.split()) or None
+
     @field_validator('start_time', 'end_time')
     @classmethod
     def aware(cls, v):

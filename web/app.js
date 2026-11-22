@@ -96,7 +96,7 @@ async function downloadChenPNG(id,value,button){
   }finally{if(objectUrl)URL.revokeObjectURL(objectUrl);if(button)button.disabled=false;}
 }
 async function copyText(text){if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);else{const field=document.createElement('textarea');field.value=text;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw new Error('复制失败，请选择文字手动复制');}}
-const state = {view:'chat', user:null, health:null, points:[], conversations:[], cid:null, messages:[], messagePage:1, messageTotal:0, page:1, bank:null, question:null, busy:false, preview:null, anchorId:null, drafts:{}, historyRequest:0};
+const state = {view:'chat', user:null, health:null, points:[], conversations:[], cid:null, messages:[], messagePage:1, messageTotal:0, page:1, bank:null, question:null, busy:false, preview:null, anchorId:null, drafts:{}, historyParams:null};
 let toastTimer;
 function viewScope(){return {view:state.view,epoch:state.viewEpoch||0,course:state.course?.id,user:state.user?.id};}
 function sameView(scope){return scope.view===state.view&&scope.epoch===(state.viewEpoch||0)&&scope.course===state.course?.id&&scope.user===state.user?.id;}
@@ -304,14 +304,22 @@ function historyPointChapters(points,selected=new Set(),opened=new Set()){
 }
 function historyFilters(){
   return `<section class="panel filter-panel"><form id="history-form">
-    <label>关键词<input name="keyword" placeholder="在消息正文中查找…"></label>
+    <div class="history-search-controls">
+      <div class="history-keyword">
+        <label for="history-keyword">关键词（问答正文）</label>
+        <input id="history-keyword" name="keyword" type="search" maxlength="200" placeholder="例如：索引 范围" aria-describedby="history-keyword-hint">
+        <span id="history-keyword-hint" class="small muted">多个词用空格分开。可用课程术语别名，例如 3NF。</span>
+      </div>
+      <label class="history-select">问答类型<select name="role"><option value="">全部问答</option><option value="user">仅提问</option><option value="assistant">仅回答</option></select></label>
+      <label class="history-select">排序方式<select name="sort"><option value="auto">优先最相关</option><option value="recent">优先最新</option></select></label>
+    </div>
     <label>开始时间<input name="start" type="datetime-local"></label>
     <label>结束时间<input name="end" type="datetime-local"></label>
     <fieldset><legend>知识点</legend><div class="history-point-row"><div id="history-points">${historyPointChapters(state.points)}</div><p id="history-points-hint" class="small muted">按住 ⌘ / Ctrl 可多选或取消选中。</p></div></fieldset>
-    <div class="row wrap"><button type="button" class="btn secondary" data-action="last-week">上周</button><button class="btn" type="submit">检索记录 ↗</button><button type="button" class="btn quiet" data-action="clear-history">清空条件</button></div>
+    <div class="row wrap"><button type="button" class="btn secondary" data-action="last-week">上周</button><button class="btn" type="submit">搜索问答 ↗</button><button type="button" class="btn quiet" data-action="clear-history">清空条件</button></div>
   </form></section>`;
 }
-function renderHistory(){$('#workspace').innerHTML=heading('02','学习记忆','每一次思考都有迹可循，找回你需要的那一段。')+historyFilters()+'<div id="history-results"></div>';loadHistory().catch(e=>toast(e.message));}
+function renderHistory(){state.historyParams=null;$('#workspace').innerHTML=heading('02','学习记忆','查找当前课程的历史提问和回答。')+historyFilters()+'<div id="history-results"></div>';loadHistory().catch(e=>toast(e.message));}
 function syncHistoryTimeFields(form){
   for(const input of [form.elements.start,form.elements.end]){
     input.toggleAttribute('data-filled',Boolean(input.value));
@@ -319,7 +327,8 @@ function syncHistoryTimeFields(form){
 }
 function filterParams(form){
   const params=new URLSearchParams();
-  for(const [k,v] of new FormData(form)){
+  for(const [k,value] of new FormData(form)){
+    const v=form.id==='history-form'&&k==='keyword'?value.trim():value;
     if(!v)continue;
     if(k==='start'||k==='end'){
       const seconds=form.id==='history-form'&&k==='end'?':59.999999':':00';
@@ -336,10 +345,29 @@ function lastWeekInputs(now=new Date()){
   return {start:new Date(monday.getTime()-7*86400000).toISOString().slice(0,16),
           end:new Date(monday.getTime()-60000).toISOString().slice(0,16)};
 }
-async function loadHistory(){
-  const request=++state.historyRequest,params=filterParams($('#history-form'));params.set('page',state.page);
+function historyItem(message){
+  const isAnswer=message.role==='assistant';
+  const full=`<div class="message-content ${isAnswer?'markdown':''}">${isAnswer?markdown(message.content)+chenDiagramHTML(message):esc(message.content)}</div>`;
+  let body=full;
+  if(Array.isArray(message.search_excerpt)&&message.search_excerpt.length){
+    const excerpt=message.search_excerpt.map(part=>part.match===true?`<mark>${esc(part.text)}</mark>`:esc(part.text)).join('');
+    body=`<p class="history-excerpt">${excerpt}</p><details class="history-full"><summary>展开全文</summary>${full}</details>`;
+  }
+  return `<article class="panel history-item">
+    <div class="row"><span class="pill">${isAnswer?'知序回答':'我的提问'}</span><span class="muted">${fmt(message.created_at)}</span>
+      <div class="spacer"></div><button class="btn quiet" data-action="open-conversation" data-id="${message.conversation_id}" data-message-id="${message.id}">定位原消息 ↗</button>
+    </div>
+    ${body}
+    <div class="message-footer">${tags(message.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${message.id}">编辑知识点</button></div>
+  </article>`;
+}
+async function loadHistory({keepFilters=false}={}){
+  const request=viewRequest('history-search');
+  const params=keepFilters&&state.historyParams?new URLSearchParams(state.historyParams):filterParams($('#history-form'));
+  params.set('page',state.page);
   const [r,points]=await Promise.all([api('/history?'+params),api('/knowledge-points')]);
-  if(request!==state.historyRequest||state.view!=='history')return;
+  if(!currentRequest(request))return;
+  state.historyParams=params;
   if(JSON.stringify(state.points)!==JSON.stringify(points)){
     const picker=$('#history-points'),scroll=picker.scrollTop;
     const selected=new Set(Array.from(picker.querySelectorAll('option:checked'),o=>o.value));
@@ -351,8 +379,21 @@ async function loadHistory(){
   const f=r.filters,ids=f.knowledge_point_ids||[],names=points.filter(p=>ids.includes(p.id)).map(p=>p.name);
   const localMinute=value=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
   const range=(f.start_time||f.end_time)?`${f.start_time?localMinute(f.start_time):'不限开始'} 至 ${f.end_time?localMinute(f.end_time):'不限结束'}`:'全部时间';
-  const reason=ids.length&&!points.some(p=>ids.includes(p.id)&&p.history_count>0)?'所选知识点暂未关联已完成的问答。正文提到某个概念，不代表已经打上对应标签。':'当前条件下没有匹配的已完成问答，可以清空条件后重新查找。';
-  $('#history-results').innerHTML=`<p class="small muted filter-summary">${esc(range)} · ${f.keyword?'关键词：'+esc(f.keyword):'不限关键词'} · ${names.length?'任一知识点：'+esc(names.join('、')):'不限知识点（含未标注消息）'}</p><div class="results-head"><span>检索结果 <strong>${r.total}</strong></span><span class="muted">按时间从近到远 · 北京时间</span></div>${r.items.length?r.items.map(m=>`<article class="panel history-item"><div class="row"><span class="pill">${m.role==='user'?'我的提问':'知序回答'}</span><span class="muted">${fmt(m.created_at)}</span><div class="spacer"></div><button class="btn quiet" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">定位原消息 ↗</button></div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div></article>`).join(''):`<div class="panel empty"><strong>未找到记录</strong><p>${esc(reason)}</p><button class="btn secondary" data-action="clear-history">清空所有条件</button></div>`}${pagination(r.total,state.page,20)}`;
+  let reason='完成一次问答后，就可以在这里找回记录。';
+  if(ids.length&&!points.some(p=>ids.includes(p.id)&&p.history_count>0)){
+    reason='所选知识点暂未关联已完成的问答。可以清除知识点条件，再按正文关键词搜索。';
+  }else if(f.keyword){
+    reason='可以缩短关键词，或放宽问答类型、时间和知识点条件。';
+  }else if(ids.length||f.start_time||f.end_time||f.role){
+    reason='可以放宽问答类型、时间和知识点条件后再试。';
+  }
+  const sortLabel=r.sort==='relevance'?'按相关性排列':'按时间从近到远';
+  const roleLabel=f.role==='user'?' · 仅提问':f.role==='assistant'?' · 仅回答':'';
+  const suggestion=r.suggested_keyword?`<button class="btn secondary" data-action="history-suggestion" data-word="${esc(r.suggested_keyword)}">试搜「${esc(r.suggested_keyword)}」</button>`:'';
+  const items=r.items.length?r.items.map(historyItem).join(''):`<div class="panel empty"><strong>未找到记录</strong><p>${esc(reason)}</p><div class="row wrap">${suggestion}<button class="btn quiet" data-action="clear-history">清空所有条件</button></div></div>`;
+  $('#history-results').innerHTML=`<p class="small muted filter-summary">${esc(range)} · ${f.keyword?'正文关键词：'+esc(f.keyword):'不限关键词'} · ${names.length?'任一知识点：'+esc(names.join('、')):'不限知识点（含未标注消息）'}${roleLabel}</p>
+    <div class="results-head"><span>检索结果 <strong>${r.total}</strong></span><span class="muted">${sortLabel} · 北京时间</span></div>
+    ${items}${pagination(r.total,state.page,r.page_size||20)}`;
 }
 const answerAttachment = '<label>作答附件（可选，最多 5 MB）<input type="file" name="attachment" accept=".png,.jpg,.jpeg,.txt,.md,.pdf,.docx,.pptx"></label><p class="small muted">在线批改会将作答及附件内容发给 GPT。</p>';
 function gradingDetails(attempt){
@@ -426,7 +467,7 @@ document.addEventListener('submit',async e=>{
     if(form.id==='upload-form'){
       button.disabled=true;const file=form.elements.file.files[0];if(!file)return;if(file.size>state.health.limits.upload_bytes)throw new Error('文件超过当前上传大小限制');const data=new FormData();data.set('file',file);const r=await api('/question-banks/preview',{method:'POST',body:data});if(!sameView(scope)||form.elements.file.files[0]!==file)return;state.preview=r.preview_id;state.importName=form.elements.name.value.trim();$('#upload-preview').innerHTML=`<div class="results-head"><strong>${r.valid_count} 道题校验通过</strong><span>${r.errors.length} 行错误</span></div>${r.errors.map(x=>`<div class="error">第 ${x.row} 题：${esc(x.error)}</div>`).join('')}<div class="preview-list">${r.items.map((q,i)=>`<div class="preview-row">${i+1}. [${types[q.question_type]}] ${esc(q.stem)}</div>`).join('')}</div>${r.preview_id?'<p class="small muted">预览有效期 15 分钟。仅展示前 20 道题。</p><button class="btn" data-action="confirm-import">确认导入 ↗</button>':'<p class="small muted">请修正错误后重新上传，当前未保存任何题目。</p>'}`;
     }
-    if(form.id==='tags-form'){button.disabled=true;const ids=new FormData(form).getAll('point').map(Number);await api(`/messages/${form.dataset.id}/knowledge-points`,{method:'PUT',body:JSON.stringify({knowledge_point_ids:ids})});if(!sameView(scope))return;$('#modal').close();toast('知识点已更新');if(state.view==='chat'){if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}else if(state.view==='history')await loadHistory();}
+    if(form.id==='tags-form'){button.disabled=true;const ids=new FormData(form).getAll('point').map(Number);await api(`/messages/${form.dataset.id}/knowledge-points`,{method:'PUT',body:JSON.stringify({knowledge_point_ids:ids})});if(!sameView(scope))return;$('#modal').close();toast('知识点已更新');if(state.view==='chat'){if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}else if(state.view==='history')await loadHistory({keepFilters:true});}
     if(form.id==='my-question-filter'){state.myQuestionFilters=Object.fromEntries(new FormData(form));state.page=1;await renderBanks();}
     if(form.id==='attempt-form'){
       button.disabled=true;
@@ -481,6 +522,11 @@ document.addEventListener('click',async e=>{
       form.elements.start.value=week.start;form.elements.end.value=week.end;
       syncHistoryTimeFields(form);state.page=1;await loadHistory();
     }
+    if(a==='history-suggestion'){
+      $('#history-keyword').value=b.dataset.word;
+      state.page=1;
+      await loadHistory();
+    }
     if(a==='clear-history'){
       const form=$('#history-form');form.reset();syncHistoryTimeFields(form);
       $('#history-points').innerHTML=historyPointChapters(state.points);
@@ -501,7 +547,7 @@ document.addEventListener('click',async e=>{
     if(a==='delete-bank')modal('删除这个题库？','<p>已有作答记录的题库不能删除。未练习过的题库删除后无法恢复。</p><br><button class="btn danger" data-action="confirm-delete-bank">确认删除</button>');
     if(a==='confirm-delete-bank'){await api('/question-banks/'+state.bank.id,{method:'DELETE'});$('#modal').close();await navigate('banks');}
     if(a==='show-reference'){if(state.referenceOpen){$('#reference-answer').innerHTML='';state.referenceOpen=false;b.textContent='展开参考答案';}else{const r=await api(`/questions/${state.question.id}/reference`);if(!sameView(scope))return;$('#reference-answer').innerHTML=`<div class="answer-block"><strong>参考答案</strong>\n${esc(r.answer??'未提供')}\n\n<strong>解析</strong>\n${esc(r.explanation??'未提供')}\n\n<span class="small muted">来源：${esc(r.source)}</span></div>`;state.referenceOpen=true;b.textContent='收起参考答案';}}
-    if(a==='page'){state.page=Number(b.dataset.page);if(state.view==='history')await loadHistory();if(state.view==='banks')await renderBanks();if(state.view==='uploaded-banks')await renderUploadedBanks();if(state.view==='questions')await loadQuestions();if(state.view==='practice')await loadAttempts();}
+    if(a==='page'){state.page=Number(b.dataset.page);if(state.view==='history')await loadHistory({keepFilters:true});if(state.view==='banks')await renderBanks();if(state.view==='uploaded-banks')await renderUploadedBanks();if(state.view==='questions')await loadQuestions();if(state.view==='practice')await loadAttempts();}
     if(a==='message-page'){saveChatDraft();state.anchorId=null;state.messagePage=Number(b.dataset.page);if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });

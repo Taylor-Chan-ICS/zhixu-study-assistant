@@ -59,6 +59,33 @@ def test_course_switch_scopes_history_and_knowledge(client,db):
     assert not client.get(A+'/knowledge-points',params={'course_id':two}).json()
 
 
+def test_history_searches_saved_question_and_answer_fragments(client, db, monkeypatch):
+    cid = course(client, '历史检索')
+    other = course(client, '另一门课程')
+    question = chat(db, cid, '能用 B-Tree 索引做范围查询吗？')
+    answer = Message(conversation_id=question.conversation_id, role='assistant', status='success',
+                     reply_to_id=question.id, content='范围查询可以先定位到 B-TREE 的叶节点。')
+    db.add(answer)
+    db.commit()
+    chat(db, cid, '只讨论 B-Tree 索引')
+    chat(db, cid, '只讨论范围查询')
+    chat(db, other, 'B-Tree 支持范围查询')
+
+    def unexpected_ai_call(*args, **kwargs):
+        pytest.fail('History search should not call the AI provider')
+
+    monkeypatch.setattr(ai, 'completion', unexpected_ai_call)
+    result = client.get(A+'/history', params={'course_id':cid, 'keyword':'  b-tree　范围查\t'})
+    assert result.status_code == 200, result.text
+    data = result.json()
+    assert data['total'] == 2
+    assert [(row['id'], row['role']) for row in data['items']] == [(answer.id, 'assistant'), (question.id, 'user')]
+    assert data['filters']['keyword'] == 'b-tree 范围查'
+    assert all(not row['knowledge_points'] for row in data['items'])
+    assert all(client.get(f"{A}/conversations/{row['conversation_id']}/messages",
+                          params={'anchor_id':row['id']}).status_code == 200 for row in data['items'])
+
+
 def test_material_job_persists_keywords_sources_and_deduplicates(client,db):
     cid=course(client);r=upload(client,cid);assert r.status_code==202,r.text
     data=r.json();tid=data['task']['id'];mid=data['id']
@@ -73,6 +100,25 @@ def test_material_job_persists_keywords_sources_and_deduplicates(client,db):
     assert client.get(f'{A}/materials/{mid}/file').content=='链表由节点和指针组成。'.encode()
     assert client.post(f'{A}/study-tasks/{tid}/retry').json()['status']=='success'
     assert db.scalar(select(func.count()).select_from(KnowledgeEvidence).where(KnowledgeEvidence.task_id==tid))==1
+
+
+def test_history_ignores_extracted_keywords_that_do_not_appear_in_messages(client, db):
+    cid = course(client)
+    material_task = upload(client, cid).json()['task']['id']
+    assert run(db, material_task).status == 'success'
+    note_url = f'{A}/courses/{cid}/notebook'
+    note = client.get(note_url).json()
+    message = chat(db, cid, '链表如何插入节点？')
+    legacy_task = StudyTask(course_id=cid, kind='memory', status='success', request_id=key(), mode='mock')
+    db.add(legacy_task)
+    db.flush()
+    legacy = KnowledgeEvidence(knowledge_point_id=note['points'][0]['id'], task_id=legacy_task.id,
+                               message_id=message.id, source_snapshot=message.content, keywords=['旧提炼词'])
+    db.add(legacy)
+    db.commit()
+
+    assert '旧提炼词' in {entry['name'] for entry in client.get(note_url).json()['keywords']}
+    assert client.get(A+'/history', params={'course_id':cid, 'keyword':'旧提炼词'}).json()['total'] == 0
 
 
 def test_outline_only_material_accepts_empty_points(client, db, monkeypatch):

@@ -460,7 +460,10 @@ test('history picker folds chapters, preserves cross-chapter selections, and onl
   const h=harness();
   h.run("state.points=[{id:1,name:'数据',chapter:'第1章 绪论',catalog_number:1,description:'基础 · 概述'},{id:2,name:'数据类型',chapter:'SQL',history_count:2}]");
   const form=h.run('historyFilters()');
-  assert.match(form,/<label>关键词[\s\S]*<label>开始时间[\s\S]*<label>结束时间[\s\S]*<legend>知识点/);
+  assert.match(form,/<label for="history-keyword">关键词（问答正文）[\s\S]*<label>开始时间[\s\S]*<label>结束时间[\s\S]*<legend>知识点/);
+  assert.match(form,/<input id="history-keyword" name="keyword" type="search"/);
+  assert.match(form,/<select name="sort"><option value="auto">优先最相关<\/option><option value="recent">优先最新<\/option>/);
+  assert.match(form,/<select name="role"><option value="">全部问答<\/option><option value="user">仅提问<\/option><option value="assistant">仅回答<\/option>/);
   assert.match(form,/id="history-points-hint"[^>]*>按住 ⌘ \/ Ctrl 可多选或取消选中。<\/p>/);
   assert.doesNotMatch(form,/筛选维度|不选即不限|时间（|<details[^>]* open/);
   const html=h.run("historyPointChapters(state.points,new Set(['1','2']),new Set(['SQL']))");
@@ -480,6 +483,51 @@ test('history uses closed minute boundaries and the last week shortcut follows B
   const other=h.run("filterParams({id:'quiz-form',fields:[['end','2026-11-08T23:59']]}).get('end_time')");
   assert.equal(other,'2026-11-08T23:59:00+08:00');
   assert.deepEqual(JSON.parse(h.run("JSON.stringify(lastWeekInputs(new Date('2026-11-08T16:00:00Z')))")),{start:'2026-11-02T00:00',end:'2026-11-08T23:59'});
+});
+test('submitted history keywords are literal text and pagination keeps the applied search',async()=>{
+  const h=harness();
+  h.run("beginView('history');FormData=class{constructor(form){return form.fields;}}");
+  const form=h.node('#history-form');
+  Object.assign(form,{id:'history-form',fields:[['keyword','  SQL 50%_  '],['sort','recent'],['role','assistant']],querySelector(){return null;}});
+  const submit=h.dispatch('submit',{target:form,preventDefault(){}});
+  const query=new URLSearchParams(h.requests[0].url.split('?')[1]);
+  assert.equal(query.get('keyword'),'SQL 50%_');
+  assert.equal(query.get('sort'),'recent');
+  assert.equal(query.get('role'),'assistant');
+  assert.equal(query.get('page'),'1');
+  const result={items:[diagramMessage()],total:21,sort:'recent',filters:{keyword:query.get('keyword'),role:query.get('role')}};
+  h.requests[0].resolve(result);
+  h.requests[1].resolve([]);
+  await submit;
+  assert.match(h.node('#history-results').innerHTML,/正文关键词：SQL 50%_ · [^<]+ · 仅回答/);
+
+  form.fields=[['keyword','尚未提交的关键词'],['sort','auto'],['role','user']];
+  const nextPage=h.dispatch('click',{target:{closest:()=>({dataset:{action:'page',page:'2'}})}});
+  const nextQuery=new URLSearchParams(h.requests[2].url.split('?')[1]);
+  assert.equal(nextQuery.get('keyword'),query.get('keyword'));
+  assert.equal(nextQuery.get('sort'),query.get('sort'));
+  assert.equal(nextQuery.get('role'),query.get('role'));
+  assert.equal(nextQuery.get('page'),'2');
+  h.requests[2].resolve(result);
+  h.requests[3].resolve([]);
+  await nextPage;
+});
+test('ranked history escapes highlighted excerpts and keeps the original answer available',async()=>{
+  const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams({keyword:'3NF'});");
+  const messages=[diagramMessage({content:'**用于回看的完整回答**',search_excerpt:[
+    {text:'… <img src=x> ',match:false},{text:'第三范式<&>',match:true},{text:' 的条件…',match:false}
+  ]})];
+  const loading=h.run('loadHistory()');
+  h.requests[0].resolve({items:messages,total:1,sort:'relevance',filters:{keyword:'3NF'}});
+  h.requests[1].resolve([]);
+  await loading;
+  const html=h.node('#history-results').innerHTML;
+  assert.match(html,/按相关性排列/);
+  assert.match(html,/&lt;img src=x&gt; <mark>第三范式&lt;&amp;&gt;<\/mark> 的条件…/);
+  assert.doesNotMatch(html,/<img src=x>/);
+  assert.match(html,/<details class="history-full"><summary>展开全文<\/summary>[\s\S]*<strong>用于回看的完整回答<\/strong>/);
+  assert.match(html,/chen-diagram-image/);
+  assert.match(html,/data-action="open-conversation" data-id="8" data-message-id="42"/);
 });
 test('history results and cited-message modal preserve diagram images',async()=>{
   const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams();");

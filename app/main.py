@@ -3,7 +3,7 @@ import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional, List
+from typing import Literal, Optional, List
 from urllib.parse import urlparse
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -21,7 +21,7 @@ from .models import (User, Course, Conversation, Message, KnowledgePoint, Messag
                      MessageReference, QuestionBank, Question, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, now)
 from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs
 from .security import current_user, signer, verify_password, hash_password
-from .history import history_query, valid_tags
+from .history import history_excerpt, history_excerpt_pattern, history_keyword_plan, history_query, valid_tags
 from .courses import own_course, ensure_default_course
 from .model_catalog import effective_model, validate_model_selection
 
@@ -424,15 +424,28 @@ def retry_message(mid: int, user: User = Depends(current_user), db: DBSession = 
 def search_history(course_id: Optional[int] = None, keyword: Optional[str] = Query(None, max_length=200),
                    start_time: Optional[datetime] = None, end_time: Optional[datetime] = None,
                    knowledge_point_ids: List[int] = Query(default=[]), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                   sort: Literal['auto', 'relevance', 'recent'] = 'auto', role: Optional[Literal['user', 'assistant']] = None,
                    user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     course_id = own_course(db, user, course_id).id
     try:
         args = SearchArgs(start_time=start_time, end_time=end_time, keyword=keyword, knowledge_point_ids=knowledge_point_ids)
     except ValueError:
         raise HTTPException(422, '时间必须包含时区，且筛选参数需合法')
-    q = history_query(db, user.id, course_id, args)
-    result = page_result(db, q, lambda m: message_data(db, m), page, page_size)
-    result['filters'] = args.model_dump(mode='json')
+    order = 'relevance' if args.keyword and sort != 'recent' else 'recent'
+    groups, suggestion = history_keyword_plan(db, course_id, args.keyword)
+    pattern = history_excerpt_pattern(groups)
+    q = history_query(db, user.id, course_id, args, match_groups=groups, sort=order, role=role)
+
+    def serialize_message(message):
+        data = message_data(db, message)
+        if pattern is not None:
+            data['search_excerpt'] = history_excerpt(message.content, pattern)
+        return data
+
+    result = page_result(db, q, serialize_message, page, page_size)
+    result['sort'] = order
+    result['suggested_keyword'] = suggestion if result['total'] == 0 else None
+    result['filters'] = {**args.model_dump(mode='json'), 'role': role}
     return result
 
 @app.post(API + '/question-banks/preview')

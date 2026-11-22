@@ -20,7 +20,7 @@
 | GET `/conversations/{id}/messages` | 按时间、编号升序，分页默认 50 |
 | GET `/messages/{id}` | 消息详情，含状态、标签、引用与工具执行记录 |
 | GET `/messages/{id}/diagram.svg` | 成功助手消息的陈氏 ER 图，检查消息归属；`download=true` 下载 SVG，缺图/无效结构404 |
-| GET `/history` | `course_id,keyword,start_time,end_time,knowledge_point_ids,page,page_size` |
+| GET `/history` | `course_id,keyword,role,sort,start_time,end_time,knowledge_point_ids,page,page_size` |
 | GET `/question-banks` | 当前用户当前课程题库列表 |
 | GET/DELETE `/question-banks/{id}` | 详情或删除；已有作答不可删除 |
 | GET `/questions` | `course_id,bank_id,question_type,keyword,knowledge_point_ids,page,page_size` |
@@ -29,7 +29,15 @@
 | POST `/questions/{id}/attempts` | `submitted_answer,request_id`，重复请求不重复保存；不同作答应使用新请求编号 |
 | GET `/questions/{id}/attempts` | 当前用户历次作答，按时间、编号倒序 |
 
-`keyword` 按正文/题干字面子串匹配，不把 `%`、`_` 当通配符。时间必须包含时区，如 `2026-11-02T00:00:00+08:00`，历史检索包含起止两个时刻，允许起止相同。学习记忆页面按北京时间选择到分钟，结束分钟内的记录均计入。查询参数应由 URL 编码工具生成，避免 `+` 被当空格。
+`GET /history` 在当前账号和课程的成功问答正文中检索。用空白分隔多个词，每个词都须在同一条消息中匹配，顺序不限，英文字母忽略大小写。输入与课程目录中的知识点名称或别名唯一对应时，也可命中该点登记的其他写法。多词术语按完整短语识别，因此 `GROUP BY 聚合` 可以找到同时出现「分组查询」和「聚合」的消息。两个字及以上的中文片段还会查找包含该片段的课程术语，并用其已有别名搜正文，例如「范式」可命中 `3NF` 或 `BCNF`，「依赖」可命中 `FD`。历史记录无需补打标签。
+
+`role=user|assistant` 可限定只搜提问或回答。排序接受 `sort=auto|relevance|recent`。有词时默认按相关性，优先匹配整段输入，其次按直接命中的词数，再按消息时间和编号降序。无词时总是按时间和编号降序。响应的 `sort` 返回实际排序。关键词、消息类型、时间、知识点同时生效，多选知识点满足任意一个即可。
+
+带关键词时，结果另外返回纯文本 `search_excerpt`（数组元素含 `text` 和布尔值 `match`），页面用它高亮原文中的命中片段。原文内容和定位信息仍可读取。零结果时，`suggested_keyword` 可返回输入句子中已登记的课程术语，点击后才重新检索。整个流程由服务端查询完成。
+
+`GET /questions` 的 `keyword` 按题干里的完整字面子串匹配。两处均把 `%`、`_` 当作普通字符。学习记忆中，自动扩展的英文别名按完整术语匹配，例如 `COUNT` 不会在 `account` 中命中。
+
+时间必须包含时区，如 `2026-11-02T00:00:00+08:00`，历史检索包含起止两个时刻，允许起止相同。学习记忆页面按北京时间选择到分钟，结束分钟内的记录均计入。查询参数应由 URL 编码工具生成，避免 `+` 被当空格。
 
 ## A 复杂业务与 AI
 
