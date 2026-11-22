@@ -24,14 +24,14 @@ test('registration screen exposes clear requirements and returns to login withou
   const h=harness();h.run("renderLogin('register')");const html=h.node('#root').innerHTML;
   assert.match(html,/id="register-form"/);assert.match(html,/name="confirm_password"/);assert.match(html,/8–200 个字符/);assert.match(html,/字母不区分大小写/);
   assert.match(html,/autocomplete="new-password"/);assert.match(html,/role="group" aria-label="账号访问方式"/);
-  assert.match(html,/注册后默认进入数据库系统概论，也可添加其他课程/);
+  assert.match(html,/<h2>创建账号<\/h2>/);assert.match(html,/type="submit">注册 /);
   h.node('#auth-login-name').value='alice';h.run("switchAuthMode('login')");
   assert.match(h.node('#root').innerHTML,/id="login-form"/);assert.doesNotMatch(h.node('#root').innerHTML,/confirm_password/);
   assert.match(h.node('#root').innerHTML,/value="alice"/);assert.match(h.node('#root').innerHTML,/autocomplete="current-password"/);
 });
 test('mismatched registration passwords show inline error without sending a request',async()=>{
   const h=harness(),f=h.form({login_name:'alice',password:'GoodPass123',confirm_password:'Different123'});await h.call(f);
-  assert.equal(h.requests.length,0);assert.match(f.error.innerHTML,/两次输入的密码不一致/);assert.equal(f.submit.disabled,false);
+  assert.equal(h.requests.length,0);assert.match(f.error.innerHTML,/两次密码不一致/);assert.equal(f.submit.disabled,false);
 });
 test('invalid names and weak passwords are rejected before creating an account',async()=>{
   for(const values of [{login_name:'1bad',password:'GoodPass123',confirm_password:'GoodPass123'},{login_name:'alice',password:'OnlyLetters',confirm_password:'OnlyLetters'}]){
