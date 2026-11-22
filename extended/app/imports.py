@@ -13,7 +13,7 @@ from .models import KnowledgePoint
 MAX_BYTES = MAX_UPLOAD_BYTES
 PREVIEWS = RUNTIME / 'previews'
 PREVIEWS.mkdir(exist_ok=True)
-TYPES = {'single_choice', 'multiple_choice', 'true_false', 'short_answer'}
+TYPES = {'single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer'}
 
 def normalize_rows(db, course_id, rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_QUESTIONS:

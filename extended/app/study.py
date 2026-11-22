@@ -33,7 +33,7 @@ class Extraction(Input):
     points: List[Point] = Field(min_length=1, max_length=18)
 
 class GeneratedQuestion(Input):
-    question_type: Literal['single_choice', 'true_false', 'short_answer']
+    question_type: Literal['single_choice', 'true_false', 'short_answer', 'extended_answer']
     stem: str = Field(min_length=1, max_length=3000)
     options: Optional[Dict[str, str]] = None
     answer: str = Field(min_length=1, max_length=4000)
@@ -216,17 +216,19 @@ def generate_quiz(db, task, sources, batches):
             '优先使用单选和判断题以便客观反馈，可适当搭配简答。' if recommendation else '')
         output=json_model('你是课程考察助手。依据本次提供的学习历史或课件自主选择考点并生成新题，不能只复述用户疑问当结论。'
             '要求题意明确、答案正确、解析说明理由；历史中的错误必须指出并核验，依据不足少出题。'
-            'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/true_false/short_answer",'
-            '"stem":"题干","options":{"A":"选项","B":"选项"},"answer":"单选填选项键；判断填正确或错误；简答填参考要点",'
+            'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/true_false/short_answer/extended_answer",'
+            '"stem":"题干","options":{"A":"选项","B":"选项"},"answer":"单选填选项键；判断填正确或错误；简答填参考要点；大题须包含多问或完整推导，填写分步评分要点",'
             '"explanation":"解析","knowledge_points":["考点"],"source_ids":["输入来源id"]}]}。非选择题 options=null。'
-            'source_ids只允许引用输入来源，至多生成指定题量，不编造来源，不重复出题。'+focus_instruction,
+            'source_ids只允许引用输入来源，若指定 question_type，所有题都使用该类型；至多生成指定题量，不编造来源，不重复出题。'+focus_instruction,
             {'count':task.parameters.get('count',5),'difficulty':task.parameters.get('difficulty','适中'),
-             'basis':task.parameters.get('basis','history'),'sources':selected,
+             'basis':task.parameters.get('basis','history'),'question_type':task.parameters.get('question_type'),'sources':selected,
              **({'recommendation':recommendation,'prior_question_stems':task.parameters.get('recommendation_prior_stems',[])[:20]} if recommendation else {})},QuizOutput)
     source_map={s['id']:s for s in selected};seen=set()
     if len(output.questions)>task.parameters.get('count',5):
         raise ai.AIError('模型生成题量超过请求范围')
     for i,q in enumerate(output.questions,1):
+        if model_settings.active()['mode'] != 'mock' and task.parameters.get('question_type') and q.question_type != task.parameters['question_type']:
+            raise ai.AIError('生成题型与要求不一致，请重试。')
         normalized=re.sub(r'\s+','',q.stem).casefold()
         if normalized in seen or not set(q.source_ids).issubset(source_map):
             raise ai.AIError('生成题目重复或引用无效，未保存。')

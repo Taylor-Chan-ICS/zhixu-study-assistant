@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.dialects.postgresql import insert
 from . import config, study, materials, model_settings, material_attachments as attachments
 from .db import get_db
+from . import grading
 from .security import current_user
 from .courses import own_course
 from .history import valid_tags
@@ -30,6 +31,7 @@ class QuizInput(MemoryInput):
     basis: Literal['history','materials']='history'
     count: int=Field(default=5,ge=1,le=10)
     difficulty: Literal['基础','适中','进阶']='适中'
+    question_type: Optional[Literal['single_choice','true_false','short_answer','extended_answer']]=None
 
 class RecommendedQuizInput(Input):
     request_id: str=Field(min_length=8,max_length=80)
@@ -212,6 +214,8 @@ def make_history_job(db,user,cid,body,kind):
     if body.start_time and body.end_time and body.start_time>=body.end_time:
         raise HTTPException(422,'开始时间必须早于结束时间')
     params=body.model_dump(mode='json',exclude={'request_id','limit'})
+    if params.get('question_type') is None:
+        params.pop('question_type', None)
     if params.get('basis')=='materials' and (body.knowledge_point_ids or body.start_time or body.end_time):
         raise HTTPException(422,'课件出题不使用聊天时间/知识点筛选，请清空筛选后重试')
     # Preserve the cutoff across repeated requests even if new messages have arrived.
@@ -356,7 +360,7 @@ def assessment_questions(tid:int,user:User=Depends(current_user),db:DBSession=De
     for q in db.scalars(select(AssessmentQuestion).where(AssessmentQuestion.task_id==tid).order_by(AssessmentQuestion.position)):
         attempts=db.scalars(select(AssessmentAttempt).where(AssessmentAttempt.question_id==q.id).order_by(AssessmentAttempt.id)).all()
         row=dict(id=q.id,position=q.position,question_type=q.question_type,stem=q.stem,options=q.options,knowledge_points=q.knowledge_points,
-            attempts=[dict(id=a.id,submitted_answer=a.submitted_answer,is_correct=a.is_correct,answered_at=a.answered_at) for a in attempts])
+            attempts=[dict(id=a.id,submitted_answer=a.submitted_answer,is_correct=a.is_correct,grading=a.grading,answered_at=a.answered_at) for a in attempts])
         if attempts:
             row.update(answer=q.answer,explanation=q.explanation,sources=q.sources)
         else:
@@ -366,18 +370,29 @@ def assessment_questions(tid:int,user:User=Depends(current_user),db:DBSession=De
 
 @router.post('/assessment-questions/{qid}/attempts',status_code=201)
 def submit_assessment(qid:int,body:Attempt,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    return save_assessment(db, user, qid, body.submitted_answer, body.request_id)
+
+
+@router.post('/assessment-questions/{qid}/attachment-attempts', status_code=201)
+def submit_assessment_attachment(qid:int, request_id:str=Form(..., min_length=8, max_length=80),
+        submitted_answer:str=Form('', max_length=12000), attachment:UploadFile=File(...),
+        user:User=Depends(current_user), db:DBSession=Depends(get_db)):
+    return save_assessment(db, user, qid, submitted_answer, request_id, grading.read_attachment(attachment))
+
+
+def save_assessment(db, user, qid, answer, request_id, attachment=None):
     q=db.get(AssessmentQuestion,qid)
     if not q:raise HTTPException(404,'题目不存在')
     task=own_task(db,user,q.task_id)
     db.scalar(select(AssessmentQuestion).where(AssessmentQuestion.id==qid).with_for_update())
-    old=db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.question_id==qid,AssessmentAttempt.request_id==body.request_id))
+    old=db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.question_id==qid,AssessmentAttempt.request_id==request_id))
     if old:
-        if old.submitted_answer!=body.submitted_answer:raise HTTPException(409,'相同请求标识不能用于不同作答')
+        if old.submitted_answer!=answer or (old.grading or {}).get('attachment') != (attachment[0] if attachment else None):raise HTTPException(409,'相同请求标识不能用于不同作答')
         a=old
     else:
-        if q.question_type=='single_choice' and body.submitted_answer not in q.options:raise HTTPException(422,'请选择有效选项')
-        if q.question_type=='true_false' and body.submitted_answer not in ('正确','错误'):raise HTTPException(422,'请选择正确或错误')
-        correct=None if q.question_type=='short_answer' or task.mode=='mock' else body.submitted_answer==q.answer
-        a=AssessmentAttempt(question_id=qid,submitted_answer=body.submitted_answer,request_id=body.request_id,is_correct=correct)
+        if q.question_type=='single_choice' and (attachment or answer not in q.options):raise HTTPException(422,'请选择有效选项')
+        if q.question_type=='true_false' and (attachment or answer not in ('正确','错误')):raise HTTPException(422,'请选择正确或错误')
+        correct, feedback = grading.grade(user, q, answer, attachment, offline=task.mode=='mock')
+        a=AssessmentAttempt(question_id=qid,submitted_answer=answer,request_id=request_id,is_correct=correct,grading=feedback)
         db.add(a);db.commit()
-    return dict(id=a.id,is_correct=a.is_correct,submitted_answer=a.submitted_answer,answer=q.answer,explanation=q.explanation,sources=q.sources)
+    return dict(id=a.id,is_correct=a.is_correct,grading=a.grading,submitted_answer=a.submitted_answer,answer=q.answer,explanation=q.explanation,sources=q.sources)

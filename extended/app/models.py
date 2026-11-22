@@ -100,7 +100,7 @@ class Question(Base):
     options = Column(JSONB)
     answer = Column(Text)
     explanation = Column(Text)
-    __table_args__ = (CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer')"), Index('ix_question_type', 'bank_id', 'question_type'))
+    __table_args__ = (CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer','extended_answer')"), Index('ix_question_type', 'bank_id', 'question_type'))
 
 class QuestionKnowledgePoint(Base):
     __tablename__ = 'question_knowledge_points'
@@ -116,6 +116,7 @@ class AnswerAttempt(Base):
     question_id = Column(Integer, ForeignKey('questions.id', ondelete='RESTRICT'), nullable=False)
     submitted_answer = Column(Text, nullable=False)
     is_correct = Column(Boolean, nullable=True)
+    grading = Column(JSONB)
     request_id = Column(String(80), nullable=False)
     answered_at = Column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (UniqueConstraint('user_id', 'request_id'), Index('ix_attempt_history', 'user_id', 'question_id', 'answered_at'))
@@ -183,7 +184,7 @@ class AssessmentQuestion(Base):
     knowledge_points = Column(JSONB, nullable=False, default=list)
     sources = Column(JSONB, nullable=False, default=list)
     __table_args__ = (UniqueConstraint('task_id', 'position'),
-        CheckConstraint("question_type IN ('single_choice','true_false','short_answer')"),)
+        CheckConstraint("question_type IN ('single_choice','true_false','short_answer','extended_answer')"),)
 
 class AssessmentAttempt(Base):
     __tablename__ = 'assessment_attempts'
@@ -191,6 +192,7 @@ class AssessmentAttempt(Base):
     question_id = Column(Integer, ForeignKey('assessment_questions.id', ondelete='RESTRICT'), nullable=False, index=True)
     submitted_answer = Column(Text, nullable=False)
     is_correct = Column(Boolean)
+    grading = Column(JSONB)
     request_id = Column(String(80), nullable=False)
     answered_at = Column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (UniqueConstraint('question_id', 'request_id'),)
