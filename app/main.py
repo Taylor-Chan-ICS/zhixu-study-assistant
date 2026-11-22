@@ -5,20 +5,20 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from urllib.parse import urlparse
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query, Request, Response
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.openapi.utils import get_openapi
-from sqlalchemy import select, func, delete, update, or_, and_
+from sqlalchemy import select, func, delete, update, or_, and_, literal, case, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
-from . import config, ai, imports, study, material_attachments, chen
+from . import config, ai, imports, study, material_attachments, chen, grading
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
 from .db import get_db
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
-                     MessageReference, QuestionBank, Question, QuestionKnowledgePoint, AnswerAttempt, now)
+                     MessageReference, QuestionBank, Question, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, now)
 from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_query, valid_tags
@@ -133,7 +133,7 @@ def question_data(db, q):
                 knowledge_points=[dict(id=p.id, name=p.name) for p in tags])
 
 def attempt_data(a):
-    return dict(id=a.id, question_id=a.question_id, submitted_answer=a.submitted_answer, is_correct=a.is_correct, answered_at=a.answered_at)
+    return dict(id=a.id, question_id=a.question_id, submitted_answer=a.submitted_answer, is_correct=a.is_correct, grading=a.grading, answered_at=a.answered_at)
 
 @app.get(API + '/health')
 def health(db: DBSession = Depends(get_db)):
@@ -492,6 +492,41 @@ def delete_bank(bid: int, user: User = Depends(current_user), db: DBSession = De
     db.commit()
     return {'ok': True}
 
+@app.get(API + '/my-questions')
+def my_questions(course_id: Optional[int] = None, question_type: Optional[str] = None,
+                 source: Optional[str] = None, status: Optional[str] = None,
+                 page: int = Query(1, ge=1), user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    cid = own_course(db, user, course_id).id
+    uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type,
+                      Question.stem, literal(None).cast(StudyTask.id.type).label('task_id')).join(
+        QuestionBank, QuestionBank.id == Question.bank_id).where(QuestionBank.course_id == cid, QuestionBank.user_id == user.id)
+    generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'),
+                       AssessmentQuestion.question_type, AssessmentQuestion.stem, StudyTask.id.label('task_id')).join(
+        StudyTask, StudyTask.id == AssessmentQuestion.task_id).where(StudyTask.course_id == cid, StudyTask.status == 'success')
+    questions = union_all(uploaded, generated).subquery()
+    upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct).where(
+        AnswerAttempt.question_id == questions.c.id, AnswerAttempt.user_id == user.id,
+        questions.c.source == 'upload').order_by(AnswerAttempt.id.desc()).limit(1).lateral()
+    system_last = select(AssessmentAttempt.id, AssessmentAttempt.is_correct).where(
+        AssessmentAttempt.question_id == questions.c.id, questions.c.source == 'system'
+    ).order_by(AssessmentAttempt.id.desc()).limit(1).lateral()
+    attempted = func.coalesce(upload_last.c.id, system_last.c.id)
+    correct = func.coalesce(upload_last.c.is_correct, system_last.c.is_correct)
+    outcome = case((attempted.is_(None), 'unanswered'), (correct.is_(None), 'ungraded'),
+                   (correct.is_(True), 'correct'), else_='incorrect')
+    query = select(questions, outcome.label('status')).select_from(questions).outerjoin(upload_last, literal(True)).outerjoin(system_last, literal(True))
+    if question_type:
+        query = query.where(questions.c.question_type == question_type)
+    if source:
+        query = query.where(questions.c.source == source)
+    if status:
+        query = query.where(outcome == status)
+    size = 20
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    items = db.execute(query.order_by(questions.c.source, questions.c.id.desc()).limit(size).offset((page - 1) * size)).mappings()
+    return {'items': [dict(row) for row in items], 'total': total, 'page': page, 'page_size': size}
+
+
 @app.get(API + '/questions')
 def questions(course_id: Optional[int] = None, bank_id: Optional[int] = None, question_type: Optional[str] = None,
               keyword: Optional[str] = Query(None, max_length=200), knowledge_point_ids: List[int] = Query(default=[]),
@@ -524,14 +559,28 @@ def reference(qid: int, user: User = Depends(current_user), db: DBSession = Depe
 
 @app.post(API + '/questions/{qid}/attempts', status_code=201)
 def submit_attempt(qid: int, body: Attempt, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    return save_attempt(qid, body.submitted_answer, body.request_id, user, db)
+
+
+@app.post(API + '/questions/{qid}/attachment-attempts', status_code=201)
+def submit_attachment_attempt(qid: int, request_id: str = Form(..., min_length=8, max_length=80),
+                              submitted_answer: str = Form('', max_length=12000), attachment: UploadFile = File(...),
+                              user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    return save_attempt(qid, submitted_answer, request_id, user, db, grading.read_attachment(attachment))
+
+
+def save_attempt(qid, answer, request_id, user, db, attachment=None):
     q = own_question(db, user, qid)
     own_bank(db, user, q.bank_id, lock=True)
-    old = db.scalar(select(AnswerAttempt).where(AnswerAttempt.user_id == user.id, AnswerAttempt.request_id == body.request_id))
+    old = db.scalar(select(AnswerAttempt).where(AnswerAttempt.user_id == user.id, AnswerAttempt.request_id == request_id))
     if old:
-        if old.question_id != qid or old.submitted_answer != body.submitted_answer:
+        if old.question_id != qid or old.submitted_answer != answer or (old.grading or {}).get('attachment') != (attachment[0] if attachment else None):
             raise HTTPException(409, '相同请求标识不能用于不同作答')
         return attempt_data(old)
-    a = AnswerAttempt(user_id=user.id, question_id=qid, submitted_answer=body.submitted_answer, request_id=body.request_id, is_correct=None)
+    if attachment and q.question_type not in ('short_answer', 'extended_answer'):
+        raise HTTPException(422, '仅简答题和大题支持作答附件')
+    correct, feedback = grading.grade(user, q, answer, attachment)
+    a = AnswerAttempt(user_id=user.id, question_id=qid, submitted_answer=answer, request_id=request_id, is_correct=correct, grading=feedback)
     db.add(a)
     db.commit()
     return attempt_data(a)
