@@ -3,7 +3,7 @@ let studyPoll;
 const statuses={pending:'等待处理',running:'正在处理',success:'已完成',failed:'处理失败'};
 function stopStudyPolling(){clearTimeout(studyPoll);}
 function pollStudy(callback){stopStudyPolling();const scope=viewScope();studyPoll=setTimeout(async()=>{if(!state.user||!sameView(scope))return;try{await callback();}catch(e){if(sameView(scope))toast(e.message);}},3000);}
-function renderNoCourse(){$('#workspace').innerHTML=heading('01','从一门课程开始','为今天想学的内容创建一个独立空间。')+'<section class="panel empty"><strong>你的课程，由你命名</strong><p>数据库、数据结构、英语……课件、聊天和练习会随课程一起保存。</p><button class="btn" data-action="new-course">＋ 创建第一门课程</button></section>';}
+function renderNoCourse(){$('#workspace').innerHTML=heading('01','我的课程','')+'<section class="panel empty"><strong>暂无课程</strong><button class="btn" data-action="new-course">＋ 创建课程</button></section>';}
 async function switchCourse(id){
   if(state.busy){if($('#course-select'))$('#course-select').value=state.course?.id||'';toast('请等待当前回答完成');return;}
   saveChatDraft();stopStudyPolling();state.courseEpoch=(state.courseEpoch||0)+1;state.historyReturnCourse=null;
@@ -27,15 +27,36 @@ function courseWelcome(){
   const topic=state.points[0]?.name;
   const database=state.course?.name==='数据库系统概论';
   const prompts=database?[
-    ['理解第三范式','结合函数依赖与实例讲解','第三范式和 BCNF 有什么区别？请结合函数依赖和具体例子说明。'],
-    ['练习 SQL 查询','从连接查询到分组统计','请用学生、课程和选课关系，讲解 JOIN 与 GROUP BY 的用法。']
+    ['第三范式与 BCNF','结合函数依赖举例','第三范式和 BCNF 有什么区别？请结合函数依赖和具体例子说明。'],
+    ['练习 SQL 查询','连接查询与分组统计','请用学生、课程和选课关系，讲解 JOIN 与 GROUP BY 的用法。']
   ]:[
-    [topic?'聊聊'+topic:'讨论一个新问题','把复杂概念讲清楚',topic?'什么是'+topic+'？请用一个具体例子解释。':'请帮我规划这门课程的学习方法。'],
-    ['联系实际例子','理解概念与常见误区','请结合这门课程的实际例子，解释一个核心概念，并指出常见误区。']
+    [topic?'了解'+topic:'制定学习计划','',topic?'什么是'+topic+'？请用一个具体例子解释。':'请帮我规划这门课程的学习方法。'],
+    ['举个例子','','请结合这门课程的实际例子，解释一个核心概念，并指出常见误区。']
   ];
-  return `<div class="welcome"><div class="welcome-symbol">${icon('dialogue')}</div><span class="welcome-kicker">${esc(state.course?.name||'课程')} · 学习助手</span><h2>${database?'从数据库的一次提问开始':'今天，想弄懂些什么？'}</h2><p>${database?'讨论 SQL、关系模式与范式，':'从课程中的一个问题开始，'}<br class="desktop-break">按时间、关键词和知识点找回学习记录。</p><div class="prompt-grid">${prompts.map(([title,hint,text])=>`<button class="prompt" data-action="prompt" data-text="${esc(text)}"><span class="prompt-icon">${icon('chat')}</span><span><strong>${esc(title)}</strong><small>${esc(hint)}</small></span>${icon('chevron')}</button>`).join('')}<button class="prompt" data-action="navigate" data-view="history"><span class="prompt-icon">${icon('history')}</span><span><strong>找回历史问答</strong><small>按时间、关键词、知识点检索</small></span>${icon('chevron')}</button><button class="prompt" data-action="navigate" data-view="notebook"><span class="prompt-icon">${icon('notebook')}</span><span><strong>浏览课程知识点</strong><small>查看课程脉络与学习依据</small></span>${icon('chevron')}</button></div></div>`;
+  return `<div class="welcome"><div class="welcome-symbol">${icon('dialogue')}</div><span class="welcome-kicker">${esc(state.course?.name||'课程')}</span><h2>开始提问</h2><div class="prompt-grid">${prompts.map(([title,hint,text])=>`<button class="prompt" data-action="prompt" data-text="${esc(text)}"><span class="prompt-icon">${icon('chat')}</span><span><strong>${esc(title)}</strong>${hint?`<small>${esc(hint)}</small>`:''}</span>${icon('chevron')}</button>`).join('')}<button class="prompt" data-action="navigate" data-view="history"><span class="prompt-icon">${icon('history')}</span><span><strong>搜索历史问答</strong></span>${icon('chevron')}</button><button class="prompt" data-action="navigate" data-view="notebook"><span class="prompt-icon">${icon('notebook')}</span><span><strong>查看课程知识点</strong></span>${icon('chevron')}</button></div></div>`;
 }
-function courseModal(rename=false){modal(rename?'重命名课程':'新增课程',`<form id="course-form" data-rename="${rename?'yes':''}"><p class="small muted">每门课程独立保存课件、聊天、知识点和考察记录。</p><label>课程名称<input name="name" value="${rename?esc(state.course.name):''}" maxlength="160" placeholder="例如：数据结构" required></label><label>课程说明（可选）<textarea name="description" maxlength="3000">${rename?esc(state.course.description):''}</textarea></label><button class="btn" type="submit">${rename?'保存名称':'创建课程'}</button></form>`);}
+function courseModal(rename=false){modal(rename?'重命名课程':'新增课程',`<form id="course-form" data-rename="${rename?'yes':''}"><label>课程名称<input name="name" value="${rename?esc(state.course.name):''}" maxlength="160" placeholder="例如：数据结构" required></label><label>课程说明（可选）<textarea name="description" maxlength="3000">${rename?esc(state.course.description):''}</textarea></label><button class="btn" type="submit">${rename?'保存名称':'创建课程'}</button></form>`);}
+function materialFileUrl(value,id){
+  if(typeof value!=='string'||!Number.isSafeInteger(Number(id))||Number(id)<1)return '';
+  const match=value.match(/^\/api\/v1\/materials\/(\d+)\/(?:file|original)(?:\?[A-Za-z0-9_%=&+.-]+)?$/);
+  return match&&Number(match[1])===Number(id)?value:'';
+}
+function materialFiles(m){
+  const builtin=!!m.task?.parameters?.builtin;
+  const original=m.original_file===undefined&&!builtin?{filename:m.filename,size:m.size,available:true,download_url:`/api/v1/materials/${m.id}/file`}:m.original_file;
+  const download=original?.available?materialFileUrl(original.download_url,m.id):'';
+  const extension=String(original?.filename||m.display_name||m.filename||'').split('.').pop().toLowerCase();
+  return {original,download,preview:download&&extension==='pdf'?materialFileUrl(original.preview_url,m.id):'',text:materialFileUrl(m.text_file_url===undefined&&builtin?`/api/v1/materials/${m.id}/file`:m.text_file_url,m.id),extension};
+}
+function materialSize(size){const n=Number(size);return Number.isFinite(n)&&n>=0?(n>=1024*1024?(n/1024/1024).toFixed(1)+' MB':(n/1024).toFixed(1)+' KB'):'大小未知';}
+function materialFileSummary(m){
+  const f=materialFiles(m);
+  return f.original?`${esc(f.extension.toUpperCase())} 原始附件 · ${materialSize(f.original.size)}`:f.text?`文字提取版 · ${materialSize(m.size)}`:'无可用文件';
+}
+function materialFileActions(m){
+  const f=materialFiles(m);
+  return `${f.preview?`<a class="btn secondary" href="${esc(f.preview)}" target="_blank" rel="noopener noreferrer">打开 PDF ↗</a>`:''}${f.download?`<a class="btn secondary" href="${esc(f.download)}" download>下载原始附件 ↓</a>`:''}${f.text?`<a class="btn quiet" href="${esc(f.text)}" download>下载文字提取版 ↓</a>`:''}${!f.download?`<span class="small muted">${f.original?'原始附件暂不可用':f.text?'原始附件未提供':'暂无下载'}</span>`:''}`;
+}
 const MATERIAL_TABS=[
   {key:'all',label:'全部'},
   {key:'slides',label:'课件'},
@@ -55,57 +76,71 @@ function materialCategory(name){
 function materialTabs(active,counts){
   return `<div class="sub-tabs" role="tablist" aria-label="课程资料分类">${MATERIAL_TABS.map(t=>`<button role="tab" data-action="material-tab" data-tab="${t.key}" class="${active===t.key?'active':''}" aria-selected="${active===t.key}">${esc(t.label)}<span class="tab-count">${counts[t.key]||0}</span></button>`).join('')}</div>`;
 }
-function materialFileUrl(value,id){
-  if(typeof value!=='string'||!Number.isSafeInteger(Number(id))||Number(id)<1)return '';
-  const match=value.match(/^\/api\/v1\/materials\/(\d+)\/(?:file|original)(?:\?[A-Za-z0-9_%=&+.-]+)?$/);
-  return match&&Number(match[1])===Number(id)?value:'';
+function materialCard(m){
+  return `<article class="panel study-card material-card"><div class="row between wrap"><h3>${esc(materialName(m))}</h3>${taskStatus(m.task,m.attachment_only)}</div><p class="small muted">${materialFileSummary(m)} · ${fmt(m.created_at)}</p><div class="row wrap material-actions"><button class="btn quiet" data-action="material-detail" data-id="${m.id}">${m.attachment_only?'查看附件详情':'查看文字'}</button>${materialFileActions(m)}</div></article>`;
 }
-function materialFiles(m){
-  const builtin=!!m.task?.parameters?.builtin;
-  const original=m.original_file===undefined&&!builtin?{filename:m.filename,size:m.size,available:true,download_url:`/api/v1/materials/${m.id}/file`}:m.original_file;
-  const download=original?.available?materialFileUrl(original.download_url,m.id):'';
-  const extension=String(original?.filename||m.display_name||m.filename||'').split('.').pop().toLowerCase();
-  return {original,download,preview:download&&extension==='pdf'?materialFileUrl(original.preview_url,m.id):'',text:materialFileUrl(m.text_file_url===undefined&&builtin?`/api/v1/materials/${m.id}/file`:m.text_file_url,m.id),extension};
+async function loadAllMaterials(){
+  const first=await api(`/courses/${state.course.id}/materials?page=1`);
+  const size=first.page_size||20;
+  let items=[...first.items];
+  const pages=Math.max(1,Math.ceil(first.total/size));
+  for(let p=2;p<=pages;p++){
+    const r=await api(`/courses/${state.course.id}/materials?page=${p}`);
+    items=items.concat(r.items);
+  }
+  return items;
 }
-function materialSize(size){const n=Number(size);return Number.isFinite(n)&&n>=0?(n>=1024*1024?(n/1024/1024).toFixed(1)+' MB':(n/1024).toFixed(1)+' KB'):'大小未知';}
-function materialFileSummary(m){
-  const f=materialFiles(m);
-  return f.original?`${esc(f.extension.toUpperCase())} 原始附件 · ${materialSize(f.original.size)}${f.download?'':' · 原始附件暂不可用'}`:f.text?`文字提取版 · ${materialSize(m.size)} · 尚未提供原始附件`:'尚未提供可下载的文件';
-}
-function materialFileActions(m){
-  const f=materialFiles(m);
-  return `${f.preview?`<a class="btn secondary" href="${esc(f.preview)}" target="_blank" rel="noopener noreferrer">打开 PDF ↗</a>`:''}${f.download?`<a class="btn secondary" href="${esc(f.download)}" download>下载原始附件 ↓</a>`:''}${f.text?`<a class="btn quiet" href="${esc(f.text)}" download>下载文字提取版 ↓</a>`:''}${!f.download?`<span class="small muted">${f.original?'原始附件暂不可用。':f.text?'当前仅有文字提取版，原始附件未提供。':'暂无可下载的原始附件或文字提取版。'}</span>`:''}`;
+function renderMaterials(){
+  const all=state.materialItems||[];
+  const tab=state.materialTab||'all';
+  const counts={};
+  for(const t of MATERIAL_TABS){counts[t.key]=t.key==='all'?all.length:all.filter(m=>materialCategory(materialName(m))===t.key).length;}
+  const filtered=tab==='all'?all:all.filter(m=>materialCategory(materialName(m))===tab);
+  const size=20,max=Math.max(1,Math.ceil(filtered.length/size));
+  const page=Math.min(state.materialPage||1,max);
+  state.materialPage=page;
+  const slice=filtered.slice((page-1)*size,page*size);
+  const cards=slice.map(materialCard).join('')||'<div class="panel empty">该分类下还没有资料。</div>';
+  $('#materials-list').innerHTML=materialTabs(tab,counts)+cards+(filtered.length>size?pagination(filtered.length,page,size,'material-list-page'):'');
 }
 function materialUploadLimit(attachmentOnly){const limit=Number(state.health?.limits?.[attachmentOnly?'material_attachment_bytes':'material_bytes']);return Number.isFinite(limit)&&limit>0?limit:(attachmentOnly?250:20)*1024*1024;}
-function materialUploadHelp(attachmentOnly){return attachmentOnly?`PDF / PPT / PPTX / DOC / DOCX / TXT / MD · 最大 ${materialUploadLimit(true)/1024/1024} MB。保留原始文件；扫描件也可保存，暂不参与 AI 检索与出题。`:`文本型 PDF / PPTX / DOCX / UTF-8 文本 · 最大 ${materialUploadLimit(false)/1024/1024} MB。保留原始文件并提取文字；扫描件可选择“仅保存附件”。`;}
+function materialUploadHelp(attachmentOnly){return attachmentOnly?`PDF / PPT / PPTX / DOC / DOCX / TXT / MD · 最大 ${materialUploadLimit(true)/1024/1024} MB，支持扫描件。`:`文本型 PDF / PPTX / DOCX / UTF-8 文本 · 最大 ${materialUploadLimit(false)/1024/1024} MB。扫描件可选择「仅保存附件」。`;}
 function updateMaterialUploadMode(form){
   const attachmentOnly=form.elements.attachment_only.value==='true';
   form.elements.file.accept=attachmentOnly?'.pdf,.ppt,.pptx,.doc,.docx,.txt,.md':'.pdf,.pptx,.docx,.txt,.md';
   form.querySelector('[data-material-help]').textContent=materialUploadHelp(attachmentOnly);
   form.querySelector('[type=submit]').textContent=attachmentOnly?'保存附件 ↗':'上传并自动整理 ↗';
 }
-function taskStatus(task,attachmentOnly=false){if(attachmentOnly||task?.parameters?.attachment_only)return '<span class="pill status-attachment">仅附件，尚未文字解析</span>';if(!task)return '';return `<span class="pill status-${task.status} ${task.mode==='mock'?'mock':''}">${task.mode==='local'?'本地文字已收录':statuses[task.status]}${task.status==='running'?' · '+task.progress+'%':''}${task.mode==='mock'?' · 离线示例':''}</span>${task.error?`<p class="error">${esc(task.error)}</p>`:''}${task.status==='failed'?`<button class="btn secondary" data-action="retry-task" data-id="${task.id}">重试</button>`:''}`;}
+function taskStatus(task,attachmentOnly=false){if(attachmentOnly||task?.parameters?.attachment_only)return '<span class="pill status-attachment">仅附件</span>';if(!task)return '';return `<span class="pill status-${task.status} ${task.mode==='mock'?'mock':''}">${task.mode==='local'?'本地文字已收录':statuses[task.status]}${task.status==='running'?' · '+task.progress+'%':''}${task.mode==='mock'?' · 离线示例':''}</span>${task.error?`<p class="error">${esc(task.error)}</p>`:''}${task.status==='failed'?`<button class="btn secondary" data-action="retry-task" data-id="${task.id}">重试</button>`:''}`;}
 function recommendationCount(value){const n=Number(value);return Number.isSafeInteger(n)&&n>=0?n:0;}
 function recommendationPercent(value){const n=Number(value);return value!=null&&Number.isFinite(n)&&n>=0&&n<=1?Math.round(n*100)+'%':'暂无';}
 function recommendationSnapshotHTML(task){
   const recommendation=task.recommendation||task.parameters?.recommendation;
   if(!recommendation||typeof recommendation!=='object')return '';
-  return `<div class="recommendation-snapshot"><span class="recommendation-kicker">本次推荐依据 · 创建时记录</span><strong>${esc(recommendation.topic||'学习复习')}</strong><p>${esc(recommendation.reason||'根据本课程的已评分作答选择复习方向。')}</p>${recommendation.confidence==='limited'?'<p class="small muted">当前样本较少，此次为复习建议，不能据此认定已形成稳定薄弱点。</p>':''}</div>`;
+  const facts=recommendationMetrics(recommendation);
+  const detail=[facts,recommendation.confidence==='limited'?'样本较少':''].filter(Boolean).join(' · ');
+  return `<div class="recommendation-snapshot"><span class="recommendation-kicker">创建时的推荐依据</span><strong>${esc(recommendation.topic||'复习')}</strong>${detail?`<p>${detail}</p>`:''}</div>`;
+}
+function recommendationMetrics(recommendation){
+  if(recommendation.question_count==null)return '';
+  const yesterday=recommendation.yesterday;
+  const recent=recommendationCount(yesterday?.question_count)?` · 昨日答错 ${recommendationCount(yesterday.incorrect_count)} / ${recommendationCount(yesterday.question_count)} 题`:'';
+  return `已评分 ${recommendationCount(recommendation.question_count)} 题 · 答对 ${recommendationCount(recommendation.correct_count)} 题 · 正确率 ${recommendationPercent(recommendation.accuracy)}${recent}`;
 }
 function recommendationsHTML(summary){
   const recommendations=Array.isArray(summary.recommendations)?summary.recommendations.slice(0,3):[];
-  const notice=summary.notice||(summary.status==='no_weakness'?'近期已评分记录没有需要优先复习的错题，可按课程计划继续练习。':'还没有足够的已评分作答记录。先完成考察中的单选或判断题，再查看练习建议。');
+  const empty=summary.status==='no_scored'?'暂无已评分的单选题或判断题。':'暂无练习建议。';
   const cards=recommendations.map(recommendation=>{
     const limited=recommendation.confidence==='limited',weakness=recommendation.category==='weakness'&&!limited;
     const evidence=(Array.isArray(recommendation.evidence)?recommendation.evidence:[]).slice(0,5).filter(item=>Number.isSafeInteger(Number(item.task_id))&&Number(item.task_id)>0&&Number.isSafeInteger(Number(item.question_id))&&Number(item.question_id)>0);
-    return `<article class="recommendation-card"><div class="row between wrap"><h3>${esc(recommendation.topic)}</h3><span class="pill ${limited?'recommendation-limited':''}">${limited?'样本较少 · 复习建议':weakness?'建议优先复习':'错题复习'}</span></div><p class="recommendation-metrics">已评分 ${recommendationCount(recommendation.question_count)} 题 · 答对 ${recommendationCount(recommendation.correct_count)} 题 · 正确率 ${recommendationPercent(recommendation.accuracy)}</p><p class="recommendation-reason">${esc(recommendation.reason||'根据近期作答选择复习方向。')}</p>${limited?'<p class="small muted">样本较少，先复习并继续练习后再判断掌握情况。</p>':''}${evidence.length?`<details class="recommendation-evidence"><summary>查看推荐依据（${evidence.length} 条作答）</summary>${evidence.map(item=>`<div><p>${esc(item.stem)}</p><span class="small muted">${esc(fmt(item.answered_at))} · ${item.is_correct===true?'正确':item.is_correct===false?'错误':'未评分'}</span><button type="button" class="btn quiet" data-action="recommendation-evidence" data-id="${Number(item.task_id)}" data-question-id="${Number(item.question_id)}">查看这次作答 ↗</button></div>`).join('')}</details>`:''}<button type="button" class="btn secondary" data-action="recommended-practice" data-topic-key="${esc(recommendation.topic_key)}">按此方向练习 ↗</button></article>`;
+    return `<article class="recommendation-card"><div class="row between wrap"><h3>${esc(recommendation.topic)}</h3><span class="pill ${limited?'recommendation-limited':''}">${limited?'样本较少':weakness?'优先复习':'错题复习'}</span></div><p class="recommendation-metrics">${recommendationMetrics(recommendation)}</p>${evidence.length?`<details class="recommendation-evidence"><summary>相关错题（${evidence.length}）</summary>${evidence.map(item=>`<div><p>${esc(item.stem)}</p><span class="small muted">${esc(fmt(item.answered_at))} · ${item.is_correct===true?'正确':item.is_correct===false?'错误':'未评分'}</span><button type="button" class="btn quiet" data-action="recommendation-evidence" data-id="${Number(item.task_id)}" data-question-id="${Number(item.question_id)}">查看这次作答 ↗</button></div>`).join('')}</details>`:''}<button type="button" class="btn secondary" data-action="recommended-practice" data-topic-key="${esc(recommendation.topic_key)}">开始练习 ↗</button></article>`;
   }).join('');
-  return `<section class="panel recommendation-panel"><div class="row between wrap"><div><span class="eyebrow">根据作答记录安排复习</span><h2>近 ${recommendationCount(summary.window_days)||14} 天练习建议</h2></div><button type="button" class="btn quiet" data-action="refresh-recommendations">更新建议</button></div><p class="small muted">当前课程 · ${recommendationCount(summary.scored_question_count)} 道已评分题 · ${recommendationCount(summary.ungraded_question_count)} 道未评分题未计入正确率</p><p class="recommendation-notice">${esc(notice)}</p>${recommendations.length?`<div class="recommendation-settings"><label for="recommendation-count">推荐练习题量<input id="recommendation-count" type="number" min="1" max="10" value="5"></label><label for="recommendation-difficulty">练习难度<select id="recommendation-difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label><p class="small muted">点击下方方向后开始出题；生成仅覆盖本次推荐选用的来源。</p></div><div class="recommendation-grid">${cards}</div>`:'<p class="recommendation-empty">可使用下方按聊天或课件出题，积累作答记录。</p>'}<p class="small muted recommendation-rule">${esc(summary.scoring_rule||'按每题最近一次已评分作答统计；简答题、绘图题和离线示例不计入正确率。')}</p></section>`;
+  return `<section class="panel recommendation-panel"><div class="row between wrap"><h2>近 ${recommendationCount(summary.window_days)||14} 天练习建议</h2><button type="button" class="btn quiet" data-action="refresh-recommendations">更新建议</button></div><p class="small muted">已评分 ${recommendationCount(summary.scored_question_count)} 题 · 未评分 ${recommendationCount(summary.ungraded_question_count)} 题</p>${recommendations.length?`<div class="recommendation-settings"><label for="recommendation-count">推荐练习题量<input id="recommendation-count" type="number" min="1" max="10" value="5"></label><label for="recommendation-difficulty">练习难度<select id="recommendation-difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><div class="recommendation-grid">${cards}</div>`:`<p class="recommendation-empty">${empty}</p>`}</section>`;
 }
 async function loadRecommendations(){
   if(state.view!=='assessments'||!state.course)return;
   const request=viewRequest('recommendations');
-  $('#practice-recommendations').innerHTML='<section class="panel recommendation-panel"><p class="small muted" role="status">正在读取近期作答，生成练习建议…</p></section>';
+  $('#practice-recommendations').innerHTML='<section class="panel recommendation-panel"><p class="small muted" role="status">正在加载练习建议…</p></section>';
   try{
     const summary=await api(`/courses/${state.course.id}/recommendations`);
     if(!currentRequest(request)||state.view!=='assessments')return;
@@ -114,7 +149,7 @@ async function loadRecommendations(){
   }catch(error){
     if(!currentRequest(request)||state.view!=='assessments')return;
     state.recommendationData=null;
-    $('#practice-recommendations').innerHTML=`<section class="panel recommendation-panel"><h2>练习建议暂未加载</h2><p class="error" role="alert">${esc(error.message)}</p><p class="small muted">仍可使用下方手动出题和已有考察。</p><button type="button" class="btn secondary" data-action="refresh-recommendations">重新读取建议</button></section>`;
+    $('#practice-recommendations').innerHTML=`<section class="panel recommendation-panel"><h2>练习建议暂未加载</h2><p class="error" role="alert">${esc(error.message)}</p><button type="button" class="btn secondary" data-action="refresh-recommendations">重新读取建议</button></section>`;
   }
 }
 async function startRecommendedAssessment(topicKey,button){
@@ -157,28 +192,14 @@ function quizPayload(form){
 }
 async function renderStudyView(view){
   if(view==='materials'){
-    $('#workspace').innerHTML=heading('02','课程资料','保存原始课件与附件，也可提取文字供 AI 整理与检索。')+`<section class="panel filter-panel"><form id="material-form"><div class="filter-grid"><label>保存方式<select name="attachment_only"><option value="false">保存原文件并自动整理</option><option value="true">仅保存附件</option></select></label><label>选择文件<input type="file" name="file" accept=".pdf,.pptx,.docx,.txt,.md" required></label></div><p class="small muted" data-material-help>${materialUploadHelp(false)}</p><button class="btn" type="submit">上传并自动整理 ↗</button></form></section><div id="materials-list"></div>`;
+    $('#workspace').innerHTML=heading('02','课程资料','')+`<section class="panel filter-panel"><form id="material-form"><div class="filter-grid"><label>保存方式<select name="attachment_only"><option value="false">保存原文件并自动整理</option><option value="true">仅保存附件</option></select></label><label>选择文件<input type="file" name="file" accept=".pdf,.pptx,.docx,.txt,.md" required></label></div><p class="small muted" data-material-help>${materialUploadHelp(false)}</p><button class="btn" type="submit">上传并自动整理 ↗</button></form></section><div id="materials-list"></div>`;
     await loadMaterials();
   }else if(view==='notebook')await renderNotebook();
   else {
     state.recommendationData=null;
-    $('#workspace').innerHTML=heading('04','考察练习','依据近期作答安排复习，也可根据聊天或课件自主出题。')+practiceTabs('assessments')+`<div id="practice-recommendations"></div><section class="panel filter-panel"><h2 class="manual-practice-heading">自行选择出题范围</h2><form id="quiz-form"><div class="filter-grid"><label>出题依据<select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select></label><label>题型<select name="question_type"><option value="">混合题型</option><option value="single_choice">单选</option><option value="true_false">判断</option><option value="short_answer">简答</option><option value="extended_answer">大题</option></select></label><label>题量<input name="count" type="number" min="1" max="10" value="5" required></label><label>难度<select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><details data-quiz-history><summary>历史范围（可选）</summary><div class="filter-grid"><label>开始时间<input type="datetime-local" name="start"></label><label>结束时间<input type="datetime-local" name="end"></label><label>知识点<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div></details><p class="small muted">默认自动选择考点；历史不足会明确提示。参考答案在提交作答后显示。</p><button class="btn" type="submit">开始考察 ↗</button></form></section><div id="assessment-list"></div>`;
+    $('#workspace').innerHTML=heading('04','题库练习','')+practiceTabs('assessments')+`<div id="practice-recommendations"></div><section class="panel filter-panel"><h2 class="manual-practice-heading">自选练习</h2><form id="quiz-form"><div class="filter-grid"><label>出题依据<select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select></label><label>题型<select name="question_type"><option value="">混合题型</option><option value="single_choice">单选</option><option value="true_false">判断</option><option value="short_answer">简答</option><option value="extended_answer">大题</option></select></label><label>题量<input name="count" type="number" min="1" max="10" value="5" required></label><label>难度<select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><details data-quiz-history><summary>历史范围（可选）</summary><div class="filter-grid"><label>开始时间<input type="datetime-local" name="start"></label><label>结束时间<input type="datetime-local" name="end"></label><label>知识点<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div></details><button class="btn" type="submit">开始考察 ↗</button></form></section><div id="assessment-list"></div>`;
     await Promise.all([loadAssessments(),loadRecommendations()]);
   }
-}
-function materialCard(m){
-  return `<article class="panel study-card material-card"><div class="row between wrap"><h3>${esc(materialName(m))}</h3>${taskStatus(m.task,m.attachment_only)}</div><p class="small muted">${materialFileSummary(m)} · ${fmt(m.created_at)}</p><div class="row wrap material-actions"><button class="btn quiet" data-action="material-detail" data-id="${m.id}">${m.attachment_only?'查看附件详情':'查看整理与提取文字'}</button>${materialFileActions(m)}</div></article>`;
-}
-async function loadAllMaterials(){
-  const first=await api(`/courses/${state.course.id}/materials?page=1`);
-  const size=first.page_size||20;
-  let items=[...first.items];
-  const pages=Math.max(1,Math.ceil(first.total/size));
-  for(let p=2;p<=pages;p++){
-    const r=await api(`/courses/${state.course.id}/materials?page=${p}`);
-    items=items.concat(r.items);
-  }
-  return items;
 }
 async function loadMaterials(){
   const scope=viewRequest('materials');
@@ -188,26 +209,13 @@ async function loadMaterials(){
   renderMaterials();
   if(items.some(m=>['pending','running'].includes(m.task?.status)))pollStudy(loadMaterials);
 }
-function renderMaterials(){
-  const all=state.materialItems||[];
-  const tab=state.materialTab||'all';
-  const counts={};
-  for(const t of MATERIAL_TABS){counts[t.key]=t.key==='all'?all.length:all.filter(m=>materialCategory(materialName(m))===t.key).length;}
-  const filtered=tab==='all'?all:all.filter(m=>materialCategory(materialName(m))===tab);
-  const size=20,max=Math.max(1,Math.ceil(filtered.length/size));
-  const page=Math.min(state.materialPage||1,max);
-  state.materialPage=page;
-  const slice=filtered.slice((page-1)*size,page*size);
-  const cards=slice.map(materialCard).join('')||'<div class="panel empty">该分类下还没有资料。</div>';
-  $('#materials-list').innerHTML=materialTabs(tab,counts)+cards+(filtered.length>size?pagination(filtered.length,page,size,'material-list-page'):'');
-}
 async function materialDetail(id,page=1){
   const scope=viewRequest('source-modal');
   const m=await api(`/materials/${id}?page=${page}`);
   if(!currentRequest(scope))return;
   const attachmentOnly=!!(m.attachment_only||m.task?.parameters?.attachment_only),chunks=m.chunks||[];
-  const text=attachmentOnly?'<p class="material-empty-text">该资料仅作为原始附件保存，尚未文字解析，暂不用于 AI 检索与出题。可打开或下载附件阅读。</p>':`<div class="source-summary">${(m.task?.summaries||[]).map(s=>`<p>${esc(s)}</p>`).join('')}</div>${m.total?`<p class="small muted">${m.total} 个文字提取片段 · 第 ${m.page} 页</p>`:'<p class="material-empty-text">尚无可查看的文字片段，解析完成后将在这里显示。可先查看原始附件。</p>'}${chunks.map(c=>`<details class="source-chunk"><summary>${esc(c.location)}</summary><div class="message-content">${esc(c.content)}</div></details>`).join('')}${page>1?`<button class="btn secondary" data-action="material-page" data-id="${id}" data-page="${page-1}">上一页</button>`:''}${page*20<m.total?`<button class="btn secondary" data-action="material-page" data-id="${id}" data-page="${page+1}">下一页</button>`:''}`;
-  modal(m.display_name||m.original_file?.filename||m.filename,`${taskStatus(m.task,attachmentOnly)}<section class="material-files"><h3>文件与附件</h3><p class="small muted">${materialFileSummary(m)}</p><div class="row wrap material-actions">${materialFileActions(m)}</div></section><h3>整理与文字提取</h3>${(m.extraction_warnings||[]).map(w=>`<p class="mode-banner">${esc(w)}</p>`).join('')}${text}<div class="row wrap"><button class="btn quiet" data-action="close-modal">关闭</button></div>`);
+  const text=attachmentOnly?'<p class="material-empty-text">未提取文字</p>':`<div class="source-summary">${(m.task?.mode==='local'?[]:m.task?.summaries||[]).map(s=>`<p>${esc(s)}</p>`).join('')}</div>${m.total?`<p class="small muted">${m.total} 个文字提取片段 · 第 ${m.page} 页</p>`:'<p class="material-empty-text">暂无文字</p>'}${chunks.map(c=>`<details class="source-chunk"><summary>${esc(c.location)}</summary><div class="message-content">${esc(c.content)}</div></details>`).join('')}${page>1?`<button class="btn secondary" data-action="material-page" data-id="${id}" data-page="${page-1}">上一页</button>`:''}${page*20<m.total?`<button class="btn secondary" data-action="material-page" data-id="${id}" data-page="${page+1}">下一页</button>`:''}`;
+  modal(m.display_name||m.original_file?.filename||m.filename,`${taskStatus(m.task,attachmentOnly)}<section class="material-files"><h3>文件</h3><p class="small muted">${materialFileSummary(m)}</p><div class="row wrap material-actions">${materialFileActions(m)}</div></section><h3>提取文字</h3>${(m.extraction_warnings||[]).map(w=>`<p class="mode-banner">${esc(w)}</p>`).join('')}${text}<div class="row wrap"><button class="btn quiet" data-action="close-modal">关闭</button></div>`);
 }
 async function renderNotebook(){
   const scope=viewRequest('notebook');
@@ -217,7 +225,7 @@ async function renderNotebook(){
   const counter=$('.course-card>.small');if(counter)counter.textContent=state.points.length+' 个知识点';
   const preset=n.points.some(p=>p.catalog_number!=null);
   const title=preset?'课程知识点':'知识整理';
-  const intro=preset?'展开章节，按小节浏览课程知识点。':'按章节浏览课件提取和手动添加的知识点。';
+  const intro='';
   const action=preset?'':'<button class="btn" data-action="point-add">添加知识点</button>';
   const previous=$('#knowledge-list');
   const openChapters=new Set(previous?Array.from(previous.querySelectorAll('details[open]'),el=>el.dataset.chapter):[]);
@@ -242,7 +250,7 @@ function knowledgeChapters(points){
   return chapters;
 }
 function notebookPoints(points,openChapters=new Set(),expandAll=false){
-  if(!points.length)return '<div class="panel empty">暂无知识点。可以上传课件整理，也可以手动添加。</div>';
+  if(!points.length)return '<div class="panel empty">暂无知识点</div>';
   let html='',previousPart='';
   for(const [chapter,{part,sections,count}] of knowledgeChapters(points)){
     if(part&&part!==previousPart)html+=`<h2 class="knowledge-part">${esc(part)}</h2>`;
@@ -266,10 +274,10 @@ function notebookLeaf(p){
   return `<li class="knowledge-leaf"><div>${number}${esc(p.name)}${edited}</div>${note}${evidence}${edit}</li>`;
 }
 async function pointSources(id,page=1){const scope=viewRequest('source-modal');const r=await api(`/knowledge-points/${id}/sources?page=${page}`);if(!currentRequest(scope))return;modal('知识点来源',r.items.map(s=>`<article class="source-chunk"><div class="small muted">${esc(s.location)} · 整理任务 #${s.task_id}</div><p class="message-content">${esc(s.content)}</p>${s.message_id?`<button class="btn quiet" data-action="open-conversation" data-id="${s.conversation_id}" data-message-id="${s.message_id}">定位原聊天 ↗</button>`:''}${s.material_id?`<button class="btn quiet" data-action="material-detail" data-id="${s.material_id}">查看课件 ↗</button>`:''}</article>`).join('')+`<p class="small muted">${r.total} 条来源 · 第 ${page} 页</p>${page>1?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page-1}">上一页</button>`:''}${page*20<r.total?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page+1}">下一页</button>`:''}`);}
-async function loadAssessments(){const scope=viewRequest('assessments');const r=await api(`/courses/${state.course.id}/assessments?page=${state.page}`);if(!currentRequest(scope)||state.view!=='assessments')return;$('#assessment-list').innerHTML=r.items.map(t=>`<article class="panel study-card"><div class="row between wrap"><h3>${esc(t.title||'课程历史考察')}</h3>${taskStatus(t)}</div><p class="small muted">${fmt(t.created_at)} · ${t.parameters?.basis==='recommendation'?'推荐练习':t.parameters?.basis==='materials'?'根据课件':'根据历史'} · ${t.question_count||t.parameters?.count||0} 题</p>${recommendationSnapshotHTML(t)}<button class="btn secondary" data-action="open-assessment" data-id="${t.id}">打开考察 ↗</button></article>`).join('')||'<div class="panel empty">还没有考察记录。可根据本课程聊天或课件开始练习。</div>';$('#assessment-list').innerHTML+=pagination(r.total,state.page,20,'study-page');if(r.items.some(t=>['pending','running'].includes(t.status)))pollStudy(loadAssessments);}
+async function loadAssessments(){const scope=viewRequest('assessments');const r=await api(`/courses/${state.course.id}/assessments?page=${state.page}`);if(!currentRequest(scope)||state.view!=='assessments')return;$('#assessment-list').innerHTML=r.items.map(t=>`<article class="panel study-card"><div class="row between wrap"><h3>${esc(t.title||'课程历史考察')}</h3>${taskStatus(t)}</div><p class="small muted">${fmt(t.created_at)} · ${t.parameters?.basis==='recommendation'?'推荐练习':t.parameters?.basis==='materials'?'根据课件':'根据历史'} · ${t.question_count||t.parameters?.count||0} 题</p>${recommendationSnapshotHTML(t)}<button class="btn secondary" data-action="open-assessment" data-id="${t.id}">打开考察 ↗</button></article>`).join('')||'<div class="panel empty">还没有考察记录</div>';$('#assessment-list').innerHTML+=pagination(r.total,state.page,20,'study-page');if(r.items.some(t=>['pending','running'].includes(t.status)))pollStudy(loadAssessments);}
 async function openAssessment(id,index=0,questionId=null){
   stopStudyPolling();saveChatDraft();beginView('assessment');const scope=viewRequest('assessment');shell();
-  $('#workspace').innerHTML='<div class="loading"><span class="loading-mark"></span><strong>正在读取考察</strong><span>你的题目和作答记录会在这里呈现。</span></div>';
+  $('#workspace').innerHTML='<div class="loading"><span class="loading-mark"></span><strong>正在读取考察…</strong></div>';
   let r;
   try{r=await api(`/assessments/${id}/questions`);}
   catch(error){
@@ -282,9 +290,9 @@ async function openAssessment(id,index=0,questionId=null){
   const evidenceIndex=questionId==null?-1:r.items.findIndex(question=>question.id===Number(questionId));
   state.assessment=r;state.quizIndex=evidenceIndex>=0?evidenceIndex:Math.min(index,Math.max(0,r.items.length-1));
   const t=r.task,q=r.items[state.quizIndex];
-  $('#workspace').innerHTML=heading('04',esc(t.title||'考察准备中'),'基于本课程学习记录的 AI 考察。','<button class="btn secondary" data-action="navigate" data-view="assessments">← 考察列表</button>')+`<section class="panel study-card">${taskStatus(t)}<p class="small muted">${esc(t.notice||'生成结束后将自动显示题目。')} ${t.available_source_count!=null?`实际选用 ${t.selected_sources.length} / ${t.available_source_count} 个来源片段。`:''}</p>${recommendationSnapshotHTML(t)}</section>`;
+  $('#workspace').innerHTML=heading('04',esc(t.title||'考察准备中'),'','<button class="btn secondary" data-action="navigate" data-view="assessments">← 考察列表</button>')+`<section class="panel study-card">${taskStatus(t)}${t.available_source_count!=null?`<p class="small muted">参考资料 ${t.selected_sources.length} / ${t.available_source_count} 段</p>`:''}${recommendationSnapshotHTML(t)}</section>`;
   if(!q){if(['pending','running'].includes(t.status))pollStudy(()=>openAssessment(id));return;}
-  $('#workspace').innerHTML+=`<section class="panel study-card quiz-card"><button class="btn secondary" data-action="back-question-library">← 我的题库</button><p class="small muted">第 ${state.quizIndex+1} / ${r.items.length} 题 · ${types[q.question_type]} · AI 生成</p><h2>${esc(q.stem)}</h2><div>${tags(q.knowledge_points.map(name=>({name})))}</div><form id="assessment-answer" data-id="${q.id}"><div class="options">${q.options?Object.entries(q.options).map(([k,v])=>`<label class="option"><input name="answer" type="radio" value="${esc(k)}" required>${esc(k)}. ${esc(v)}</label>`).join(''):q.question_type==='true_false'?['正确','错误'].map(v=>`<label class="option"><input name="answer" type="radio" value="${v}" required>${v}</label>`).join(''):'<label>你的作答<textarea name="answer" maxlength="12000" placeholder="先独立思考，再提交查看解析"></textarea></label>'+answerAttachment+''}</div><button class="btn" type="submit">提交作答，查看解析 ↗</button></form>${q.attempts.length?`<div class="answer-block"><strong>参考答案</strong>\n${esc(q.answer)}\n\n<strong>解析</strong>\n${esc(q.explanation)}</div><h3>本题作答</h3>${q.attempts.map(a=>`<div class="attempt-item"><span class="pill">${practiceStatusLabel(a,q.question_type)}</span> ${fmt(a.answered_at)}<p>${esc(a.submitted_answer)}</p>${gradingDetails(a)}</div>`).join('')}<details class="source-chunk"><summary>出题依据（${q.sources.length}）</summary>${q.sources.map(s=>`<p class="small muted">${esc(s.filename||'历史消息')} · ${esc(s.location)} · ${esc(s.id)}</p><p class="message-content">${esc(s.content)}</p>`).join('')}</details>`:'<p class="small muted">提交前隐藏参考答案与来源正文。在线模式下简答和大题由 GPT 批改。</p>'}<div class="row between">${state.quizIndex>0?'<button class="btn secondary" data-action="quiz-prev">← 上一题</button>':'<span></span>'}${state.quizIndex<r.items.length-1?'<button class="btn secondary" data-action="quiz-next">下一题 →</button>':'<span class="small muted">已到最后一题，记录会自动保存。</span>'}</div></section>`;
+  $('#workspace').innerHTML+=`<section class="panel study-card quiz-card"><button class="btn secondary" data-action="back-question-library">← 我的题库</button><p class="small muted">第 ${state.quizIndex+1} / ${r.items.length} 题 · ${types[q.question_type]} · AI 生成</p><h2>${esc(q.stem)}</h2><div>${tags(q.knowledge_points.map(name=>({name})))}</div><form id="assessment-answer" data-id="${q.id}"><div class="options">${q.options?Object.entries(q.options).map(([k,v])=>`<label class="option"><input name="answer" type="radio" value="${esc(k)}" required>${esc(k)}. ${esc(v)}</label>`).join(''):q.question_type==='true_false'?['正确','错误'].map(v=>`<label class="option"><input name="answer" type="radio" value="${v}" required>${v}</label>`).join(''):'<label>你的作答<textarea name="answer" maxlength="12000" placeholder="输入答案"></textarea></label>'+answerAttachment+''}</div><button class="btn" type="submit">提交作答，查看解析 ↗</button></form>${q.attempts.length?`<div class="answer-block"><strong>参考答案</strong>\n${esc(q.answer)}\n\n<strong>解析</strong>\n${esc(q.explanation)}</div><h3>本题作答</h3>${q.attempts.map(a=>`<div class="attempt-item"><span class="pill">${practiceStatusLabel(a,q.question_type)}</span> ${fmt(a.answered_at)}<p>${esc(a.submitted_answer)}</p>${gradingDetails(a)}</div>`).join('')}<details class="source-chunk"><summary>出题依据（${q.sources.length}）</summary>${q.sources.map(s=>`<p class="small muted">${esc(s.filename||'历史消息')} · ${esc(s.location)} · ${esc(s.id)}</p><p class="message-content">${esc(s.content)}</p>`).join('')}</details>`:''}<div class="row between">${state.quizIndex>0?'<button class="btn secondary" data-action="quiz-prev">← 上一题</button>':'<span></span>'}${state.quizIndex<r.items.length-1?'<button class="btn secondary" data-action="quiz-next">下一题 →</button>':'<span class="small muted">已到最后一题</span>'}</div></section>`;
 }
 // Forms use stable request IDs so a network retry does not create duplicate work.
 document.addEventListener('submit',async e=>{
@@ -292,7 +300,7 @@ document.addEventListener('submit',async e=>{
   e.preventDefault();const b=f.querySelector('[type=submit]');b.disabled=true;const scope=viewScope();
   try{
     if(f.id==='course-form'){const data=Object.fromEntries(new FormData(f));const c=f.dataset.rename==='yes'?await api('/courses/'+state.course.id,{method:'PATCH',body:JSON.stringify(data)}):await post('/courses',data);state.courses=await api('/courses');$('#modal').close();await switchCourse(c.id);}
-    if(f.id==='material-form'){const attachmentOnly=f.elements.attachment_only.value==='true',file=f.elements.file.files[0];if(!file)throw new Error('请选择要上传的文件');if(file.size>materialUploadLimit(attachmentOnly))throw new Error(`文件超过${attachmentOnly?'附件':'自动整理'}大小限制（${materialUploadLimit(attachmentOnly)/1024/1024} MB）`);const data=new FormData(f);data.set('attachment_only',String(attachmentOnly));const saved=await api(`/courses/${state.course.id}/materials`,{method:'POST',body:data});if(!sameView(scope))return;f.reset();updateMaterialUploadMode(f);await loadMaterials();if(sameView(scope))toast((saved.attachment_only??saved.task?.parameters?.attachment_only??attachmentOnly)?'原始附件已保存，尚未进行文字解析':saved.task?.status==='success'?'课件已保存，可查看已有整理结果':'原始课件已保存，正在后台解析与整理');}
+    if(f.id==='material-form'){const attachmentOnly=f.elements.attachment_only.value==='true',file=f.elements.file.files[0];if(!file)throw new Error('请选择要上传的文件');if(file.size>materialUploadLimit(attachmentOnly))throw new Error(`文件超过${attachmentOnly?'附件':'自动整理'}大小限制（${materialUploadLimit(attachmentOnly)/1024/1024} MB）`);const data=new FormData(f);data.set('attachment_only',String(attachmentOnly));const saved=await api(`/courses/${state.course.id}/materials`,{method:'POST',body:data});if(!sameView(scope))return;f.reset();updateMaterialUploadMode(f);await loadMaterials();if(sameView(scope))toast((saved.attachment_only??saved.task?.parameters?.attachment_only??attachmentOnly)?'附件已保存':saved.task?.status==='success'?'资料已保存':'已上传，正在整理');}
     if(f.id==='quiz-form'){const payload=quizPayload(f);const signature=JSON.stringify(payload);if(f.dataset.signature!==signature){f.dataset.requestId=crypto.randomUUID();f.dataset.signature=signature;}const t=await post(`/courses/${state.course.id}/assessments`,{...payload,request_id:f.dataset.requestId});if(!sameView(scope))return;await openAssessment(t.id);}
     if(f.id==='point-form'){
       const data=Object.fromEntries(new FormData(f));
@@ -322,8 +330,6 @@ document.addEventListener('click',async e=>{
     if(a==='recommended-practice')await startRecommendedAssessment(b.dataset.topicKey,b);
     if(a==='recommendation-evidence')await openAssessment(Number(b.dataset.id),0,Number(b.dataset.questionId));
     if(a==='material-detail'||a==='material-page')await materialDetail(Number(b.dataset.id),Number(b.dataset.page)||1);
-    if(a==='material-tab'){state.materialTab=b.dataset.tab;state.materialPage=1;renderMaterials();}
-    if(a==='material-list-page'){state.materialPage=Number(b.dataset.page);renderMaterials();}
     if(a==='retry-task'){b.disabled=true;await post(`/study-tasks/${b.dataset.id}/retry`);if(!sameView(scope))return;if(state.view==='assessment')await openAssessment(state.assessment.task.id);else await renderStudyView(state.view);}
     if(a==='point-sources'||a==='source-page')await pointSources(Number(b.dataset.id),Number(b.dataset.page)||1);
     if(a==='keyword'){
@@ -346,6 +352,8 @@ document.addEventListener('click',async e=>{
     if(a==='open-assessment')await openAssessment(Number(b.dataset.id),Number(b.dataset.index)||0,Number(b.dataset.questionId)||null);
     if(a==='quiz-prev'||a==='quiz-next')await openAssessment(state.assessment.task.id,state.quizIndex+(a==='quiz-prev'?-1:1));
     if(a==='study-page'){state.page=Number(b.dataset.page);if(state.view==='materials')await loadMaterials();else await loadAssessments();}
+    if(a==='material-tab'){state.materialTab=b.dataset.tab;state.materialPage=1;renderMaterials();}
+    if(a==='material-list-page'){state.materialPage=Number(b.dataset.page);renderMaterials();}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
 document.addEventListener('change',async e=>{if(e.target.name==='attachment_only'&&e.target.closest('#material-form'))updateMaterialUploadMode(e.target.closest('#material-form'));if(e.target.name==='basis'&&e.target.form?.id==='quiz-form')syncQuizBasis(e.target.form);if(e.target.id==='course-select'){try{await switchCourse(Number(e.target.value));}catch(err){toast(err.message);}}});

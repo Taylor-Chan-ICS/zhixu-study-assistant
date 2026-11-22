@@ -40,15 +40,15 @@ test('returning users keep their selected course and stale selections fall back 
 test('database welcome offers course questions and history without a course-creation prerequisite',()=>{
   const h=harness();h.run("state.course={id:1,name:'数据库系统概论'}");
   const html=h.run('courseWelcome()');
-  assert.match(html,/数据库系统概论 · 学习助手/);
-  assert.match(html,/理解第三范式/);assert.match(html,/练习 SQL 查询/);
-  assert.match(html,/data-view="history"/);assert.match(html,/时间、关键词、知识点/);
+  assert.match(html,/数据库系统概论/);assert.match(html,/开始提问/);
+  assert.match(html,/第三范式与 BCNF/);assert.match(html,/练习 SQL 查询/);
+  assert.match(html,/data-view="history"/);assert.match(html,/搜索历史问答/);
   assert.doesNotMatch(html,/data-action="new-course"|根据这门课的历史聊天考考我/);
 });
 test('other courses show their own subject and knowledge without database prompts',()=>{
   const h=harness();h.run("state.course={id:2,name:'数据结构'};state.points=[{name:'二叉树'}]");
   const html=h.run('courseWelcome()');
-  assert.match(html,/数据结构 · 学习助手/);assert.match(html,/聊聊二叉树/);
+  assert.match(html,/数据结构/);assert.match(html,/了解二叉树/);
   assert.doesNotMatch(html,/第三范式|BCNF|JOIN|数据库系统概论/);
 });
 test('switching to the database course installs teaching text before opening study records',async()=>{
@@ -239,9 +239,9 @@ test('configured model is explicitly unverified until a real connection check',a
   const h=harness();await openAiPanel(h);
   const html=h.node('#modal-content').innerHTML;
   assert.equal(h.requests[0].url,'/ai/status');
-  assert.match(html,/尚未检查/);assert.match(html,/配置密钥不代表服务已连通/);
-  assert.match(html,/data-action="ai-check"/);assert.doesNotMatch(html,/验证成功|验证于/);
-  assert.match(html,/api\.openai\.com/);assert.match(html,/gpt-6.2-astra/);
+  assert.match(html,/未检查/);assert.doesNotMatch(html,/配置密钥不代表服务已连通/);
+  assert.match(html,/data-action="ai-check"/);assert.doesNotMatch(html,/已连接|ai-check-meta/);
+  assert.match(html,/OpenAI/);assert.match(html,/GPT-6\.2 Astra/);assert.doesNotMatch(html,/api\.openai\.com/);
   assert.equal(h.run('modelName()'),'gpt-6.2-astra');
   assert.match(html,/id="ai-model-select"[^>]* disabled/);
   assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
@@ -254,16 +254,16 @@ test('connection check calls diagnostics once and shows actual verification time
   await h.run('checkAiConnection()');assert.equal(h.requests.length,3);
   h.requests[2].resolve({...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504,notice:'已验证真实鉴权和模型可用性。此检查不生成回答，不代表回答质量评测通过。'});await p;
   const html=h.node('#modal-content').innerHTML;
-  assert.match(html,/验证成功/);assert.match(html,/验证于 11\/18 22:06/);assert.match(html,/耗时 504 ms/);
-  assert.match(html,/不代表回答质量评测通过/);assert.match(html,/重新检查连接/);
+  assert.match(html,/已连接/);assert.match(html,/11\/18 22:06 · 504 ms/);
+  assert.doesNotMatch(html,/不代表回答质量评测通过/);assert.match(html,/检查连接/);
   assert.match(h.node('.topbar [data-action="ai-info"]').className,/verified/);
 });
 test('connection failure shows the real escaped error and removes previous success indicators',async()=>{
   const h=harness();await openAiPanel(h,{...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504});
   const p=h.run('checkAiConnection()');h.requests[2].reject(new Error('密钥无效（HTTP 401） <script>alert(1)</script>'));await p;
   const html=h.node('#modal-content').innerHTML;
-  assert.match(html,/检查失败/);assert.match(html,/密钥无效（HTTP 401） &lt;script&gt;/);
-  assert.doesNotMatch(html,/<script>|验证成功|验证于/);
+  assert.match(html,/连接失败/);assert.match(html,/密钥无效（HTTP 401） &lt;script&gt;/);
+  assert.doesNotMatch(html,/<script>|已连接|ai-check-meta/);
   assert.equal(h.run('state.aiStatus.status'),'failed');
   assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
 });
@@ -283,17 +283,17 @@ test('late AI status cannot replace another modal or a newly navigated page',asy
 });
 test('offline mode and missing keys cannot trigger an online connection check',async()=>{
   const offline=harness();await openAiPanel(offline,{...aiConfiguration,mode:'mock',status:'demo',key_configured:false,notice:'离线示例不会调用在线模型。'});
-  const html=offline.node('#modal-content').innerHTML;assert.match(html,/离线示例/);assert.match(html,/不代表真实模型效果/);assert.match(html,/data-action="ai-check" disabled/);
+  const html=offline.node('#modal-content').innerHTML;assert.match(html,/离线示例/);assert.doesNotMatch(html,/不会调用在线模型|data-action="ai-check"|id="ai-model-select"/);
   await offline.run('checkAiConnection()');assert.equal(offline.requests.length,1);assert.equal(offline.run('modelName()'),'离线示例');
   const missing=harness();await openAiPanel(missing,{...aiConfiguration,status:'not_configured',key_configured:false});
-  assert.match(missing.node('#modal-content').innerHTML,/未配置/);assert.match(missing.node('#modal-content').innerHTML,/请先配置服务/);
+  assert.match(missing.node('#modal-content').innerHTML,/缺少 API 密钥/);assert.match(missing.node('#modal-content').innerHTML,/\.env.*OPENAI_API_KEY/);
   await missing.run('checkAiConnection()');assert.equal(missing.requests.length,1);
 });
 test('status read failure provides a retry and preserves the actual error safely',async()=>{
   const h=harness(),p=h.run('openAiInfo()');h.requests[0].reject(new Error('服务暂时不可用 <img src=x>'));await p;
   const html=h.node('#modal-content').innerHTML;
   assert.match(html,/服务暂时不可用 &lt;img src=x&gt;/);assert.doesNotMatch(html,/<img/);
-  assert.match(html,/data-action="ai-info"/);assert.match(html,/重新获取配置/);
+  assert.match(html,/data-action="ai-info"/);assert.match(html,/重新加载/);
 });
 
 test('five answer styles have distinct descriptions and save only the selected account preference',async()=>{
@@ -322,12 +322,12 @@ test('model options come from the service and switching invalidates previous con
   const picker=h.run('modelSettingsHTML(state.aiInfo)');
   assert.doesNotMatch(picker,/<p[ >]|aria-describedby=|统一使用|已从 OpenAI 模型目录确认/);
   assert.doesNotMatch(picker,/<select[^>]+ disabled/);
-  assert.equal(h.requests[1].url,'/ai/models');assert.match(h.node('#modal-content').innerHTML,/GPT-6.1 Sol/);assert.match(h.node('#modal-content').innerHTML,/逐步引导/);
+  assert.equal(h.requests[1].url,'/ai/models');assert.match(h.node('#modal-content').innerHTML,/GPT-6.1 Sol/);assert.doesNotMatch(h.node('#modal-content').innerHTML,/逐步引导/);
   const p=h.dispatch('change',{target:{id:'ai-model-select',value:'gpt-6.1-sol'}});
   assert.deepEqual(JSON.parse(h.requests[2].options.body),{ai_model:'gpt-6.1-sol'});
   h.requests[2].resolve({answer_style:'guided',ai_model:'gpt-6.1-sol'});await p;
   assert.equal(h.run('state.user.ai_model'),'gpt-6.1-sol');assert.equal(h.run('modelName()'),'gpt-6.1-sol');assert.equal(h.run('state.aiStatus.status'),'not_checked');
-  assert.doesNotMatch(h.node('#modal-content').innerHTML,/验证成功|验证于/);assert.match(h.node('#modal-content').innerHTML,/模型已切换/);
+  assert.doesNotMatch(h.node('#modal-content').innerHTML,/已连接|ai-check-meta/);assert.match(h.node('#modal-content').innerHTML,/未检查/);assert.equal(h.node('#toast').textContent,'模型已保存');
   assert.match(h.node('.topbar [data-action="ai-info"]').className,/unverified/);
 });
 
@@ -404,7 +404,7 @@ test('attachment-only material detail explains zero text coverage and preserves 
   const h=harness(),loading=h.run('materialDetail(7)');
   h.requests[0].resolve(materialWithOriginal('pdf',{attachment_only:true,total:0,chunks:[],text_file_url:null,extraction_warnings:['公式需结合原件核对 <script>']}));await loading;
   const html=h.node('#modal-content').innerHTML;
-  assert.match(html,/仅附件，尚未文字解析/);assert.match(html,/暂不用于 AI 检索与出题/);assert.match(html,/下载原始附件/);
+  assert.match(html,/仅附件/);assert.match(html,/未提取文字/);assert.match(html,/下载原始附件/);
   assert.match(html,/公式需结合原件核对 &lt;script&gt;/);assert.doesNotMatch(html,/本地文字已收录|0 个.*片段|下载文字提取版|<script>/);
 });
 test('parsed material detail keeps source paging and ignores late detail requests after navigation',async()=>{
@@ -424,7 +424,7 @@ test('upload mode updates accepted files, scan guidance and the configured size 
   const h=harness(),form=materialUploadForm(true,1);
   h.run('state.health.limits={material_bytes:20971520,material_attachment_bytes:262144000}');
   await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
-  assert.match(form.elements.file.accept,/\.ppt,/);assert.match(form.elements.file.accept,/\.doc,/);assert.match(form.help.textContent,/250 MB/);assert.match(form.help.textContent,/暂不参与 AI 检索与出题/);assert.equal(form.button.textContent,'保存附件 ↗');
+  assert.match(form.elements.file.accept,/\.ppt,/);assert.match(form.elements.file.accept,/\.doc,/);assert.match(form.help.textContent,/250 MB/);assert.match(form.help.textContent,/支持扫描件/);assert.equal(form.button.textContent,'保存附件 ↗');
   form.elements.attachment_only.value='false';await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
   assert.equal(form.elements.file.accept,'.pdf,.pptx,.docx,.txt,.md');assert.match(form.help.textContent,/20 MB/);assert.match(form.help.textContent,/扫描件可选择/);assert.equal(form.button.textContent,'上传并自动整理 ↗');
 });
@@ -434,7 +434,7 @@ test('large attachment uploads send explicit mode without claiming AI parsing',a
   assert.equal(h.requests[0].url,'/courses/1/materials');assert.equal(h.requests[0].options.body.get('attachment_only'),'true');assert.equal(form.button.disabled,true);
   h.requests[0].resolve({});await Promise.resolve();await Promise.resolve();assert.equal(h.requests[1].url,'/courses/1/materials?page=1');
   h.requests[1].resolve({items:[],total:0});await saving;
-  assert.match(h.node('#toast').textContent,/原始附件已保存，尚未进行文字解析/);assert.equal(form.elements.attachment_only.value,'false');assert.equal(form.button.disabled,false);
+  assert.match(h.node('#toast').textContent,/^附件已保存$/);assert.equal(form.elements.attachment_only.value,'false');assert.equal(form.button.disabled,false);
 });
 test('automatic mode sends false and enforces its smaller limit while attachment mode respects server limits',async()=>{
   for(const [attachmentOnly,size,limit] of [[false,21*1024*1024,20],[true,251*1024*1024,250]]){
@@ -451,7 +451,7 @@ test('duplicate material upload messages reflect the existing material processin
   const saving=h.dispatch('submit',{target:form,preventDefault(){}});
   h.requests[0].resolve({attachment_only:true,task:{status:'success',parameters:{attachment_only:true}}});await Promise.resolve();await Promise.resolve();
   h.requests[1].resolve({items:[],total:0});await saving;
-  assert.match(h.node('#toast').textContent,/尚未进行文字解析/);assert.doesNotMatch(h.node('#toast').textContent,/后台解析/);
+  assert.match(h.node('#toast').textContent,/^附件已保存$/);
 });
 
 const diagramMessage=(extra={})=>({id:42,conversation_id:8,role:'assistant',status:'success',content:'**学生选课示例**',knowledge_points:[],diagram:{kind:'chen_er',title:'学生与课程',svg_url:'/api/v1/messages/42/diagram.svg',download_url:'/api/v1/messages/42/diagram.svg?download=true'},...extra});
@@ -689,27 +689,27 @@ test('PNG failures leave the export button usable and never fetch untrusted URLs
   await assert.rejects(h.run("downloadChenPNG(42,'https://example.com/diagram.svg')"));assert.equal(h.run('diagramFetches.length'),0);
 });
 
-function recommendationSummary(extra={}){return {window_days:14,status:'ready',scored_question_count:5,ungraded_question_count:2,notice:'根据近14天作答安排复习。',scoring_rule:'每题最近一次作答；未评分题不计入正确率。',recommendations:[{topic_key:'er',topic:'陈氏 ER 图',question_count:5,correct_count:2,incorrect_count:3,accuracy:.4,confidence:'sufficient',category:'weakness',reason:'近14天答对2/5题；昨天5题中错3题，建议复习联系基数。',evidence:[{question_id:9,task_id:7,stem:'选修的成绩属于哪个对象？',answered_at:'2026-11-18T04:00:00Z',is_correct:false}]}],...extra};}
+function recommendationSummary(extra={}){return {window_days:14,status:'ready',scored_question_count:5,ungraded_question_count:2,notice:'根据近14天作答安排复习。',scoring_rule:'每题最近一次作答；未评分题不计入正确率。',recommendations:[{topic_key:'er',topic:'陈氏 ER 图',question_count:5,correct_count:2,incorrect_count:3,yesterday:{question_count:5,correct_count:2,incorrect_count:3},accuracy:.4,confidence:'sufficient',category:'weakness',reason:'近14天答对2/5题；昨天5题中错3题，建议复习联系基数。',evidence:[{question_id:9,task_id:7,stem:'选修的成绩属于哪个对象？',answered_at:'2026-11-18T04:00:00Z',is_correct:false}]}],...extra};}
 test('recommendation cards show real counts, yesterday evidence and honest limited-sample status',()=>{
   const h=harness(),summary=recommendationSummary();
   const html=h.run(`recommendationsHTML(${JSON.stringify(summary)})`);
-  assert.match(html,/5 道已评分题 · 2 道未评分题未计入正确率/);assert.match(html,/正确率 40%/);
-  assert.match(html,/昨天5题中错3题/);assert.match(html,/建议优先复习/);assert.match(html,/每题最近一次作答/);
+  assert.match(html,/已评分 5 题 · 未评分 2 题/);assert.match(html,/正确率 40%/);
+  assert.match(html,/昨日答错 3 \/ 5 题/);assert.match(html,/优先复习/);assert.doesNotMatch(html,/每题最近一次作答|建议复习联系基数/);
   assert.match(html,/data-topic-key="er"/);assert.match(html,/data-action="recommendation-evidence" data-id="7" data-question-id="9"/);
   const limited={...summary,recommendations:[{...summary.recommendations[0],question_count:1,correct_count:0,accuracy:0,confidence:'limited',category:'review',reason:'只有1道已评分题。'}]};
   const small=h.run(`recommendationsHTML(${JSON.stringify(limited)})`);
-  assert.match(small,/样本较少 · 复习建议/);assert.doesNotMatch(small,/建议优先复习/);
+  assert.match(small,/样本较少/);assert.doesNotMatch(small,/优先复习/);
 });
 test('empty recommendation states never invent a topic or queue practice and escape all supplied text',()=>{
   const h=harness();
   for(const status of ['no_scored','no_weakness']){
     const html=h.run(`recommendationsHTML(${JSON.stringify(recommendationSummary({status,recommendations:[],notice:'暂无需要优先推荐的内容。'}))})`);
-    assert.match(html,/暂无需要优先推荐的内容/);assert.doesNotMatch(html,/data-action="recommended-practice"|陈氏 ER 图/);
+    assert.match(html,status==='no_scored'?/暂无已评分的单选题或判断题/:/暂无练习建议/);assert.doesNotMatch(html,/暂无需要优先推荐的内容|data-action="recommended-practice"|陈氏 ER 图/);
   }
   const summary=recommendationSummary({notice:'<img onerror="x">',scoring_rule:'<script>x</script>'});
   summary.recommendations[0].topic='<svg onload="x">';summary.recommendations[0].reason='<script>reason</script>';summary.recommendations[0].topic_key='x" onclick="bad';summary.recommendations[0].evidence[0].stem='<img src=x>';
   const html=h.run(`recommendationsHTML(${JSON.stringify(summary)})`);
-  assert.doesNotMatch(html,/<img|<svg|<script|data-topic-key="x" onclick=/);assert.match(html,/&lt;script&gt;reason/);assert.match(html,/&quot; onclick=&quot;/);
+  assert.doesNotMatch(html,/<img|<svg|<script|data-topic-key="x" onclick=/);assert.doesNotMatch(html,/reason/);assert.match(html,/&lt;svg onload=&quot;x&quot;&gt;/);assert.match(html,/&lt;img src=x&gt;/);assert.match(html,/&quot; onclick=&quot;/);
   assert.equal(h.requests.length,0);
 });
 test('recommendations are a read-only parallel load and failure leaves manual practice and records usable',async()=>{
@@ -722,8 +722,9 @@ test('recommendations are a read-only parallel load and failure leaves manual pr
 });
 test('late recommendations cannot replace another course or a newer recommendation request',async()=>{
   const h=harness();h.run("beginView('assessments')");const old=h.run('loadRecommendations()'),recent=h.run('loadRecommendations()');
-  h.requests[1].resolve(recommendationSummary({notice:'最新建议'}));await recent;h.requests[0].resolve(recommendationSummary({notice:'旧建议'}));await old;
-  assert.match(h.node('#practice-recommendations').innerHTML,/最新建议/);assert.doesNotMatch(h.node('#practice-recommendations').innerHTML,/旧建议/);
+  const [topic]=recommendationSummary().recommendations;
+  h.requests[1].resolve(recommendationSummary({recommendations:[{...topic,topic:'最新主题'}]}));await recent;h.requests[0].resolve(recommendationSummary({recommendations:[{...topic,topic:'旧主题'}]}));await old;
+  assert.match(h.node('#practice-recommendations').innerHTML,/最新主题/);assert.doesNotMatch(h.node('#practice-recommendations').innerHTML,/旧主题/);
   const moved=h.run('loadRecommendations()');h.run('state.course={id:2};beginView("assessments")');h.node('#practice-recommendations').innerHTML='第二门课程';h.requests[2].resolve(recommendationSummary());await moved;
   assert.equal(h.node('#practice-recommendations').innerHTML,'第二门课程');
 });
@@ -760,7 +761,7 @@ test('an old course pending recommendation cannot block practice in the new cour
 test('recommendation evidence opens the exact attempted question and task details retain the original rationale',async()=>{
   const h=harness();const loading=h.run('openAssessment(7,0,9)');
   h.requests[0].resolve({task:{id:7,status:'success',mode:'openai',title:'ER复习',recommendation:recommendationSummary().recommendations[0]},items:[{id:8,stem:'第一题',question_type:'short_answer',knowledge_points:[],attempts:[]},{id:9,stem:'第二题',question_type:'short_answer',knowledge_points:[],attempts:[]}]});await loading;
-  assert.equal(h.run('state.quizIndex'),1);assert.match(h.node('#workspace').innerHTML,/第二题/);assert.match(h.node('#workspace').innerHTML,/创建时记录/);assert.match(h.node('#workspace').innerHTML,/昨天5题中错3题/);
+  assert.equal(h.run('state.quizIndex'),1);assert.match(h.node('#workspace').innerHTML,/第二题/);assert.match(h.node('#workspace').innerHTML,/创建时的推荐依据/);assert.match(h.node('#workspace').innerHTML,/昨日答错 3 \/ 5 题/);
   const snapshot=h.run(`recommendationSnapshotHTML(${JSON.stringify({recommendation:{topic:'<img>',reason:'<script>',confidence:'limited'}})})`);
-  assert.doesNotMatch(snapshot,/<img>|<script>/);assert.match(snapshot,/不能据此认定/);
+  assert.doesNotMatch(snapshot,/<img>|<script>/);assert.match(snapshot,/&lt;img&gt;/);assert.match(snapshot,/样本较少/);
 });
