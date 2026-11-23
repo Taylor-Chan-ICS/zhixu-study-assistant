@@ -378,22 +378,31 @@ test('course materials keep original PDF and extracted text as separate file act
   assert.match(html,/href="\/api\/v1\/materials\/7\/original" download>下载原始附件/);
   assert.match(html,/href="\/api\/v1\/materials\/7\/file" download>下载文字提取版/);
 });
-test('PowerPoint files download without promising browser preview and missing originals have no broken button',()=>{
-  const h=harness(),ppt=materialWithOriginal('pptx');
-  assert.match(h.run(`materialFileActions(${JSON.stringify(ppt)})`),/下载原始附件/);
-  assert.doesNotMatch(h.run(`materialFileActions(${JSON.stringify(ppt)})`),/打开 PDF|target="_blank"/);
+test('course materials open available original formats in a new tab',()=>{
+  const h=harness();
+  for(const extension of ['ppt','pptx','doc','docx','txt','md','csv','xlsx']){
+    const material=materialWithOriginal(extension,{preview_url:'/api/v1/materials/7/preview'});
+    const html=h.run(`materialFileActions(${JSON.stringify(material)})`);
+    assert.match(html,/href="\/api\/v1\/materials\/7\/preview" target="_blank" rel="noopener noreferrer">打开 /);
+    assert.ok(html.includes(`打开 ${extension.toUpperCase()} ↗`));
+    assert.match(html,/下载原始附件/);
+  }
+  const image=materialWithOriginal('png');
+  image.original_file.preview_url='/api/v1/materials/7/original?inline=true';
+  assert.match(h.run(`materialFileActions(${JSON.stringify(image)})`),/original\?inline=true" target="_blank" rel="noopener noreferrer">打开 PNG/);
+  const ppt=materialWithOriginal('ppt',{preview_url:'/api/v1/materials/7/preview'});
   for(const original_file of [null,{filename:'lost.pptx',available:false,download_url:'/api/v1/materials/7/original'}]){
     const html=h.run(`materialFileActions(${JSON.stringify({...ppt,original_file})})`);
-    assert.match(html,/原始附件.*(?:未提供|暂不可用)/);assert.match(html,/下载文字提取版/);assert.doesNotMatch(html,/下载原始附件/);
+    assert.match(html,/原始附件.*(?:未提供|暂不可用)/);assert.match(html,/下载文字提取版/);assert.doesNotMatch(html,/下载原始附件|打开 PPT/);
   }
-  const legacy=h.run("materialFileActions({id:2,filename:'内置资料.txt',task:{parameters:{builtin:true}}})");
-  assert.match(legacy,/下载文字提取版/);assert.doesNotMatch(legacy,/下载原始附件/);
+  const legacy=h.run("materialFileActions({id:2,filename:'内置资料.txt',preview_url:'/api/v1/materials/2/preview',task:{parameters:{builtin:true}}})");
+  assert.match(legacy,/下载文字提取版/);assert.doesNotMatch(legacy,/下载原始附件|打开 TXT/);
 });
 test('attachment links reject executable, external and cross-material URLs and escape filenames',async()=>{
   const h=harness();
-  for(const url of ['javascript:alert(1)','https://example.com/file.pdf','//example.com/file.pdf','/api/v1/materials/8/original','/api/v1/materials/7/original/../file','/api/v1/materials/7/original?inline=true" onclick="alert(1)']){
+  for(const url of ['javascript:alert(1)','https://example.com/file.pdf','//example.com/file.pdf','/api/v1/materials/8/original','/api/v1/materials/8/preview','/api/v1/materials/7/original/../file','/api/v1/materials/7/original?inline=true" onclick="alert(1)']){
     assert.equal(h.run(`materialFileUrl(${JSON.stringify(url)},7)`),'');
-    const bad=materialWithOriginal('pdf',{original_file:{filename:'test.pdf',available:true,download_url:url,preview_url:url},text_file_url:url});
+    const bad=materialWithOriginal('pdf',{original_file:{filename:'test.pdf',available:true,download_url:url,preview_url:url},preview_url:url,text_file_url:url});
     const html=h.run(`materialFileActions(${JSON.stringify(bad)})`);assert.doesNotMatch(html,/href=|onclick=|javascript:/);
   }
   h.run("beginView('materials')");const loading=h.run('loadMaterials()');
@@ -424,9 +433,9 @@ test('upload mode updates accepted files, scan guidance and the configured size 
   const h=harness(),form=materialUploadForm(true,1);
   h.run('state.health.limits={material_bytes:20971520,material_attachment_bytes:262144000}');
   await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
-  assert.match(form.elements.file.accept,/\.ppt,/);assert.match(form.elements.file.accept,/\.doc,/);assert.match(form.help.textContent,/250 MB/);assert.match(form.help.textContent,/支持扫描件/);assert.equal(form.button.textContent,'保存附件 ↗');
+  assert.match(form.elements.file.accept,/\.ppt,/);assert.match(form.elements.file.accept,/\.doc,/);assert.match(form.elements.file.accept,/\.csv,\.xlsx,\.png,/);assert.match(form.help.textContent,/250 MB/);assert.match(form.help.textContent,/支持扫描件/);assert.equal(form.button.textContent,'保存附件 ↗');
   form.elements.attachment_only.value='false';await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
-  assert.equal(form.elements.file.accept,'.pdf,.pptx,.docx,.txt,.md');assert.match(form.help.textContent,/20 MB/);assert.match(form.help.textContent,/扫描件可选择/);assert.equal(form.button.textContent,'上传并自动整理 ↗');
+  assert.equal(form.elements.file.accept,'.pdf,.pptx,.docx,.txt,.md');assert.match(form.help.textContent,/20 MB/);assert.match(form.help.textContent,/扫描件.*仅保存附件/);assert.equal(form.button.textContent,'上传并自动整理 ↗');
 });
 test('large attachment uploads send explicit mode without claiming AI parsing',async()=>{
   const h=harness(),form=materialUploadForm(true,230*1024*1024);mockMaterialFormData(h);h.run("beginView('materials')");

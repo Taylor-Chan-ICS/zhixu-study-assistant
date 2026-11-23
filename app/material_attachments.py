@@ -14,7 +14,6 @@ COURSE_ORIGINALS = config.ROOT / 'data' / 'course_attachments'
 MAX_ATTACHMENT_BYTES = int(os.getenv('MATERIAL_ATTACHMENT_MAX_BYTES', str(250 * 1024 * 1024)))
 if MAX_ATTACHMENT_BYTES < 1:
     raise RuntimeError('Material attachment limit must be positive')
-EXTENSIONS = {'.pdf', '.ppt', '.pptx', '.doc', '.docx', '.txt', '.md'}
 ATTACHMENT_NOTICE = '仅保存原文件附件，未提取正文、未进行 AI 整理，不参与课程问答和出题。'
 MIME_TYPES = {
     '.pdf': 'application/pdf',
@@ -24,6 +23,8 @@ MIME_TYPES = {
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     '.txt': 'text/plain',
     '.md': 'text/markdown',
+    '.csv': 'text/csv',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 }
 
 
@@ -66,6 +67,9 @@ IMAGE_MIME_TYPES = {
     '.gif': 'image/gif',
     '.webp': 'image/webp',
 }
+MIME_TYPES.update(IMAGE_MIME_TYPES)
+EXTENSIONS = frozenset(MIME_TYPES)
+INLINE_EXTENSIONS = {'.pdf'} | IMAGE_MIME_TYPES.keys()
 # 文件头魔数：防止把其他文件改个图片扩展名混进来
 IMAGE_SIGNATURES = {
     '.png': (b'\x89PNG\r\n\x1a\n',),
@@ -198,7 +202,7 @@ def original_descriptor(material, parameters):
     url = f'/api/v1/materials/{material.id}/original'
     return {'filename': metadata['filename'], 'size': metadata['size'],
             'available': available_path(metadata, builtin=parameters.get('builtin') is True) is not None, 'download_url': url,
-            'preview_url': url + '?inline=true' if Path(metadata['filename']).suffix.lower() == '.pdf' else None}
+            'preview_url': url + '?inline=true' if Path(metadata['filename']).suffix.lower() in INLINE_EXTENSIONS else None}
 
 
 async def save_upload(file, path, limit):

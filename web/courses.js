@@ -46,7 +46,10 @@ function materialFiles(m){
   const original=m.original_file===undefined&&!builtin?{filename:m.filename,size:m.size,available:true,download_url:`/api/v1/materials/${m.id}/file`}:m.original_file;
   const download=original?.available?materialFileUrl(original.download_url,m.id):'';
   const extension=String(original?.filename||m.display_name||m.filename||'').split('.').pop().toLowerCase();
-  return {original,download,preview:download&&extension==='pdf'?materialFileUrl(original.preview_url,m.id):'',text:materialFileUrl(m.text_file_url===undefined&&builtin?`/api/v1/materials/${m.id}/file`:m.text_file_url,m.id),extension};
+  const inline=download&&original.preview_url===download+'?inline=true'?materialFileUrl(original.preview_url,m.id):'';
+  const readerUrl=`/api/v1/materials/${Number(m.id)}/preview`;
+  const reader=download&&Number.isSafeInteger(Number(m.id))&&Number(m.id)>0&&m.preview_url===readerUrl?readerUrl:'';
+  return {original,download,preview:inline||reader,text:materialFileUrl(m.text_file_url===undefined&&builtin?`/api/v1/materials/${m.id}/file`:m.text_file_url,m.id),extension};
 }
 function materialSize(size){const n=Number(size);return Number.isFinite(n)&&n>=0?(n>=1024*1024?(n/1024/1024).toFixed(1)+' MB':(n/1024).toFixed(1)+' KB'):'大小未知';}
 function materialFileSummary(m){
@@ -55,7 +58,7 @@ function materialFileSummary(m){
 }
 function materialFileActions(m){
   const f=materialFiles(m);
-  return `${f.preview?`<a class="btn secondary" href="${esc(f.preview)}" target="_blank" rel="noopener noreferrer">打开 PDF ↗</a>`:''}${f.download?`<a class="btn secondary" href="${esc(f.download)}" download>下载原始附件 ↓</a>`:''}${f.text?`<a class="btn quiet" href="${esc(f.text)}" download>下载文字提取版 ↓</a>`:''}${!f.download?`<span class="small muted">${f.original?'原始附件暂不可用':f.text?'原始附件未提供':'暂无下载'}</span>`:''}`;
+  return `${f.preview?`<a class="btn secondary" href="${esc(f.preview)}" target="_blank" rel="noopener noreferrer">打开 ${esc(f.extension.toUpperCase())} ↗</a>`:''}${f.download?`<a class="btn secondary" href="${esc(f.download)}" download>下载原始附件 ↓</a>`:''}${f.text?`<a class="btn quiet" href="${esc(f.text)}" download>下载文字提取版 ↓</a>`:''}${!f.download?`<span class="small muted">${f.original?'原始附件暂不可用':f.text?'原始附件未提供':'暂无下载'}</span>`:''}`;
 }
 const MATERIAL_TABS=[
   {key:'all',label:'全部'},
@@ -104,10 +107,10 @@ function renderMaterials(){
   $('#materials-list').innerHTML=materialTabs(tab,counts)+cards+(filtered.length>size?pagination(filtered.length,page,size,'material-list-page'):'');
 }
 function materialUploadLimit(attachmentOnly){const limit=Number(state.health?.limits?.[attachmentOnly?'material_attachment_bytes':'material_bytes']);return Number.isFinite(limit)&&limit>0?limit:(attachmentOnly?250:20)*1024*1024;}
-function materialUploadHelp(attachmentOnly){return attachmentOnly?`PDF / PPT / PPTX / DOC / DOCX / TXT / MD · 最大 ${materialUploadLimit(true)/1024/1024} MB，支持扫描件。`:`上传资料支持 PDF / PPTX / DOCX / UTF-8 文本 · 最大 ${materialUploadLimit(false)/1024/1024} MB。若为扫描件可选择「仅保存附件」。`;}
+function materialUploadHelp(attachmentOnly){return attachmentOnly?`PDF、Office 文档、CSV、XLSX、文本和常见图片 · 最大 ${materialUploadLimit(true)/1024/1024} MB，支持扫描件。`:`PDF / PPTX / DOCX / UTF-8 文本 · 最大 ${materialUploadLimit(false)/1024/1024} MB。扫描件、表格和图片可选择「仅保存附件」。`;}
 function updateMaterialUploadMode(form){
   const attachmentOnly=form.elements.attachment_only.value==='true';
-  form.elements.file.accept=attachmentOnly?'.pdf,.ppt,.pptx,.doc,.docx,.txt,.md':'.pdf,.pptx,.docx,.txt,.md';
+  form.elements.file.accept=attachmentOnly?'.pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.csv,.xlsx,.png,.jpg,.jpeg,.gif,.webp':'.pdf,.pptx,.docx,.txt,.md';
   form.querySelector('[data-material-help]').textContent=materialUploadHelp(attachmentOnly);
   form.querySelector('[type=submit]').textContent=attachmentOnly?'保存附件 ↗':'上传并自动整理 ↗';
 }
@@ -271,7 +274,62 @@ function notebookLeaf(p){
   const edited=p.manually_edited?' <small class="muted">人工维护</small>':'';
   const evidence=p.evidence_count?`<button class="btn quiet" data-action="point-sources" data-id="${p.id}">${preset?'关联依据':'查看来源'} ${p.evidence_count||0}</button>`:'';
   const edit=preset?'':`<button class="btn quiet" data-action="point-edit" data-id="${p.id}">修正 / 合并</button>`;
-  return `<li class="knowledge-leaf"><div>${number}${esc(p.name)}${edited}</div>${note}${evidence}${edit}</li>`;
+  const label=preset
+    ?`<button type="button" class="textbook-point" data-action="point-textbook" data-id="${Number(p.id)}" aria-haspopup="dialog">${number}<span>${esc(p.name)}</span><small>教材原文 ↗</small></button>`
+    :`${esc(p.name)}${edited}`;
+  return `<li class="knowledge-leaf"><div>${label}</div>${note}${evidence}${edit}</li>`;
+}
+async function openPointTextbook(pointId){
+  const point=state.notebook?.points.find(p=>p.id===pointId&&p.catalog_number!=null);
+  if(!point)return;
+  const scope=viewRequest('source-modal');
+  modal(point.name,'<p role="status">正在读取教材…</p>');
+  const modalEpoch=state.modalEpoch;
+  const active=()=>currentRequest(scope)&&state.modalEpoch===modalEpoch&&$('#modal').open;
+  try{
+    const book=await api(`/knowledge-points/${pointId}/textbook`);
+    if(!active())return;
+    const start=Number(book.printed_page),end=Number(book.last_preview_page);
+    const url=typeof book.original_url==='string'&&/^\/api\/v1\/materials\/[1-9]\d*\/original\?inline=true#page=[1-9]\d*$/.test(book.original_url)?book.original_url:'';
+    const source=`<p class="textbook-source">${esc(book.title)}<br>${book.related?'相关小节 · ':''}<strong>${esc(book.section)}</strong> · 印刷第 ${esc(book.printed_page)} 页起</p>`;
+    const viewer=book.available&&url&&Number.isSafeInteger(start)&&start>0&&Number.isSafeInteger(end)&&end>=start
+      ?`<div class="textbook-view" data-id="${pointId}" data-start="${start}" data-end="${end}" data-page="${start}">
+        <div class="row wrap textbook-controls">
+          <button class="btn secondary" data-action="textbook-page" data-step="-1" disabled>上一页</button>
+          <span data-textbook-page role="status">第 ${start} 页</span>
+          <button class="btn secondary" data-action="textbook-page" data-step="1" ${start===end?'disabled':''}>下一页</button>
+          <a class="btn secondary" data-textbook-original href="${esc(url)}" target="_blank" rel="noopener noreferrer">在教材 PDF 中打开 ↗</a>
+        </div>
+        <p class="error" data-textbook-error hidden>原页加载失败，可打开教材 PDF 阅读。</p>
+        <img data-textbook-image src="/api/v1/knowledge-points/${pointId}/textbook/page?page=${start}" alt="教材印刷第 ${start} 页">
+      </div>`
+      :'<p>教材原件暂不可用。</p>';
+    modal(point.name,source+viewer);
+    const image=$('[data-textbook-image]');
+    if(image){
+      const error=$('[data-textbook-error]');
+      image.addEventListener('error',()=>{error.hidden=false;});
+      image.addEventListener('load',()=>{error.hidden=true;});
+      if(image.complete&&!image.naturalWidth)error.hidden=false;
+    }
+  }catch(error){if(active())modal(point.name,`<p class="error" role="alert">${esc(error.message)}</p>`);}
+}
+function turnTextbookPage(button){
+  const viewer=button.closest('.textbook-view');
+  const {id,start,end,page}=viewer.dataset;
+  const next=Number(page)+Number(button.dataset.step);
+  if(!Number.isSafeInteger(next)||next<Number(start)||next>Number(end))return;
+  viewer.dataset.page=String(next);
+  viewer.querySelector('[data-textbook-page]').textContent=`第 ${next} 页`;
+  viewer.querySelector('[data-step="-1"]').disabled=next===Number(start);
+  viewer.querySelector('[data-step="1"]').disabled=next===Number(end);
+  const image=viewer.querySelector('[data-textbook-image]');
+  image.alt=`教材印刷第 ${next} 页`;
+  viewer.querySelector('[data-textbook-error]').hidden=true;
+  const original=viewer.querySelector('[data-textbook-original]');
+  const pdfPage=Number(original.hash.slice('#page='.length))+next-Number(page);
+  original.hash=`page=${pdfPage}`;
+  image.src=`/api/v1/knowledge-points/${Number(id)}/textbook/page?page=${next}`;
 }
 async function pointSources(id,page=1){const scope=viewRequest('source-modal');const r=await api(`/knowledge-points/${id}/sources?page=${page}`);if(!currentRequest(scope))return;modal('知识点来源',r.items.map(s=>`<article class="source-chunk"><div class="small muted">${esc(s.location)} · 整理任务 #${s.task_id}</div><p class="message-content">${esc(s.content)}</p>${s.message_id?`<button class="btn quiet" data-action="open-conversation" data-id="${s.conversation_id}" data-message-id="${s.message_id}">定位原聊天 ↗</button>`:''}${s.material_id?`<button class="btn quiet" data-action="material-detail" data-id="${s.material_id}">查看课件 ↗</button>`:''}</article>`).join('')+`<p class="small muted">${r.total} 条来源 · 第 ${page} 页</p>${page>1?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page-1}">上一页</button>`:''}${page*20<r.total?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page+1}">下一页</button>`:''}`);}
 async function loadAssessments(){const scope=viewRequest('assessments');const r=await api(`/courses/${state.course.id}/assessments?page=${state.page}`);if(!currentRequest(scope)||state.view!=='assessments')return;$('#assessment-list').innerHTML=r.items.map(t=>`<article class="panel study-card"><div class="row between wrap"><h3>${esc(t.title||'课程历史考察')}</h3>${taskStatus(t)}</div><p class="small muted">${fmt(t.created_at)} · ${t.parameters?.basis==='recommendation'?'推荐练习':t.parameters?.basis==='materials'?'根据课件':'根据历史'} · ${t.question_count||t.parameters?.count||0} 题</p>${recommendationSnapshotHTML(t)}<button class="btn secondary" data-action="open-assessment" data-id="${t.id}">打开考察 ↗</button></article>`).join('')||'<div class="panel empty">还没有考察记录</div>';$('#assessment-list').innerHTML+=pagination(r.total,state.page,20,'study-page');if(r.items.some(t=>['pending','running'].includes(t.status)))pollStudy(loadAssessments);}
@@ -333,6 +391,8 @@ document.addEventListener('click',async e=>{
     if(a==='material-detail'||a==='material-page')await materialDetail(Number(b.dataset.id),Number(b.dataset.page)||1);
     if(a==='retry-task'){b.disabled=true;await post(`/study-tasks/${b.dataset.id}/retry`);if(!sameView(scope))return;if(state.view==='assessment')await openAssessment(state.assessment.task.id);else await renderStudyView(state.view);}
     if(a==='point-sources'||a==='source-page')await pointSources(Number(b.dataset.id),Number(b.dataset.page)||1);
+    if(a==='point-textbook')await openPointTextbook(Number(b.dataset.id));
+    if(a==='textbook-page')turnTextbookPage(b);
     if(a==='keyword'){
       const list=$('#knowledge-list'),word=b.dataset.word;
       const filter=list.dataset.keyword===word?null:state.notebook.keywords.find(k=>k.name===word);

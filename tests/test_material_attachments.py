@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-from app import ai, material_attachments as attachments, materials, study
+from app import ai, material_attachments as attachments, materials, study, textbook
+from app.course_defaults import DEFAULT_KNOWLEDGE_POINTS
 from app.models import Material, MaterialChunk, StudyTask
 from test_builtin_library import install, local_catalog, register_student
 
@@ -102,6 +103,7 @@ def test_original_bytes_mime_pdf_inline_and_range_preserve_original_files(client
         suffix = Path(original['filename']).suffix
         assert response.headers['content-type'].startswith(attachments.MIME_TYPES[suffix])
         if suffix == '.pdf':
+            assert row['preview_url'] == original['preview_url']
             inline = client.get(original['preview_url'])
             assert inline.headers['content-disposition'].startswith('inline;')
             ranged = client.get(original['preview_url'], headers={'Range': 'bytes=0-7'})
@@ -197,6 +199,8 @@ def test_attachment_only_upload_never_calls_ai_or_extracts(client, db, monkeypat
     assert response.status_code == 202, response.text
     row = response.json()
     assert row['attachment_only'] and row['text_file_url'] is None
+    if Path(filename).suffix in {'.ppt', '.doc'}:
+        assert row['preview_url'] == A + f'/materials/{row["id"]}/preview'
     assert row['task']['status'] == 'success' and row['task']['mode'] == 'local'
     assert row['task']['ai_model'] is None and row['task']['covered_source_ids'] == []
     assert '不参与课程问答和出题' in row['task']['notice']
@@ -288,3 +292,146 @@ def test_upload_is_streamed_in_bounded_blocks(private_files):
 def test_managed_storage_rejects_non_basename_keys(key):
     with pytest.raises(ValueError):
         attachments.managed_path(key)
+
+
+@pytest.mark.parametrize('suffix', ['.doc', '.docx', '.ppt', '.pptx'])
+def test_office_preview_serves_inline_pdf_and_preserves_the_original(client, db, suffix, monkeypatch, tmp_path):
+    from app import material_office_preview
+
+    cid = client.post(A + '/courses', json={'name': 'Office 预览课程'}).json()['id']
+    body = b'office-original-file'
+    pdf = tmp_path / 'preview.pdf'
+    pdf.write_bytes(b'%PDF-1.7\npreview\n')
+
+    def preview_office(path, filename, checksum):
+        assert path.read_bytes() == body
+        assert filename == '课程资料' + suffix
+        assert checksum == hashlib.sha256(body).hexdigest()
+        return pdf
+
+    monkeypatch.setattr(material_office_preview, 'preview', preview_office)
+    monkeypatch.setattr(material_office_preview, 'is_cached', lambda *_: False)
+    monkeypatch.setattr(material_office_preview, 'available', lambda: True)
+    row = client.post(A + f'/courses/{cid}/materials', data={'attachment_only': 'true'},
+                      files={'file': ('课程资料' + suffix, body)}).json()
+    url = row['preview_url']
+    assert url == A + f'/materials/{row["id"]}/preview'
+    loading = client.get(url)
+    assert loading.status_code == 200 and '正在生成预览' in loading.text
+    assert 'script-src \'nonce-' in loading.headers['content-security-policy']
+    assert url + '?file=true' in loading.text
+    assert client.get(url + '?file=true&prepare=true').status_code == 204
+    preview = client.get(url + '?file=true')
+    assert preview.status_code == 200
+    assert preview.headers['content-type'].startswith('application/pdf')
+    assert preview.headers['content-disposition'].startswith('inline;')
+    assert preview.content == pdf.read_bytes()
+    assert client.get(url + '?file=true', headers={'Range': 'bytes=0-4'}).content == b'%PDF-'
+    monkeypatch.setattr(material_office_preview, 'is_cached', lambda *_: True)
+    assert client.get(url).content == pdf.read_bytes()
+    assert client.get(row['original_file']['download_url']).content == body
+    assert not db.scalar(select(func.count()).select_from(MaterialChunk).where(MaterialChunk.material_id == row['id']))
+    assert client.get(A + f'/materials/{row["id"]}').json()['preview_url'] == url
+    assert rows(client, cid)[0]['preview_url'] == url
+
+
+@pytest.mark.parametrize('suffix', ['.md', '.txt'])
+def test_text_preview_shows_original_as_plain_text_and_requires_ownership(client, suffix):
+    _, cid = register_student(client, 'preview_owner')
+    filename = '学习 <资料>' + suffix
+    body = '# 查询\n<script>window.location="https://example.com"</script>\nSELECT * FROM Student'
+    row = client.post(A + f'/courses/{cid}/materials', data={'attachment_only': 'true'},
+                      files={'file': (filename, body.encode())}).json()
+    response = client.get(row['preview_url'])
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/plain')
+    assert response.text == body
+    assert response.headers['Content-Security-Policy'].startswith("default-src 'none'")
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    assert response.headers['X-Content-Type-Options'] == 'nosniff'
+    client.post(A + '/auth/logout')
+    assert client.get(row['preview_url']).status_code == 401
+    register_student(client, 'preview_other')
+    assert client.get(row['preview_url']).status_code == 404
+
+
+def test_csv_previews_grid_and_images_open_inline(client):
+    _, cid = register_student(client, 'preview_csv_img')
+    url = A + f'/courses/{cid}/materials'
+    body = '班级,学号\n数据库,001\n'.encode()
+    data = {'attachment_only': 'true'}
+    row = client.post(url, data=data, files={'file': ('分组.csv', body)}).json()
+    reply = client.get(row['preview_url'])
+    assert reply.status_code == 200
+    assert '<table' in reply.text and '001' in reply.text and '数据库' in reply.text
+    assert client.get(row['original_file']['download_url']).content == body
+    png = b'\x89PNG\r\n\x1a\n' + b'sample content'
+    row = client.post(url, data=data, files={'file': ('图示.png', png)}).json()
+    reply = client.get(row['preview_url'])
+    assert reply.status_code == 200 and reply.content == png
+    assert reply.headers['content-type'] == 'image/png'
+    assert reply.headers['content-disposition'].startswith('inline;')
+    assert client.get(row['original_file']['download_url']).headers['content-disposition'].startswith('attachment;')
+    row = client.post(url, data=data, files={'file': ('错误.png', b'<html>not an image</html>')}).json()
+    assert client.get(row['preview_url']).status_code == 422
+
+
+def test_unreadable_and_oversized_originals_keep_a_download_link(client, monkeypatch):
+    from app import material_office_preview
+
+    _, cid = register_student(client, 'preview_errors')
+    row = client.post(A + f'/courses/{cid}/materials', data={'attachment_only': 'true'},
+                      files={'file': ('无法打开.pptx', b'damaged-presentation')}).json()
+    monkeypatch.setattr(material_office_preview, '_converter', lambda: 'soffice')
+    response = client.get(row['preview_url'] + '?file=true')
+    assert response.status_code == 422
+    assert row['original_file']['download_url'] in response.text
+    monkeypatch.setattr(material_office_preview, 'MAX_BYTES', 4)
+    response = client.get(row['preview_url'] + '?file=true')
+    assert response.status_code == 413
+    assert row['original_file']['download_url'] in response.text
+
+
+def test_textbook_index_covers_syllabus_and_targets_third_normal_form():
+    from types import SimpleNamespace
+
+    assert len(textbook._index()) == len(DEFAULT_KNOWLEDGE_POINTS) == 254
+    for point in DEFAULT_KNOWLEDGE_POINTS:
+        ref = textbook.reference(SimpleNamespace(catalog_number=point.number, chapter=point.chapter))
+        assert ref['pdf_page'] == ref['printed_page'] + 26
+        assert ref['last_preview_page'] >= ref['printed_page']
+    point = SimpleNamespace(catalog_number=110, chapter='第6章 关系数据理论')
+    assert textbook.reference(point)['section'] == '6.2.5 3NF'
+    assert textbook.reference(point)['printed_page'] == 178
+
+
+def test_textbook_page_is_scoped_to_the_point_and_its_course(client, original_files, monkeypatch):
+    manifest, catalog_path, _ = original_files
+    metadata = manifest['attachments'][0]
+    metadata['source_id'] = textbook.SOURCE_ID
+    catalog_path.write_text(json.dumps(manifest), encoding='utf-8')
+    monkeypatch.setattr(textbook, 'CHECKSUM', metadata['sha256'])
+
+    def read_image(path, modified_ns, pdf_page):
+        assert pdf_page == 204
+        return b'\xff\xd8\xff test image'
+
+    monkeypatch.setattr(textbook, 'page_image', read_image)
+    _, cid = register_student(client, 'textbook_owner')
+    point = next(point for point in client.get(A + f'/courses/{cid}/notebook').json()['points']
+                 if point['catalog_number'] == 110)
+    url = A + f'/knowledge-points/{point["id"]}/textbook'
+    unavailable = client.get(url).json()
+    assert not unavailable['available'] and unavailable['printed_page'] == 178
+    install(client, cid)
+    book = client.get(url).json()
+    assert book['available'] and book['original_url'].endswith('?inline=true#page=204')
+    page = client.get(url + '/page?page=178')
+    assert page.status_code == 200 and page.headers['content-type'] == 'image/jpeg'
+    assert client.get(url + '/page?page=177').status_code == 404
+    assert client.get(url + '/page?page=474').status_code == 404
+    client.post(A + '/auth/logout')
+    assert client.get(url).status_code == 401
+    register_student(client, 'textbook_other')
+    assert client.get(url).status_code == 404
+    assert client.get(url + '/page?page=178').status_code == 404

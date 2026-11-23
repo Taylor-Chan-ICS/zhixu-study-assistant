@@ -3,12 +3,14 @@ from pathlib import Path
 from typing import Optional, Literal, List
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from pypdf.errors import PdfReadError
 from pydantic import Field, model_validator
 from sqlalchemy import select, func, delete, update
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.dialects.postgresql import insert
-from . import config, study, materials, material_attachments as attachments
+from . import config, study, materials, material_preview, material_attachments as attachments
+from . import material_office_preview, material_table_preview, textbook
 from .db import get_db
 from . import grading
 from .security import current_user
@@ -66,14 +68,23 @@ def own_task(db,user,tid):
     return row
 
 
+def material_task(db, mid):
+    return db.scalar(select(StudyTask).where(StudyTask.material_id == mid, StudyTask.kind == 'material')
+                     .order_by(StudyTask.id.desc()).limit(1))
+
+
 def material_data(db,m):
     from .builtin_library import extraction_warnings
-    t=db.scalar(select(StudyTask).where(StudyTask.material_id==m.id,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
+    t=material_task(db,m.id)
     parameters=(t.parameters or {}) if t else {}
     original=attachments.original_descriptor(m,parameters)
     attachment_only=bool(parameters.get('attachment_only'))
+    display_name=original['filename'] if original else m.filename
+    preview_url=None
+    if original and original['available']:
+        preview_url=original['preview_url'] or f'/api/v1/materials/{m.id}/preview'
     return dict(id=m.id,filename=m.filename,course_id=m.course_id,size=m.size,created_at=m.created_at,task=task_data(t) if t else None,
-                display_name=original['filename'] if original else m.filename,original_file=original,attachment_only=attachment_only,
+                display_name=display_name,original_file=original,attachment_only=attachment_only,preview_url=preview_url,
                 text_file_url=f'/api/v1/materials/{m.id}/file' if parameters.get('builtin') and not attachment_only else None,
                 extraction_warnings=extraction_warnings(m.filename) if t and t.mode=='local' else [])
 
@@ -109,7 +120,7 @@ async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool
     supported=attachments.EXTENSIONS if attachment_only else materials.EXTENSIONS
     if not attachments.valid_filename(filename) or Path(filename).suffix.lower() not in supported:
         await file.close()
-        detail='仅保存附件支持 PDF、PPT、PPTX、DOC、DOCX、TXT、Markdown' if attachment_only else '提取正文支持 PDF、PPTX、DOCX、TXT、Markdown'
+        detail='仅保存附件支持 PDF、PPT、PPTX、DOC、DOCX、TXT、Markdown、CSV、XLSX 和常见图片' if attachment_only else '提取正文支持 PDF、PPTX、DOCX、TXT、Markdown'
         raise HTTPException(422,detail+'，文件名最长255字符')
     key=uuid.uuid4().hex
     path=attachments.managed_path(key)
@@ -172,7 +183,7 @@ def material_detail(mid:int,page:int=Query(1,ge=1),user:User=Depends(current_use
 @router.get('/materials/{mid}/file')
 def material_file(mid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     m=own_material(db,user,mid)
-    task=db.scalar(select(StudyTask).where(StudyTask.material_id==mid,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
+    task=material_task(db,mid)
     parameters=(task.parameters or {}) if task else {}
     if parameters.get('attachment_only'):
         metadata=attachments.original_metadata(m,parameters)
@@ -187,14 +198,56 @@ def material_file(mid:int,user:User=Depends(current_user),db:DBSession=Depends(g
 @router.get('/materials/{mid}/original')
 def original_file(mid:int,inline:bool=Query(False),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     m=own_material(db,user,mid)
-    task=db.scalar(select(StudyTask).where(StudyTask.material_id==mid,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
+    task=material_task(db,mid)
     parameters=(task.parameters or {}) if task else {}
     metadata=attachments.original_metadata(m,parameters)
     path=attachments.available_path(metadata,builtin=parameters.get('builtin') is True)
     if path is None:raise HTTPException(404,'原文件附件不可用')
     suffix=Path(metadata['filename']).suffix.lower()
+    if inline and suffix in attachments.IMAGE_MIME_TYPES:
+        with path.open('rb') as source:
+            if not attachments.valid_image_bytes(metadata['filename'], source.read(16)):
+                raise HTTPException(422,'图片内容与扩展名不符或文件已损坏')
     return FileResponse(path,filename=metadata['filename'],media_type=attachments.MIME_TYPES[suffix],
-                        content_disposition_type='inline' if inline and suffix=='.pdf' else 'attachment')
+                        content_disposition_type='inline' if inline and suffix in attachments.INLINE_EXTENSIONS else 'attachment')
+
+@router.get('/materials/{mid}/preview', response_class=HTMLResponse)
+def preview_material(mid: int, file: bool = Query(False), prepare: bool = Query(False), user: User = Depends(current_user),
+                     db: DBSession = Depends(get_db)):
+    material = own_material(db, user, mid)
+    task = material_task(db, mid)
+    parameters = task.parameters or {} if task else {}
+    metadata = attachments.original_metadata(material, parameters)
+    path = attachments.available_path(metadata, builtin=parameters.get('builtin') is True)
+    if path is None:
+        filename = metadata['filename'] if metadata else material.filename
+        return material_preview.preview_error(filename, '文件暂不可用。', status_code=404)
+    filename = metadata['filename']
+    suffix = Path(filename).suffix.lower()
+    download_url = f'/api/v1/materials/{mid}/original'
+    if suffix in attachments.INLINE_EXTENSIONS:
+        return RedirectResponse(download_url + '?inline=true')
+    if suffix in material_table_preview.SHEET_EXTENSIONS:
+        return material_table_preview.render(path, filename, download_url)
+    if suffix in material_preview.TEXT_EXTENSIONS:
+        return material_preview.render_text(path, filename, download_url)
+    if suffix in material_office_preview.OFFICE_EXTENSIONS:
+        try:
+            if not file and not prepare and not material_office_preview.is_cached(filename, metadata['sha256']):
+                if not material_office_preview.available():
+                    return material_preview.preview_error(
+                        filename, '本机尚未安装用于预览的 LibreOffice。', download_url, status_code=503)
+                file_url = f'/api/v1/materials/{mid}/preview?file=true'
+                return material_preview.preparing_office(filename, file_url, download_url)
+            pdf = material_office_preview.preview(path, filename, metadata['sha256'])
+        except material_office_preview.PreviewError as exc:
+            return material_preview.preview_error(filename, str(exc), download_url, status_code=exc.status_code)
+        if prepare:
+            return Response(status_code=204, headers={'Cache-Control': 'private, no-store'})
+        return FileResponse(pdf, filename=Path(filename).stem + '.pdf', media_type='application/pdf',
+                            content_disposition_type='inline', headers={'Cache-Control': 'private, no-store'})
+    return material_preview.preview_error(filename, '该文件类型无法在线打开。', download_url, status_code=415)
+
 
 @router.get('/study-tasks/{tid}')
 def get_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
@@ -306,6 +359,49 @@ def point_sources(pid:int,page:int=Query(1,ge=1),user:User=Depends(current_user)
             material_id=chunk.material_id if chunk else None,location=chunk.location if chunk else '历史消息快照',
             content=e.source_snapshot,keywords=e.keywords))
     return dict(items=items,page=page,page_size=20,total=db.scalar(select(func.count()).select_from(q.subquery())))
+
+def owned_textbook(db, user, pid):
+    point = db.scalar(select(KnowledgePoint).join(Course).where(
+        KnowledgePoint.id == pid, Course.user_id == user.id))
+    if point is None:
+        raise HTTPException(404, '知识点不存在')
+    reference = textbook.reference(point)
+    if reference is None:
+        raise HTTPException(404, '这个知识点暂无教材对应页')
+    match = db.execute(select(Material, StudyTask).join(StudyTask, StudyTask.material_id == Material.id)
+                       .where(Material.course_id == point.course_id, Material.checksum == textbook.CHECKSUM,
+                              StudyTask.course_id == point.course_id, StudyTask.kind == 'material',
+                              StudyTask.parameters['source_id'].astext == textbook.SOURCE_ID,
+                              StudyTask.parameters['builtin'].astext == 'true')
+                       .order_by(StudyTask.id.desc()).limit(1)).first()
+    if match is None:
+        return reference, None, None
+    material, task = match
+    metadata = attachments.original_metadata(material, task.parameters)
+    path = attachments.available_path(metadata, builtin=True) if metadata and metadata['sha256'] == textbook.CHECKSUM else None
+    return reference, material.id, path
+
+
+@router.get('/knowledge-points/{pid}/textbook')
+def point_textbook(pid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    reference, material_id, path = owned_textbook(db, user, pid)
+    original_url = (f'/api/v1/materials/{material_id}/original?inline=true#page={reference["pdf_page"]}'
+                    if path is not None else None)
+    return {**reference, 'original_url': original_url, 'available': path is not None}
+
+
+@router.get('/knowledge-points/{pid}/textbook/page')
+def point_textbook_page(pid: int, page: int = Query(ge=1), user: User = Depends(current_user),
+                        db: DBSession = Depends(get_db)):
+    reference, _, path = owned_textbook(db, user, pid)
+    if path is None or not reference['printed_page'] <= page <= reference['last_preview_page']:
+        raise HTTPException(404, '教材原页不可用')
+    try:
+        image = textbook.page_image(path, path.stat().st_mtime_ns, page + textbook.PAGE_OFFSET)
+    except (OSError, ValueError, KeyError, IndexError, PdfReadError) as exc:
+        raise HTTPException(422, '无法显示教材原页，请打开教材 PDF') from exc
+    return Response(image, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
+
 
 @router.patch('/knowledge-points/{pid}')
 def edit_point(pid:int,body:PointEdit,user:User=Depends(current_user),db:DBSession=Depends(get_db)):

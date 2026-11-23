@@ -54,9 +54,9 @@ async def same_origin(request, call_next):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'same-origin'
     if request.url.path not in ('/docs', '/redoc'):
-        response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        response.headers.setdefault('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
     if request.url.path.startswith(API):
-        response.headers['Cache-Control'] = 'private, no-store' if request.url.path.endswith('/diagram.svg') else 'no-store'
+        response.headers.setdefault('Cache-Control', 'private, no-store' if request.url.path.endswith('/diagram.svg') else 'no-store')
     elif request.url.path == '/' or request.url.path.startswith('/static/'):
         response.headers['Cache-Control'] = 'no-cache'
     return response
