@@ -49,9 +49,31 @@ def managed_path(storage_key):
 # Chat attachments live in their own directory and are kept apart from course materials.
 CHAT_FILES = config.RUNTIME / 'chat_attachments'
 CHAT_FILES.mkdir(exist_ok=True)
-# Only text-extractable references can feed the AI; legacy .doc/.ppt are excluded.
-CHAT_EXTENSIONS = {'.pdf', '.pptx', '.docx', '.txt', '.md'}
+# 文档类：可提取正文文字后参与问答
+CHAT_DOC_EXTENSIONS = {'.pdf', '.pptx', '.docx', '.txt', '.md'}
+# 表格类：把单元格内容提取为文字（csv 用标准库，xlsx 用 openpyxl）
+CHAT_SHEET_EXTENSIONS = {'.csv', '.xlsx'}
+# 图片类：以多模态方式让模型直接看图
+CHAT_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
+# 完整白名单：文档 + 表格 + 图片
+CHAT_EXTENSIONS = CHAT_DOC_EXTENSIONS | CHAT_SHEET_EXTENSIONS | CHAT_IMAGE_EXTENSIONS
 MAX_CHAT_ATTACHMENTS = 5
+
+IMAGE_MIME_TYPES = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+}
+# 文件头魔数：防止把其他文件改个图片扩展名混进来
+IMAGE_SIGNATURES = {
+    '.png': (b'\x89PNG\r\n\x1a\n',),
+    '.jpg': (b'\xff\xd8\xff',),
+    '.jpeg': (b'\xff\xd8\xff',),
+    '.gif': (b'GIF87a', b'GIF89a'),
+    '.webp': (b'RIFF',),
+}
 
 
 def chat_managed_path(storage_key):
@@ -70,6 +92,29 @@ def valid_chat_filename(filename):
             and '/' not in filename and '\\' not in filename
             and not any(ord(char) < 32 for char in filename)
             and Path(filename).suffix.lower() in CHAT_EXTENSIONS)
+
+
+def chat_file_kind(filename):
+    """按扩展名返回附件分类：document / sheet / image，不在白名单返回 None。"""
+    ext = Path(filename).suffix.lower()
+    if ext in CHAT_DOC_EXTENSIONS:
+        return 'document'
+    if ext in CHAT_SHEET_EXTENSIONS:
+        return 'sheet'
+    if ext in CHAT_IMAGE_EXTENSIONS:
+        return 'image'
+    return None
+
+
+def valid_image_bytes(filename, content):
+    """用文件头魔数确认图片真实类型；webp 额外校验 WEBP 标记，防止改扩展名伪装。"""
+    ext = Path(filename).suffix.lower()
+    signatures = IMAGE_SIGNATURES.get(ext, ())
+    if not any(content.startswith(sig) for sig in signatures):
+        return False
+    if ext == '.webp' and (len(content) < 12 or content[8:12] != b'WEBP'):
+        return False
+    return True
 
 
 def attachment_metadata(value):
