@@ -107,3 +107,43 @@ def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(c
     assert invalid.status_code == 422
     attempt = client.post(unknown, json={'submitted_answer': 'A,C', 'request_id': uuid.uuid4().hex}).json()
     assert attempt['is_correct'] is None and 'score' not in attempt['grading']
+
+
+def test_question_topics_use_course_catalog_and_filter_both_sources(client, db, monkeypatch):
+    from sqlalchemy import select
+    from app.models import AssessmentQuestion, KnowledgePoint, StudyTask
+
+    cid = client.get(API + '/courses').json()[0]['id']
+    point = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_id == cid))
+    task = StudyTask(course_id=cid, kind='quiz', request_id=uuid.uuid4().hex,
+                     parameters={}, result={}, progress=100, status='success', mode='openai')
+    db.add(task)
+    db.flush()
+    question = AssessmentQuestion(task_id=task.id, position=1, question_type='short_answer',
+                                  stem='测试系统题', answer='测试答案', explanation='测试解析',
+                                  knowledge_points=[point.name, '模型虚构的知识点'], sources=[])
+    db.add(question)
+    db.commit()
+    qid, point_id, name = question.id, point.id, point.name
+    reply = lambda: client.get(API + '/my-questions', params={'knowledge_point_id': point_id}).json()
+    result = next(q for q in reply()['items'] if q['source'] == 'system' and q['id'] == qid)
+    assert result['knowledge_points'] == [name]
+
+    preview = client.post(API + '/question-banks/preview', files={'file': ('sample.json',
+                          json.dumps([{'question_type':'short_answer','stem':'测试上传题'}]))}).json()
+    bank = client.post(API + '/question-banks/confirm', json={'name':'知识点验收',
+                       'preview_id':preview['preview_id']}).json()
+    imported = client.get(API + '/questions', params={'bank_id':bank['id']}).json()['items'][0]['id']
+    assert not any(q['source'] == 'upload' and q['id'] == imported for q in reply()['items'])
+
+    def model(messages, tools):
+        payload = json.loads(messages[-1]['content'])
+        assert payload['question']['stem'] == '测试上传题'
+        assert any(row['id'] == point_id for row in payload['catalog'])
+        return {'content':json.dumps({'knowledge_point_ids':[point_id, 2147483647]})}
+    monkeypatch.setattr(config,'MODE','openai')
+    monkeypatch.setattr(ai,'completion',model)
+    classified = client.post(f'{API}/my-questions/upload/{imported}/knowledge-points')
+    assert classified.status_code == 200, classified.text
+    assert classified.json()['knowledge_points'] == [name]
+    assert any(q['source'] == 'upload' and q['id'] == imported for q in reply()['items'])

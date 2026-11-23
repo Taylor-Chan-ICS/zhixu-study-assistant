@@ -765,3 +765,16 @@ test('recommendation evidence opens the exact attempted question and task detail
   const snapshot=h.run(`recommendationSnapshotHTML(${JSON.stringify({recommendation:{topic:'<img>',reason:'<script>',confidence:'limited'}})})`);
   assert.doesNotMatch(snapshot,/<img>|<script>/);assert.match(snapshot,/&lt;img&gt;/);assert.match(snapshot,/样本较少/);
 });
+
+test('question bank fills missing course topics automatically without a labeling button',async()=>{
+  const h=harness();
+  h.run("beginView('banks');state.health.ai_mode='openai';state.points=[{id:12,name:'外连接'}]");
+  const page=h.run('renderBanks()');
+  h.requests[0].resolve({items:[{id:21,source:'upload',question_type:'short_answer',stem:'外连接题',status:'unanswered',knowledge_points:[]}],total:1,page_size:20});
+  await page;
+  assert.doesNotMatch(h.node('#workspace').innerHTML,/AI 标注/);
+  assert.equal(h.requests[1].url,'/my-questions/upload/21/knowledge-points');
+  h.requests[1].resolve({knowledge_points:['外连接']});
+  await h.run("questionTopicRequests.get('1/1/upload/21')");
+  assert.equal(h.node('[data-bank-topics="upload-21"]').textContent,'外连接');
+});

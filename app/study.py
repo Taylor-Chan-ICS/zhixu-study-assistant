@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Dict, Literal, Optional
 from pydantic import Field, model_validator
 from sqlalchemy import select, or_, and_
-from . import ai, config, materials
+from . import ai, config, materials, question_topics
 from .db import Session
 from .model_catalog import effective_model
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
@@ -51,7 +51,7 @@ class GeneratedQuestion(Input):
     options: Optional[Dict[str, str]] = None
     answer: str = Field(min_length=1, max_length=4000)
     explanation: str = Field(min_length=1, max_length=5000)
-    knowledge_points: List[str] = Field(min_length=1, max_length=8)
+    knowledge_points: List[str] = Field(max_length=8)
     source_ids: List[str] = Field(min_length=1, max_length=8)
 
     @model_validator(mode='after')
@@ -213,9 +213,11 @@ def generate_quiz(db, task, sources, batches):
     selected.reverse()
     if not selected:
         raise ai.AIError('没有可用于出题的内容')
+    catalog = question_topics.catalog(db, task.course_id)
+    topic_lookup = question_topics.aliases(catalog)
     if config.MODE == 'mock':
         questions=[GeneratedQuestion(question_type='short_answer',stem='离线流程示例：请用自己的话解释这段学习内容，并给一个例子。',
-            answer=selected[0]['content'][:1500],explanation='这是原文摘录对照，未执行 AI 出题或评分。',knowledge_points=['离线示例'],source_ids=[selected[0]['id']])]
+            answer=selected[0]['content'][:1500],explanation='这是原文摘录对照，未执行 AI 出题或评分。',knowledge_points=[],source_ids=[selected[0]['id']])]
         output=QuizOutput(title='离线考察流程示例',questions=questions)
     else:
         recommendation=task.parameters.get('recommendation') if task.parameters.get('basis')=='recommendation' else None
@@ -228,9 +230,11 @@ def generate_quiz(db, task, sources, batches):
             'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/true_false/short_answer/extended_answer",'
             '"stem":"题干","options":{"A":"选项","B":"选项"},"answer":"单选填选项键；判断填正确或错误；简答填参考要点；大题须包含多问或完整推导，填写分步评分要点",'
             '"explanation":"解析","knowledge_points":["考点"],"source_ids":["输入来源id"]}]}。非选择题 options=null。'
+            'knowledge_points 只能选 course_knowledge_points 中确实考到的既有 name，逐字照抄；没有合适的条目时返回空数组。'
             'source_ids只允许引用输入来源，若指定 question_type，所有题都使用该类型；至多生成指定题量，不编造来源，不重复出题。'+focus_instruction,
             {'count':task.parameters.get('count',5),'difficulty':task.parameters.get('difficulty','适中'),
              'basis':task.parameters.get('basis','history'),'question_type':task.parameters.get('question_type'),'sources':selected,
+             'course_knowledge_points':question_topics.prompt_catalog(catalog),
              **({'recommendation':recommendation,'prior_question_stems':task.parameters.get('recommendation_prior_stems',[])[:20]} if recommendation else {})},QuizOutput)
     source_map={s['id']:s for s in selected};seen=set()
     if len(output.questions)>task.parameters.get('count',5):
@@ -250,7 +254,7 @@ def generate_quiz(db, task, sources, batches):
             if not topic or re.sub(r'\s+','',topic).casefold() not in {re.sub(r'\s+','',name).casefold() for name in q.knowledge_points}:
                 raise ai.AIError('生成题目没有标注本次推荐的知识主题，未保存，请重试。')
         db.add(AssessmentQuestion(task_id=task.id,position=i,question_type=q.question_type,stem=q.stem,options=q.options,
-            answer=q.answer,explanation=q.explanation,knowledge_points=q.knowledge_points,sources=[source_map[s] for s in dict.fromkeys(q.source_ids)]))
+            answer=q.answer,explanation=q.explanation,knowledge_points=question_topics.canonical_names(q.knowledge_points, topic_lookup),sources=[source_map[s] for s in dict.fromkeys(q.source_ids)]))
     return {'title':output.title,'question_count':len(output.questions),'requested_count':task.parameters.get('count',5),
             'selected_sources':[s['id'] for s in selected],'available_source_count':len(sources),
             'notice':'离线示例，未调用 AI' if config.MODE=='mock' else '生成题仅覆盖所列来源；AI 题目与参考答案请结合教材核实。',
