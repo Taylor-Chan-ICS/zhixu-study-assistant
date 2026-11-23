@@ -477,7 +477,7 @@ async function loadHistory({keepFilters=false}={}){
     <div class="results-head"><span>检索结果 <strong>${r.total}</strong></span><span class="muted">${sortLabel} · 北京时间</span></div>
     ${items}${pagination(r.total,state.page,r.page_size||20)}`;
 }
-const answerAttachment = '<label>作答附件（可选，最多 5 MB）<input type="file" name="attachment" accept=".png,.jpg,.jpeg,.txt,.md,.pdf,.docx,.pptx"></label><p class="small muted">在线批改由 GPT 处理答案和附件。</p>';
+const answerAttachment = '<label>作答附件（可选，最多 5 MB）<input type="file" name="attachment" accept=".png,.jpg,.jpeg,.txt,.md,.pdf,.docx,.pptx"></label>';
 function practiceStatusLabel(attempt,questionType){
   if(['short_answer','extended_answer'].includes(questionType)&&Number.isInteger(attempt.grading?.score))return '已评分';
   return attempt.is_correct==null?'未评分':attempt.is_correct?'正确':'错误';
@@ -504,11 +504,31 @@ async function submitPracticeAnswer(form,path,answer){
   data.set('attachment',file);
   return api(path+'/attachment-attempts',{method:'POST',body:data});
 }
+const questionTopicRequests = new Map();
 const questionStatuses={unanswered:'未做',correct:'做对',incorrect:'做错',graded:'已评分',ungraded:'已做 · 未评分'};
+async function fillQuestionTopics(items, scope){
+  if(state.health?.ai_mode!=='openai'||!state.points?.length)return;
+  for(const question of items){
+    if(!currentRequest(scope))return;
+    if(question.knowledge_points?.length)continue;
+    const key=`${scope.user}/${scope.course}/${question.source}/${question.id}`;
+    let request=questionTopicRequests.get(key);
+    if(!request){
+      request=post(`/my-questions/${question.source}/${question.id}/knowledge-points`)
+        .then(result=>result.knowledge_points||[])
+        .catch(()=>{questionTopicRequests.delete(key);return [];});
+      questionTopicRequests.set(key,request);
+    }
+    const names=await request;
+    if(!currentRequest(scope))return;
+    const cell=$(`[data-bank-topics="${question.source}-${question.id}"]`);
+    if(cell&&names.length)cell.textContent=names.join('、');
+  }
+}
 async function renderBanks(){
   const scope=viewRequest('banks');
-  const filters=state.myQuestionFilters||{};
-  const params=new URLSearchParams({...filters,page:state.page});
+  const filters=state.myQuestionFilterCourse===state.course.id?(state.myQuestionFilters||{}):{};
+  const params=new URLSearchParams(Object.entries({...filters,page:state.page}).filter(([,value])=>value!==''));
   const r=await api('/my-questions?'+params);
   if(!currentRequest(scope))return;
   const choices=(name,options)=>Object.entries(options).map(([value,label])=>`<option value="${value}" ${filters[name]===value?'selected':''}>${label}</option>`).join('');
@@ -516,7 +536,7 @@ async function renderBanks(){
     const points=(q.knowledge_points||[]).map(name=>esc(name)).join('、');
     const marker=q.status==='incorrect'?' class="bank-table-incorrect"':'';
     return `<tr${marker}><td class="bank-table-stem">${esc(q.stem)}</td>
-      <td class="bank-table-points">${points||'<span class="muted">未标注</span>'}</td>
+      <td class="bank-table-points" data-bank-topics="${q.source}-${q.id}">${points||'<span class="muted">—</span>'}</td>
       <td>${types[q.question_type]||esc(q.question_type)}</td>
       <td>${q.source==='system'?'系统出题':'用户上传'}</td>
       <td class="bank-table-status">${questionStatuses[q.status]||'—'}</td>
@@ -526,8 +546,9 @@ async function renderBanks(){
     <thead><tr><th scope="col">题目</th><th scope="col">知识点</th><th scope="col">题型</th><th scope="col">来源</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`:'<div class="empty">没有符合条件的题目。</div>';
   $('#workspace').innerHTML=heading('03','题库练习','','<button class="btn" data-action="upload">＋ 导入题库</button><button class="btn secondary" data-action="uploaded-banks">管理上传题库</button>')+practiceTabs('banks')+
-    `<section class="panel filter-panel"><form id="my-question-filter"><div class="filter-grid"><label>题型<select name="question_type"><option value="">全部</option>${choices('question_type',types)}</select></label><label>来源<select name="source"><option value="">全部</option>${choices('source',{upload:'用户上传',system:'系统出题'})}</select></label><label>作答状态<select name="status"><option value="">全部</option>${choices('status',questionStatuses)}</select></label></div><button class="btn" type="submit">筛选</button></form></section><p class="small muted">共 ${r.total} 道题</p>`+
+    `<section class="panel filter-panel"><form id="my-question-filter"><div class="filter-grid"><label>题型<select name="question_type"><option value="">全部</option>${choices('question_type',types)}</select></label><label>来源<select name="source"><option value="">全部</option>${choices('source',{upload:'用户上传',system:'系统出题'})}</select></label><label>作答状态<select name="status"><option value="">全部</option>${choices('status',questionStatuses)}</select></label><label>知识点<select name="knowledge_point_id"><option value="">全部知识点</option>${pointOptions([Number(filters.knowledge_point_id)])}</select></label></div><button class="btn" type="submit">筛选</button></form></section><p class="small muted">共 ${r.total} 道题</p>`+
     table+pagination(r.total,state.page,r.page_size);
+  void fillQuestionTopics(r.items,scope);
 }
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
 async function openBank(id){beginView('questions');const scope=viewRequest('bank');const bank=await api('/question-banks/'+id);if(!currentRequest(scope))return;state.bank=bank;state.page=1;shell();$('#workspace').innerHTML=heading('03',esc(state.bank.name),'','<button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>')+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
@@ -565,7 +586,7 @@ document.addEventListener('submit',async e=>{
       button.disabled=true;const file=form.elements.file.files[0];if(!file)return;if(file.size>state.health.limits.upload_bytes)throw new Error('文件超过当前上传大小限制');const data=new FormData();data.set('file',file);const r=await api('/question-banks/preview',{method:'POST',body:data});if(!sameView(scope)||form.elements.file.files[0]!==file)return;state.preview=r.preview_id;state.importName=form.elements.name.value.trim();$('#upload-preview').innerHTML=`<div class="results-head"><strong>${r.valid_count} 道题校验通过</strong><span>${r.errors.length} 行错误</span></div>${r.errors.map(x=>`<div class="error">第 ${x.row} 题：${esc(x.error)}</div>`).join('')}<div class="preview-list">${r.items.map((q,i)=>`<div class="preview-row">${i+1}. [${types[q.question_type]}] ${esc(q.stem)}</div>`).join('')}</div>${r.preview_id?'<p class="small muted">预览有效期 15 分钟。仅展示前 20 道题。</p><button class="btn" data-action="confirm-import">确认导入 ↗</button>':'<p class="small muted">修正后重新上传。</p>'}`;
     }
     if(form.id==='tags-form'){button.disabled=true;const ids=new FormData(form).getAll('point').map(Number);await api(`/messages/${form.dataset.id}/knowledge-points`,{method:'PUT',body:JSON.stringify({knowledge_point_ids:ids})});if(!sameView(scope))return;$('#modal').close();toast('知识点已更新');if(state.view==='chat'){if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}else if(state.view==='history')await loadHistory({keepFilters:true});}
-    if(form.id==='my-question-filter'){state.myQuestionFilters=Object.fromEntries(new FormData(form));state.page=1;await renderBanks();}
+    if(form.id==='my-question-filter'){state.myQuestionFilterCourse=state.course.id;state.myQuestionFilters=Object.fromEntries(new FormData(form));state.page=1;await renderBanks();}
     if(form.id==='attempt-form'){
       button.disabled=true;
       const fd=new FormData(form);

@@ -15,7 +15,7 @@ from sqlalchemy import select, func, delete, update, or_, and_, literal, case, u
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
-from . import config, ai, imports, study, material_attachments, chen, grading
+from . import config, ai, imports, study, material_attachments, chen, question_topics, grading
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
 from .db import get_db
@@ -592,14 +592,24 @@ def delete_bank(bid: int, user: User = Depends(current_user), db: DBSession = De
 @app.get(API + '/my-questions')
 def my_questions(course_id: Optional[int] = None, question_type: Optional[str] = None,
                  source: Optional[str] = None, status: Optional[str] = None,
+                 knowledge_point_id: Optional[int] = Query(None, gt=0),
                  page: int = Query(1, ge=1), user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     cid = own_course(db, user, course_id).id
+    catalog = question_topics.catalog(db, cid)
+    lookup = question_topics.aliases(catalog)
     uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type,
                       Question.stem, literal(None).cast(StudyTask.id.type).label('task_id')).join(
         QuestionBank, QuestionBank.id == Question.bank_id).where(QuestionBank.course_id == cid, QuestionBank.user_id == user.id)
     generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'),
                        AssessmentQuestion.question_type, AssessmentQuestion.stem, StudyTask.id.label('task_id')).join(
         StudyTask, StudyTask.id == AssessmentQuestion.task_id).where(StudyTask.course_id == cid, StudyTask.status == 'success')
+    if knowledge_point_id is not None:
+        valid_tags(db, cid, [knowledge_point_id])
+        matching_keys = [name for name, point in lookup.items() if point.id == knowledge_point_id]
+        uploaded = uploaded.where(Question.id.in_(select(QuestionKnowledgePoint.question_id)
+                                                   .where(QuestionKnowledgePoint.knowledge_point_id == knowledge_point_id)))
+        generated = generated.where(or_(*(AssessmentQuestion.knowledge_points.contains([name])
+                                          for name in matching_keys)))
     questions = union_all(uploaded, generated).subquery()
     upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct, AnswerAttempt.grading).where(
         AnswerAttempt.question_id == questions.c.id, AnswerAttempt.user_id == user.id,
@@ -639,9 +649,50 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
     generated_points = dict(db.execute(select(AssessmentQuestion.id, AssessmentQuestion.knowledge_points)
                                        .where(AssessmentQuestion.id.in_(generated_ids))).all()) if generated_ids else {}
     for item in items:
-        points = uploaded_points if item['source'] == 'upload' else generated_points
-        item['knowledge_points'] = points.get(item['id']) or []
+        item['knowledge_points'] = (uploaded_points.get(item['id'], []) if item['source'] == 'upload'
+                                    else question_topics.canonical_names(generated_points.get(item['id']) or [], lookup))
     return {'items': items, 'total': total, 'page': page, 'page_size': size}
+
+
+@app.post(API + '/my-questions/{source}/{qid}/knowledge-points')
+def classify_question_topics(source: Literal['upload', 'system'], qid: int,
+                             user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    if source == 'upload':
+        question = own_question(db, user, qid)
+        course_id = own_bank(db, user, question.bank_id).course_id
+    else:
+        question = db.scalar(select(AssessmentQuestion).join(StudyTask)
+                             .join(Course, Course.id == StudyTask.course_id)
+                             .where(AssessmentQuestion.id == qid, Course.user_id == user.id,
+                                    StudyTask.status == 'success'))
+        if question is None:
+            raise HTTPException(404, '题目不存在')
+        course_id = db.get(StudyTask, question.task_id).course_id
+    if config.MODE == 'mock':
+        raise HTTPException(409, '请连接在线模型后使用 AI 标注')
+    points = question_topics.catalog(db, course_id)
+    if not points:
+        return {'knowledge_points': []}
+    try:
+        ids = question_topics.classify(points, user, question)
+    except ai.AIError as exc:
+        raise HTTPException(502, str(exc)) from None
+    current = [point for point in question_topics.catalog(db, course_id) if point.id in ids]
+    if not current:
+        return {'knowledge_points': []}
+    if source == 'upload':
+        own_bank(db, user, question.bank_id, lock=True)
+        existing = set(db.scalars(select(QuestionKnowledgePoint.knowledge_point_id)
+                                 .where(QuestionKnowledgePoint.question_id == qid)))
+        db.add_all([QuestionKnowledgePoint(question_id=qid, knowledge_point_id=point.id, source='manual')
+                    for point in current if point.id not in existing])
+    else:
+        question = db.get(AssessmentQuestion, qid, with_for_update=True)
+        if question is None:
+            raise HTTPException(404, '题目不存在')
+        question.knowledge_points = [point.name for point in current]
+    db.commit()
+    return {'knowledge_points': [point.name for point in current]}
 
 
 @app.get(API + '/questions')
