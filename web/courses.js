@@ -104,7 +104,7 @@ function renderMaterials(){
   $('#materials-list').innerHTML=materialTabs(tab,counts)+cards+(filtered.length>size?pagination(filtered.length,page,size,'material-list-page'):'');
 }
 function materialUploadLimit(attachmentOnly){const limit=Number(state.health?.limits?.[attachmentOnly?'material_attachment_bytes':'material_bytes']);return Number.isFinite(limit)&&limit>0?limit:(attachmentOnly?250:20)*1024*1024;}
-function materialUploadHelp(attachmentOnly){return attachmentOnly?`PDF / PPT / PPTX / DOC / DOCX / TXT / MD · 最大 ${materialUploadLimit(true)/1024/1024} MB，支持扫描件。`:`文本型 PDF / PPTX / DOCX / UTF-8 文本 · 最大 ${materialUploadLimit(false)/1024/1024} MB。扫描件可选择「仅保存附件」。`;}
+function materialUploadHelp(attachmentOnly){return attachmentOnly?`PDF / PPT / PPTX / DOC / DOCX / TXT / MD · 最大 ${materialUploadLimit(true)/1024/1024} MB，支持扫描件。`:`上传资料支持 PDF / PPTX / DOCX / UTF-8 文本 · 最大 ${materialUploadLimit(false)/1024/1024} MB。若为扫描件可选择「仅保存附件」。`;}
 function updateMaterialUploadMode(form){
   const attachmentOnly=form.elements.attachment_only.value==='true';
   form.elements.file.accept=attachmentOnly?'.pdf,.ppt,.pptx,.doc,.docx,.txt,.md':'.pdf,.pptx,.docx,.txt,.md';

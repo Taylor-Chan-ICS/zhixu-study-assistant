@@ -623,8 +623,25 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
         query = query.where(outcome == status)
     size = 20
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    items = db.execute(query.order_by(questions.c.source, questions.c.id.desc()).limit(size).offset((page - 1) * size)).mappings()
-    return {'items': [dict(row) for row in items], 'total': total, 'page': page, 'page_size': size}
+    items = [dict(row) for row in db.execute(
+        query.order_by(questions.c.source, questions.c.id.desc()).limit(size).offset((page - 1) * size)
+    ).mappings()]
+    uploaded_ids = [item['id'] for item in items if item['source'] == 'upload']
+    generated_ids = [item['id'] for item in items if item['source'] == 'system']
+    uploaded_points = {}
+    if uploaded_ids:
+        rows = db.execute(select(QuestionKnowledgePoint.question_id, KnowledgePoint.name)
+                          .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
+                          .where(QuestionKnowledgePoint.question_id.in_(uploaded_ids), KnowledgePoint.course_id == cid)
+                          .order_by(KnowledgePoint.id))
+        for question_id, name in rows:
+            uploaded_points.setdefault(question_id, []).append(name)
+    generated_points = dict(db.execute(select(AssessmentQuestion.id, AssessmentQuestion.knowledge_points)
+                                       .where(AssessmentQuestion.id.in_(generated_ids))).all()) if generated_ids else {}
+    for item in items:
+        points = uploaded_points if item['source'] == 'upload' else generated_points
+        item['knowledge_points'] = points.get(item['id']) or []
+    return {'items': items, 'total': total, 'page': page, 'page_size': size}
 
 
 @app.get(API + '/questions')
