@@ -440,7 +440,7 @@ async def upload_chat_attachment(cid: int, file: UploadFile = File(...),
     filename = Path((file.filename or '').replace('\\', '/')).name
     if not material_attachments.valid_chat_filename(filename):
         await file.close()
-        raise HTTPException(422, '仅支持可提取文字的 PDF、PPTX、DOCX、TXT、Markdown，文件名最长255字符')
+        raise HTTPException(422, '支持文档 PDF/PPTX/DOCX/TXT/MD、表格 CSV/XLSX、图片 PNG/JPG/JPEG/GIF/WEBP，文件名最长255字符')
     staged = db.scalars(select(ChatAttachment).where(
         ChatAttachment.conversation_id == cid, ChatAttachment.message_id.is_(None)).order_by(ChatAttachment.id)).all()
     if len(staged) >= material_attachments.MAX_CHAT_ATTACHMENTS:
@@ -449,6 +449,11 @@ async def upload_chat_attachment(cid: int, file: UploadFile = File(...),
     key = 'chat-' + uuid.uuid4().hex
     path = material_attachments.chat_managed_path(key)
     checksum, size = await material_attachments.save_upload(file, path, config.MAX_UPLOAD_BYTES)
+    # 图片额外校验文件头魔数，防止把其他文件改个图片扩展名混进来
+    if material_attachments.chat_file_kind(filename) == 'image':
+        if not material_attachments.valid_image_bytes(filename, path.read_bytes()):
+            path.unlink(missing_ok=True)
+            raise HTTPException(422, '图片内容与扩展名不符或文件已损坏，请重新选择真实图片')
     a = ChatAttachment(conversation_id=cid, message_id=None, filename=filename,
                        storage_key=key, checksum=checksum, size=size)
     db.add(a)

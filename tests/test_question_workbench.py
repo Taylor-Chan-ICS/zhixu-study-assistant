@@ -111,7 +111,7 @@ def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(c
 
 def test_question_topics_use_course_catalog_and_filter_both_sources(client, db, monkeypatch):
     from sqlalchemy import select
-    from app.models import AssessmentQuestion, KnowledgePoint, StudyTask
+    from app.models import AssessmentQuestion, Course, KnowledgePoint, StudyTask, User
 
     cid = client.get(API + '/courses').json()[0]['id']
     point = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_id == cid))
@@ -136,7 +136,12 @@ def test_question_topics_use_course_catalog_and_filter_both_sources(client, db, 
     imported = client.get(API + '/questions', params={'bank_id':bank['id']}).json()['items'][0]['id']
     assert not any(q['source'] == 'upload' and q['id'] == imported for q in reply()['items'])
 
+    user = db.get(User, db.get(Course, cid).user_id)
+    user.ai_model = 'gpt-6.1-sol'
+    db.commit()
+
     def model(messages, tools):
+        assert ai._request_model.get() == 'gpt-6.1-sol'
         payload = json.loads(messages[-1]['content'])
         assert payload['question']['stem'] == '测试上传题'
         assert any(row['id'] == point_id for row in payload['catalog'])

@@ -1,15 +1,17 @@
 """OpenAI Responses adapter and bounded tools. The model never receives database credentials."""
+import base64
 import json
 import heapq
 import re
 import time
+from pathlib import Path
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 import httpx
 from sqlalchemy import select
 from fastapi import HTTPException
-from . import config, materials, material_attachments
+from . import config, materials, material_attachments, spreadsheets
 from .history import TZ, last_week, history_keyword_plan, history_query, match_tags
 from .schemas import SearchArgs, AIAnswer
 from .models import KnowledgePoint, Message, Course, Material, MaterialChunk, ChatAttachment
@@ -288,25 +290,50 @@ def generate(db, user, conv, question, context):
 
 
 def chat_attachment_context(db, question, budget=12000):
-    """Extract bounded reference text from the question's uploaded files."""
+    """Extract bounded reference text from uploaded documents and spreadsheets.
+
+    图片不在这里提取文字，而是由 chat_image_parts 走多模态通道。
+    """
     rows = [r for r in db.scalars(select(ChatAttachment).where(
         ChatAttachment.message_id == question.id).order_by(ChatAttachment.id)) if hasattr(r, 'storage_key')]
     documents = []
     for a in rows:
+        kind = material_attachments.chat_file_kind(a.filename)
+        if kind == 'image':
+            continue
         used = len(json_text(documents))
         if used >= budget:
             break
         text = ''
         try:
             content = material_attachments.chat_managed_path(a.storage_key).read_bytes()
-            chunks = materials.extract(a.filename, content)
-            text = '\n'.join(part_text for _, part_text in chunks)
+            if kind == 'sheet':
+                text = spreadsheets.extract_sheet(a.filename, content)
+            else:
+                chunks = materials.extract(a.filename, content)
+                text = '\n'.join(part_text for _, part_text in chunks)
         except (ValueError, OSError, RuntimeError):
             text = ''
         cap = max(1, min(4000, budget - used))
-        documents.append({'id': a.id, 'filename': a.filename,
+        documents.append({'id': a.id, 'filename': a.filename, 'kind': kind,
                           'text': clipped(text, cap, '\n[附件内容已截断]')})
     return documents
+
+
+def chat_image_parts(db, question):
+    """Read image attachments and convert them to Responses API multimodal parts."""
+    parts = []
+    rows = [r for r in db.scalars(select(ChatAttachment).where(
+        ChatAttachment.message_id == question.id).order_by(ChatAttachment.id)) if hasattr(r, 'storage_key')]
+    for a in rows:
+        if material_attachments.chat_file_kind(a.filename) != 'image':
+            continue
+        ext = Path(a.filename).suffix.lower()
+        mime = material_attachments.IMAGE_MIME_TYPES.get(ext, 'image/png')
+        raw = material_attachments.chat_managed_path(a.storage_key).read_bytes()
+        encoded = base64.b64encode(raw).decode()
+        parts.append({'type': 'input_image', 'image_url': f'data:{mime};base64,{encoded}'})
+    return parts
 
 
 def _generate(db, user, conv, question, context):
@@ -349,7 +376,13 @@ def _generate(db, user, conv, question, context):
     data_message = {'role': 'user', 'content': json_text({'course_context': {
         'course': {'id': course.id, 'name': course.name}, 'knowledge_catalog': catalog,
         'material_excerpts': snippets, 'chat_attachments': attachment_docs}})}
-    current_message = {'role': 'user', 'content': question.content}
+    image_parts = chat_image_parts(db, question)
+    if image_parts:
+        # 多模态：文字问题 + 图片，模型可直接看图
+        current_message = {'role': 'user', 'content':
+            [{'type': 'input_text', 'text': question.content}] + image_parts}
+    else:
+        current_message = {'role': 'user', 'content': question.content}
     messages = [{'role': 'developer', 'content': instruction}, data_message]
     previous = []
     # Reserve space for two bounded tool replies and their protocol envelopes.

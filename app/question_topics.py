@@ -44,7 +44,7 @@ def classify(points, user, question):
         return []
     choices = [{'id': p.id, 'name': p.name, 'chapter': p.chapter,
                 'aliases': p.aliases or [], 'description': (p.description or '')[:180]} for p in points]
-    with ai.model_scope(effective_model(user)):
+    with ai.model_scope(effective_model(user.ai_model)):
         match = study.json_model(
             '为题目标注当前课程已有知识点。只选题目实际要求掌握的条目。仅从 catalog 选 id，'
             '无可靠匹配返回空数组。不得创造条目。输出 {"knowledge_point_ids":[整数]}。',
