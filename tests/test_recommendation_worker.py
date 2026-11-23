@@ -31,10 +31,14 @@ def generated(stem='陈氏ER图中的菱形表示哪一类概念？', *, topic='
         knowledge_points=[topic],source_ids=[source_id])])
 
 
-def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monkeypatch):
+@pytest.mark.parametrize('catalog_name,output_label', [('陈氏 ER 图','陈氏 ER 图'), ('实体联系模型','实体联系模型'), (None,'陈氏 ER 图')])
+def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monkeypatch,catalog_name,output_label):
     monkeypatch.setattr(config,'MODE','openai')
     recommendation={'topic':'陈氏 ER 图','reason':'3题错2题','question_count':3,'incorrect_count':2}
-    task=NS(id=1,parameters={'basis':'recommendation','count':2,'recommendation':recommendation,'recommendation_prior_stems':['矩形表示什么？']})
+    monkeypatch.setattr(study.question_topics, 'catalog', lambda db, course_id: [
+        NS(id=1, name=catalog_name, chapter='概念设计', aliases=[]),
+    ] if catalog_name else [])
+    task=NS(id=1,course_id=1,parameters={'basis':'recommendation','count':2,'recommendation':recommendation,'recommendation_prior_stems':['矩形表示什么？']})
     sources=[{'id':'c1','content':'矩形实体、菱形联系、椭圆属性。'}]
     class DB:
         saved=[]
@@ -44,11 +48,11 @@ def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monke
         assert payload['recommendation']==recommendation
         assert payload['prior_question_stems']==['矩形表示什么？']
         assert payload['sources']==sources and '只围绕' in instruction
-        return generated()
+        return generated(topic=output_label)
     monkeypatch.setattr(study,'json_model',controlled)
     result=study.generate_quiz(db,task,sources,[])
     assert result['recommendation']==recommendation
-    assert db.saved[0].knowledge_points==['陈氏 ER 图']
+    assert db.saved[0].knowledge_points==[output_label]
 
 
 @pytest.mark.parametrize('stem,topic,reason', [
@@ -57,7 +61,10 @@ def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monke
 ])
 def test_repeated_or_unfocused_generated_questions_are_not_saved(monkeypatch,stem,topic,reason):
     monkeypatch.setattr(config,'MODE','openai')
-    task=NS(id=1,parameters={'basis':'recommendation','count':2,'recommendation':{'topic':'陈氏 ER 图'},'recommendation_prior_stems':['矩形表示什么？']})
+    monkeypatch.setattr(study.question_topics, 'catalog', lambda db, course_id: [
+        NS(id=1, name='陈氏 ER 图', chapter='概念设计', aliases=[]),
+    ])
+    task=NS(id=1,course_id=1,parameters={'basis':'recommendation','count':2,'recommendation':{'topic':'陈氏 ER 图'},'recommendation_prior_stems':['矩形表示什么？']})
     monkeypatch.setattr(study,'json_model',lambda *args:generated(stem,topic=topic))
     class DB:
         def add(self,row):pytest.fail('Invalid focused quiz must not be persisted')

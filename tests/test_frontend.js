@@ -481,7 +481,7 @@ test('history picker folds chapters and preserves cross-chapter checkbox selecti
   assert.match(form,/<input id="history-keyword" name="keyword" type="search"/);
   assert.match(form,/<select name="sort"><option value="auto">优先最相关<\/option><option value="recent">优先最新<\/option>/);
   assert.match(form,/<select name="role"><option value="">全部问答<\/option><option value="user">仅提问<\/option><option value="assistant">仅回答<\/option>/);
-  assert.match(form,/id="history-points-hint"[^>]*>可跨章节勾选，匹配任一选中的知识点。<\/p>/);
+  assert.match(form,/id="history-points-hint"[^>]*>如需选多个章节的知识点，可分别勾选。<\/p>/);
   assert.doesNotMatch(form,/筛选维度|不选即不限|时间（|<details[^>]* open/);
   const html=h.run("historyPointChapters(state.points,new Set(['1','2']),new Set(['SQL']))");
   assert.equal((html.match(/type="checkbox" name="knowledge_point_ids" value="\d+" checked>/g)||[]).length,2);
@@ -764,4 +764,17 @@ test('recommendation evidence opens the exact attempted question and task detail
   assert.equal(h.run('state.quizIndex'),1);assert.match(h.node('#workspace').innerHTML,/第二题/);assert.match(h.node('#workspace').innerHTML,/创建时的推荐依据/);assert.match(h.node('#workspace').innerHTML,/昨日答错 3 \/ 5 题/);
   const snapshot=h.run(`recommendationSnapshotHTML(${JSON.stringify({recommendation:{topic:'<img>',reason:'<script>',confidence:'limited'}})})`);
   assert.doesNotMatch(snapshot,/<img>|<script>/);assert.match(snapshot,/&lt;img&gt;/);assert.match(snapshot,/样本较少/);
+});
+
+test('question bank fills missing course topics automatically without a labeling button',async()=>{
+  const h=harness();
+  h.run("beginView('banks');state.health.ai_mode='openai';state.points=[{id:12,name:'外连接'}]");
+  const page=h.run('renderBanks()');
+  h.requests[0].resolve({items:[{id:21,source:'upload',question_type:'short_answer',stem:'外连接题',status:'unanswered',knowledge_points:[]}],total:1,page_size:20});
+  await page;
+  assert.doesNotMatch(h.node('#workspace').innerHTML,/AI 标注/);
+  assert.equal(h.requests[1].url,'/my-questions/upload/21/knowledge-points');
+  h.requests[1].resolve({knowledge_points:['外连接']});
+  await h.run("questionTopicRequests.get('1/1/upload/21')");
+  assert.equal(h.node('[data-bank-topics="upload-21"]').textContent,'外连接');
 });

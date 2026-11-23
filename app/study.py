@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import List, Dict, Literal, Optional
 from pydantic import Field, model_validator
 from sqlalchemy import select, or_, and_
-from . import ai, config, materials
+from . import ai, config, materials, question_topics
 from .db import Session
 from .model_catalog import effective_model
+from .recommendations import normalized_topic, topic_resolver
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
     Material, MaterialChunk, StudyTask, KnowledgeEvidence, AssessmentQuestion, now)
 from .schemas import Input
@@ -51,7 +52,7 @@ class GeneratedQuestion(Input):
     options: Optional[Dict[str, str]] = None
     answer: str = Field(min_length=1, max_length=4000)
     explanation: str = Field(min_length=1, max_length=5000)
-    knowledge_points: List[str] = Field(min_length=1, max_length=8)
+    knowledge_points: List[str] = Field(max_length=8)
     source_ids: List[str] = Field(min_length=1, max_length=8)
 
     @model_validator(mode='after')
@@ -213,14 +214,16 @@ def generate_quiz(db, task, sources, batches):
     selected.reverse()
     if not selected:
         raise ai.AIError('没有可用于出题的内容')
+    catalog = question_topics.catalog(db, task.course_id)
+    topic_lookup = question_topics.aliases(catalog)
+    recommendation = task.parameters.get('recommendation') if task.parameters.get('basis') == 'recommendation' else None
     if config.MODE == 'mock':
         questions=[GeneratedQuestion(question_type='short_answer',stem='离线流程示例：请用自己的话解释这段学习内容，并给一个例子。',
-            answer=selected[0]['content'][:1500],explanation='这是原文摘录对照，未执行 AI 出题或评分。',knowledge_points=['离线示例'],source_ids=[selected[0]['id']])]
+            answer=selected[0]['content'][:1500],explanation='这是原文摘录对照，未执行 AI 出题或评分。',knowledge_points=[],source_ids=[selected[0]['id']])]
         output=QuizOutput(title='离线考察流程示例',questions=questions)
     else:
-        recommendation=task.parameters.get('recommendation') if task.parameters.get('basis')=='recommendation' else None
         focus_instruction=('本次是依据真实作答统计推荐的专项练习。只围绕 recommendation.topic 出题，'
-            '每题 knowledge_points 必须包含该主题名称。推荐统计只说明学习安排，不能当作教材结论或正确答案。'
+            '每题须标注与该主题对应的课程知识点。如果目录中没有对应条目，可以用 recommendation.topic 中的名称。'
             '依据提供的教学来源设计不同情境的新题，不要重复 prior_question_stems 中旧题。'
             '优先使用单选和判断题以便客观反馈，可适当搭配简答。' if recommendation else '')
         output=json_model('你是课程考察助手。依据本次提供的学习历史或课件自主选择考点并生成新题，不能只复述用户疑问当结论。'
@@ -228,11 +231,21 @@ def generate_quiz(db, task, sources, batches):
             'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/true_false/short_answer/extended_answer",'
             '"stem":"题干","options":{"A":"选项","B":"选项"},"answer":"单选填选项键；判断填正确或错误；简答填参考要点；大题须包含多问或完整推导，填写分步评分要点",'
             '"explanation":"解析","knowledge_points":["考点"],"source_ids":["输入来源id"]}]}。非选择题 options=null。'
+            'knowledge_points 优先使用 course_knowledge_points 中确实考到的既有 name，逐字照抄。普通考察没有合适的条目时返回空数组。'
             'source_ids只允许引用输入来源，若指定 question_type，所有题都使用该类型；至多生成指定题量，不编造来源，不重复出题。'+focus_instruction,
             {'count':task.parameters.get('count',5),'difficulty':task.parameters.get('difficulty','适中'),
              'basis':task.parameters.get('basis','history'),'question_type':task.parameters.get('question_type'),'sources':selected,
+             'course_knowledge_points':question_topics.prompt_catalog(catalog),
              **({'recommendation':recommendation,'prior_question_stems':task.parameters.get('recommendation_prior_stems',[])[:20]} if recommendation else {})},QuizOutput)
     source_map={s['id']:s for s in selected};seen=set()
+    resolve_topic = topic_resolver(catalog)
+    recommended_title = (recommendation or {}).get('topic', '')
+    recommended_identity = resolve_topic(recommended_title)
+
+    def matches_recommendation(name):
+        matched = resolve_topic(name)
+        return matched and recommended_identity and matched[0] == recommended_identity[0]
+
     if len(output.questions)>task.parameters.get('count',5):
         raise ai.AIError('模型生成题量超过请求范围')
     for i,q in enumerate(output.questions,1):
@@ -242,15 +255,19 @@ def generate_quiz(db, task, sources, batches):
         if normalized in seen or not set(q.source_ids).issubset(source_map):
             raise ai.AIError('生成题目重复或引用无效，未保存。')
         seen.add(normalized)
+        knowledge_points = question_topics.canonical_names(q.knowledge_points, topic_lookup)
         if config.MODE!='mock' and task.parameters.get('basis')=='recommendation':
             prior={re.sub(r'\s+','',stem).casefold() for stem in task.parameters.get('recommendation_prior_stems',[])}
-            topic=(task.parameters.get('recommendation') or {}).get('topic','')
             if normalized in prior:
                 raise ai.AIError('推荐练习与已有题目重复，未保存，请重试以生成新题。')
-            if not topic or re.sub(r'\s+','',topic).casefold() not in {re.sub(r'\s+','',name).casefold() for name in q.knowledge_points}:
-                raise ai.AIError('生成题目没有标注本次推荐的知识主题，未保存，请重试。')
+            if not any(matches_recommendation(name) for name in knowledge_points):
+                if not recommended_identity or not any(
+                    normalized_topic(name) == normalized_topic(recommended_title) for name in q.knowledge_points
+                ):
+                    raise ai.AIError('生成题目没有标注本次推荐的知识主题，未保存，请重试。')
+                knowledge_points.append(recommended_title)
         db.add(AssessmentQuestion(task_id=task.id,position=i,question_type=q.question_type,stem=q.stem,options=q.options,
-            answer=q.answer,explanation=q.explanation,knowledge_points=q.knowledge_points,sources=[source_map[s] for s in dict.fromkeys(q.source_ids)]))
+            answer=q.answer,explanation=q.explanation,knowledge_points=knowledge_points,sources=[source_map[s] for s in dict.fromkeys(q.source_ids)]))
     return {'title':output.title,'question_count':len(output.questions),'requested_count':task.parameters.get('count',5),
             'selected_sources':[s['id'] for s in selected],'available_source_count':len(sources),
             'notice':'离线示例，未调用 AI' if config.MODE=='mock' else '生成题仅覆盖所列来源；AI 题目与参考答案请结合教材核实。',
