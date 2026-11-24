@@ -83,7 +83,7 @@ def wants_chen_diagram(text, context=()):
     if re.search(r'(?:不要|不用|无需|不必)(?:再)?(?:画|绘制|生成(?:图|图片)|出图)', text):
         return False
     er = re.search(r'陈氏|陈式|chen|e\s*[-－—]?\s*r\s*(?:图|diagram)|实体.?联系.?图|实体关系图', text)
-    drawing = re.search(r'画|绘制|生成|图示|可视化|示例|例子|example|修改|改成|改为|添加|增加|删除|补上', text)
+    drawing = re.search(r'画|绘制|复现|重绘|还原|生成|图示|可视化|示例|例子|example|修改|改成|改为|添加|增加|删除|补上', text)
     if er and drawing:
         return True
     return bool(re.search(r'修改|改成|改为|添加|增加|删除|补上|重画|再画', text)
@@ -114,7 +114,21 @@ def bounded_records(records, budget, text_field='content', max_text=4500):
 
 
 def message_size(messages):
-    return len(json_text(messages))
+    # Inline image bytes have an upload limit and a separate model vision cost.
+    # Keep the text and part metadata in this budget without counting the Base64.
+    budget_messages = []
+    for message in messages:
+        content = message.get('content')
+        if isinstance(content, list):
+            content = [
+                {**part, 'image_url': ''}
+                if isinstance(part, dict) and part.get('type') == 'input_image'
+                else part
+                for part in content
+            ]
+            message = {**message, 'content': content}
+        budget_messages.append(message)
+    return len(json_text(budget_messages))
 
 
 def run_search(db, user, conv, question, raw, trace, allowed, char_budget=HISTORY_RESULT_MAX_CHARS):
@@ -369,7 +383,9 @@ def _generate(db, user, conv, question, context):
         '问题明确要求依据课件而缺少相关片段时，应说明材料不足；一般知识问题可正常讲解，但不得冒充课件结论。'
         '使用清晰的中文和 Markdown，SQL/代码使用带语言名的代码块；普通讲解先给结论，再解释条件或步骤，逐步引导按当前偏好组织。'
         '请控制篇幅，确保 JSON 和回答完整结束。' + ANSWER_CONTRACT +
-        (CHEN_CONTRACT if needs_diagram else '用户只问概念时无需生成图；明确请求陈氏图时才使用 diagram 字段。'))
+        (CHEN_CONTRACT if needs_diagram else '用户只问概念时无需生成图；明确请求陈氏图时才使用 diagram 字段。') +
+        ('复现上传的图时以原图为准；看不清的标注或超出绘图支持范围的结构，请如实说明，禁止补造。'
+         if needs_diagram else ''))
     # Never truncate the current problem: its final lines may contain essential SQL/constraints.
     attachment_docs = chat_attachment_context(db, question)
     attachment_ids = {d['id'] for d in attachment_docs}
@@ -457,7 +473,9 @@ def _generate(db, user, conv, question, context):
             # manufacture citations. A second malformed response remains a failure.
             repair_messages = messages + [{'role': 'developer', 'content':
                 '上一轮没有返回合法结构或遗漏用户要求的图，尚未保存。请重新回答当前问题，严格执行以下输出契约。' +
-                ANSWER_CONTRACT + (CHEN_CONTRACT if needs_diagram else '')}]
+                ANSWER_CONTRACT + (CHEN_CONTRACT +
+                '如果原图无法可靠复现，请令 diagram 为 null，并在 content 中解释可辨认的内容和无法复现的原因。'
+                if needs_diagram else '')}]
             if message_size(repair_messages) > PROMPT_MAX_CHARS:
                 raise AIError('本轮上下文达到上限，请缩小绘图或检索范围后重试。')
             repaired = completion(repair_messages, False)
@@ -467,13 +485,15 @@ def _generate(db, user, conv, question, context):
                 answer = AIAnswer.model_validate(json.loads(repaired.get('content') or ''))
                 if answer.diagram is not None:
                     diagram_layout(answer.diagram)
-                if needs_diagram and answer.diagram is None:
+                if needs_diagram and answer.diagram is None and not image_parts:
                     raise ValueError('Requested Chen image is still missing')
             except (ValueError, TypeError):
                 if needs_diagram:
                     raise AIError('模型两次未返回有效的陈氏 ER 图结构。请将示例缩小到2至4个实体后重试；文字示意不会冒充图片保存。')
                 raise AIError('模型两次未返回有效回答结构，未保存未经校验的内容，请重试。')
             trace.append({'tool': 'response_format_recovery', 'attempts': 1})
+            if needs_diagram and answer.diagram is None:
+                answer.content = '本次未生成可绘制的陈氏 E-R 图。\n\n' + answer.content
         if not set(answer.reference_ids).issubset(allowed):
             raise AIError('模型返回了未经本轮检索验证的引用，回答未保存。')
         # Models sometimes point material_reference_ids at the uploaded chat

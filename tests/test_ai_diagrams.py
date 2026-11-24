@@ -19,6 +19,24 @@ def online(monkeypatch):
     monkeypatch.setattr(ai, 'course_materials', lambda *args: [])
 
 
+def test_large_image_reaches_model_without_consuming_text_budget(monkeypatch):
+    online(monkeypatch)
+    image = {'type': 'input_image', 'image_url': 'data:image/png;base64,' + 'A' * 480_000}
+    monkeypatch.setattr(ai, 'chat_image_parts', lambda *args: [image])
+    question = '请解释图片里的陈氏 E-R 图'
+
+    def completion(messages, tools):
+        assert messages[-1]['content'] == [{'type': 'input_text', 'text': question}, image]
+        return {'content': '{"content":"图中包含实体与联系。"}'}
+
+    monkeypatch.setattr(ai, 'completion', completion)
+    answer, _, _ = ai.generate(CatalogDB(), *arguments(question), [])
+    assert answer.content == '图中包含实体与联系。'
+
+    with pytest.raises(ai.AIError, match='上下文超过处理上限'):
+        ai.generate(CatalogDB(), *arguments('题' * ai.PROMPT_MAX_CHARS), [])
+
+
 def test_real_request_gets_chen_structure_instruction_and_validated_output(monkeypatch):
     online(monkeypatch)
     calls = []

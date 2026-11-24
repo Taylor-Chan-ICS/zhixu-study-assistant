@@ -293,22 +293,34 @@ function messageAttachmentsHTML(m){
     `<a class="attachment-chip sent" href="${esc(a.download_url)}" target="_blank" rel="noopener noreferrer">${attachmentIcon(a.filename)}<div class="attachment-meta"><strong>${esc(a.filename)}</strong><span>${fmtSize(a.size)}</span></div></a>`
   ).join('')}</div>`;
 }
+function currentPendingAttachments(){
+  return state.pendingAttachments.filter(a=>a.conversationId===state.cid);
+}
 function pendingAttachmentsHTML(){
-  if(!state.pendingAttachments.length)return '';
-  return `<div class="pending-attachments" id="pending-attachments">${state.pendingAttachments.map(a=>
+  const attachments=currentPendingAttachments();
+  if(!attachments.length)return '';
+  return `<div class="pending-attachments" id="pending-attachments">${attachments.map(a=>
     `<div class="attachment-chip">${attachmentIcon(a.filename)}<div class="attachment-meta"><strong>${esc(a.filename)}</strong><span>${fmtSize(a.size)}</span></div><button type="button" class="attachment-remove" data-action="remove-attachment" data-id="${a.id}" aria-label="移除附件">${icon('close')}</button></div>`
   ).join('')}</div>`;
 }
 async function uploadAttachment(file){
   if(!file)return;
-  if(!state.cid){
-    const c=await post('/conversations',{title:(file.name||'附件讨论').slice(0,50),course_id:state.course.id});
-    state.cid=c.id;state.anchorId=null;await refreshConversations();
-  }
   if(file.size>state.health.limits.upload_bytes)throw new Error('文件超过当前上传大小限制');
+  if(!state.cid){
+    const draft=readDraft(),originalKey=chatDraftKey();
+    const c=await post('/conversations',{title:(file.name||'附件讨论').slice(0,50),course_id:state.course.id});
+    if(state.cid||chatDraftKey()!==originalKey||state.view!=='chat')throw new Error('会话已切换，请重新选择附件。');
+    state.cid=c.id;state.anchorId=null;
+    writeDraft(draft);
+    writeDraft('',originalKey);
+  }
+  const conversationId=state.cid;
+  if(!conversationId)throw new Error('会话已切换，请重新选择附件。');
   const data=new FormData();data.set('file',file);
-  const a=await api(`/conversations/${state.cid}/attachments`,{method:'POST',body:data});
-  state.pendingAttachments.push(a);
+  const a=await api(`/conversations/${conversationId}/attachments`,{method:'POST',body:data});
+  state.pendingAttachments.push({...a,conversationId});
+  if(!state.conversations.some(c=>c.id===conversationId))await refreshConversations();
+  if(state.cid!==conversationId||state.view!=='chat')throw new Error('会话已切换，请返回原会话查看附件。');
 }
 async function removeAttachment(id){
   const aid=Number(id);
@@ -565,6 +577,7 @@ function uploadModal(){state.preview=null;modal('导入个人题库',`<form id="
 async function refreshConversations(){let p=1,all=[],r;do{r=await api(`/conversations?page=${p++}&page_size=100`);all.push(...r.items);}while(all.length<r.total);state.conversations=all;}
 async function send(text){
   if(state.busy)return;
+  if(state.uploadingAttachments){toast('附件正在上传，请稍候再发送');return;}
   if(state.preferencePending){toast('请等待设置保存完成');return;}
   const originalKey=chatDraftKey(),scope=viewScope();
   state.busy=true;state.pendingMessage={id:'sending',role:'user',content:text,status:'sending',knowledge_points:[]};writeDraft(text);renderChat();
@@ -573,9 +586,10 @@ async function send(text){
     if(!state.cid){const c=await post('/conversations',{title:text.slice(0,50),course_id:state.course.id});state.cid=c.id;state.anchorId=null;writeDraft(text);writeDraft('',originalKey);await refreshConversations();}
     if(state.draftText!==text){state.draftText=text;state.draftKey=crypto.randomUUID();}
     const messageBody={content:text,request_id:state.draftKey};
-    if(state.pendingAttachments.length)messageBody.attachment_ids=state.pendingAttachments.map(a=>a.id);
+    const attachments=currentPendingAttachments();
+    if(attachments.length)messageBody.attachment_ids=attachments.map(a=>a.id);
     const result=await post(`/conversations/${state.cid}/messages`,messageBody);
-    state.draftKey=null;state.draftText=null;state.pendingAttachments=[];writeDraft('');state.anchorId=null;state.messagePage=1;
+    state.draftKey=null;state.draftText=null;state.pendingAttachments=state.pendingAttachments.filter(a=>!attachments.includes(a));writeDraft('');state.anchorId=null;state.messagePage=1;
     await loadMessages();state.busy=false;state.pendingMessage=null;if(!sameView(scope))return;renderChat();$('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
     if(result.question.status==='failed')toast('问题已保存。回答未完成，可在消息下方重试。');
     else $('#chat-input').focus();
@@ -694,8 +708,12 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('change',async e=>{try{if(e.target.id==='chat-file-input'){
   const input=e.target,files=Array.from(input.files||[]);input.value='';if(!files.length)return;
-  for(const file of files){await uploadAttachment(file);}
-  if(state.view==='chat')renderChat();return;
+  if(state.busy||state.uploadingAttachments){toast('请等待当前操作完成，再选择附件');return;}
+  saveChatDraft();
+  state.uploadingAttachments=true;
+  try{for(const file of files){await uploadAttachment(file);}}
+  finally{state.uploadingAttachments=false;if(state.view==='chat')renderChat();}
+  return;
 }if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(e.target.id==='conversation-select'&&state.busy){e.target.value=state.cid||'';toast('请等待当前回答完成');return;}if(e.target.id==='style-select')await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);if(e.target.id==='conversation-select'){saveChatDraft();state.anchorId=null;state.cid=Number(e.target.value)||null;state.messagePage=1;if(await loadMessages()!==false&&state.view==='chat')renderChat();}}catch(err){toast(err.message);}});
 document.addEventListener('error',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=true;error.hidden=false;}},true);
 document.addEventListener('load',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=false;error.hidden=true;}},true);

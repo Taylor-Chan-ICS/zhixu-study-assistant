@@ -14,6 +14,25 @@ function harness(){
   return {run:s=>vm.runInContext(s,c),requests,node:s=>document.querySelector(s),dispatch:(type,e)=>Promise.all(handlers[type].map(fn=>fn(e)))};
 }
 const assessment=title=>({task:{id:1,title,status:'success',mode:'mock'},items:[]});
+test('sending during an attachment upload cannot create a second chat',async()=>{
+  const h=harness();
+  h.run("toast=()=>{};renderChat=()=>{};state.health.limits.upload_bytes=1000");
+  const file=new Blob(['sample']);
+  file.name='diagram.png';
+  const upload=h.dispatch('change',{target:{id:'chat-file-input',files:[file]}});
+  await h.run("send('解释图片')");
+  assert.equal(h.requests.length,1);
+  assert.equal(h.requests[0].url,'/conversations');
+  h.requests[0].resolve({id:15});
+  await Promise.resolve();
+  assert.equal(h.requests[1].url,'/conversations/15/attachments');
+  h.requests[1].resolve({id:9,filename:'diagram.png'});
+  await Promise.resolve();
+  h.requests[2].resolve({items:[{id:15}],total:1});
+  await upload;
+  assert.equal(h.run('currentPendingAttachments()[0].id'),9);
+  assert.equal(h.run('state.cid=16;currentPendingAttachments().length'),0);
+});
 test('late assessment and answer submission cannot replace another page',async()=>{
   const h=harness(),p=h.run('openAssessment(1)');h.run("beginView('materials')");h.node('#workspace').innerHTML='资料页';
   h.requests[0].resolve(assessment('旧考察'));await p;assert.equal(h.node('#workspace').innerHTML,'资料页');
