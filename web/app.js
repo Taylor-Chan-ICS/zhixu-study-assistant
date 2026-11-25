@@ -316,18 +316,72 @@ async function removeAttachment(id){
   state.pendingAttachments=state.pendingAttachments.filter(a=>a.id!==aid);
 }
 function messageHTML(m){const local=m.status==='sending';return `<article class="message ${m.role} ${local?'optimistic':''}" id="message-${m.id}"><div class="avatar">${m.role==='assistant'?icon('dialogue'):'我'}</div><div class="message-body"><div class="message-name"><strong>${m.role==='assistant'?'知无不言':'你'}</strong><time>${local?'正在发送':fmt(m.created_at)}</time>${m.mode==='mock'&&m.role==='assistant'?'<span class="pill mock">离线示例</span>':''}${m.role==='assistant'?`<button class="message-copy" data-action="copy-message" data-id="${m.id}" title="复制回答" aria-label="复制回答">${icon('copy')}</button>`:''}</div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div>${messageAttachmentsHTML(m)}${m.status==='failed'?`<div class="error" role="alert"><strong>这次回答未能完成</strong><br>${esc(m.error)} <button class="btn quiet" data-action="retry" data-id="${m.id}">重新尝试</button></div>`:''}${m.status==='pending'?`<div class="pending-notice">${icon('history')}问题已保存，回答正在生成或上次请求中断。<button class="btn quiet" data-action="retry" data-id="${m.id}">刷新 / 恢复</button></div>`:''}${!local?`<div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div>`:''}${(m.reference_ids?.length||m.material_references?.length)?`<div class="source-list"><span class="source-label">回答依据</span>${(m.reference_ids||[]).map(id=>`<button class="reference" data-action="reference" data-id="${id}">${icon('history')}历史消息 #${id}</button>`).join('')}${(m.material_references||[]).map(r=>`<button class="reference" data-action="material-detail" data-id="${r.material_id}">${icon('materials')}${esc(r.filename)}<span>${esc(r.location)}</span></button>`).join('')}</div>`:''}${m.assessment_task_id?`<button class="btn secondary assessment-entry" data-action="open-assessment" data-id="${m.assessment_task_id}">${icon('assessments')}打开本次考察 ${icon('arrow')}</button>`:''}${m.tool_trace?.some(t=>t.tool==='search_history')?`<details class="retrieval-detail"><summary>查看本次历史检索范围</summary>${m.tool_trace.filter(t=>t.tool==='search_history').map(t=>`<p>${esc(JSON.stringify(t.arguments||t.error))}</p>`).join('')}</details>`:''}</div></article>`;}
-function renderChat(){
+function chatHistory(open){
+  const conversations=state.conversations.map(c=>`<li><button type="button" class="chat-history-item" data-action="open-conversation" data-id="${c.id}" title="${esc(c.title)}"${c.id===state.cid?' aria-current="true"':''}${state.busy?' disabled':''}>${esc(c.title)}</button></li>`).join('');
+  return `<aside class="chat-history" id="chat-history" aria-labelledby="chat-history-title" data-course="${state.course.id}"${open?' data-open':''}>
+    <div class="chat-history-heading">
+      <h2 id="chat-history-title">历史会话</h2>
+      <button type="button" class="chat-history-close" id="chat-history-close" data-action="toggle-chat-history" aria-label="收起历史会话">${icon('close')}</button>
+    </div>
+    <button type="button" class="chat-new" data-action="new-chat" ${state.busy?'disabled':''}>${icon('plus')}新讨论</button>
+    <div class="chat-history-scroll" id="chat-history-scroll">${conversations?`<ul>${conversations}</ul>`:'<p class="small muted">暂无历史会话</p>'}</div>
+  </aside>`;
+}
+function setChatHistoryOpen(open){
+  const toggle=$('#chat-history-toggle');
+  $('#chat-history').toggleAttribute('data-open',open);
+  toggle.setAttribute('aria-expanded',String(open));
+  (open?$('#chat-history-close'):toggle).focus({preventScroll:true});
+}
+function renderChat({loading=false,error=''}={}){
   syncPreferenceControls();
   const previous=$('#chat-directory');
   const sameDirectory=previous?.dataset?.course===String(state.course.id);
   const openBranches=new Set(sameDirectory?Array.from(previous.querySelectorAll('details[open]'),el=>el.dataset.branch):[]);
   const directoryScroll=sameDirectory?previous.scrollTop:0;
+  const previousHistory=$('#chat-history');
+  const sameHistory=previousHistory?.dataset?.course===String(state.course.id);
+  const historyOpen=sameHistory&&previousHistory.hasAttribute('data-open');
+  const historyScroll=sameHistory?$('#chat-history-scroll').scrollTop:0;
+  const historyFocused=sameHistory&&previousHistory.contains(document.activeElement);
+  const toggleFocused=document.activeElement?.id==='chat-history-toggle';
+  const currentTitle=state.conversations.find(c=>c.id===state.cid)?.title||'当前讨论';
+  const unavailable=state.busy||loading||Boolean(error);
   const pending=state.pendingMessage?messageHTML(state.pendingMessage):'';
   const thinking=state.busy?`<div class="thinking" role="status" aria-live="polite"><span class="thinking-symbol">${icon('dialogue')}</span><div><strong>正在回答…</strong></div><span class="thinking-dots"><i></i><i></i><i></i></span></div>`:'';
-  $('#workspace').innerHTML=heading('01','学习问答','',historyBackButton())+`<div class="chat-layout"><section class="panel chat-panel" aria-label="学习对话"><div class="chat-toolbar">${icon('chat')}<select id="conversation-select" aria-label="选择学习会话" ${state.busy?'disabled':''}><option value="">新的讨论</option>${state.conversations.map(c=>`<option value="${c.id}" ${c.id===state.cid?'selected':''}>${esc(c.title)}</option>`).join('')}</select><div class="spacer"></div><button class="btn quiet" data-action="new-chat" ${state.busy?'disabled':''}>${icon('plus')}新讨论</button>${state.cid?'<button class="btn quiet muted" data-action="delete-chat" aria-label="删除当前讨论">删除</button>':''}</div><div class="chat-messages" id="chat-messages" aria-busy="${state.busy}">${state.messages.length?state.messages.map(messageHTML).join(''):state.busy?'':welcome()}${pending}${thinking}${state.messageTotal>50?pagination(state.messageTotal,state.messagePage,50,'message-page'):''}</div><form id="chat-form" class="composer">${pendingAttachmentsHTML()}<textarea id="chat-input" placeholder="输入课程问题" maxlength="12000" aria-label="问题" ${state.busy?'disabled':''} required></textarea><div class="composer-bottom"><button type="button" class="btn quiet attach-button" data-action="attach-file" ${state.busy?'disabled':''} aria-label="添加附件">${icon('paperclip')}<span>附件</span></button><input type="file" id="chat-file-input" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.xlsx,.png,.jpg,.jpeg,.gif,.webp" multiple hidden><div class="composer-context">${icon('notebook')}<span>${esc(state.course?.name||'当前课程')}</span><small>⌘ / Ctrl + Enter 发送</small></div><button type="submit" class="btn send-button" ${state.busy?'disabled':''} aria-label="${state.busy?'正在生成回答':'发送问题'}">${state.busy?'生成中':icon('arrow')}</button></div></form></section>${directory(openBranches)}</div>`;
+  const notice=loading?`<p class="loading" role="status">${state.anchorId?'正在定位原消息…':'正在读取讨论…'}</p>`:error?`<p class="error" role="alert">${esc(error)}</p>`:'';
+  const messages=notice||`${state.messages.length?state.messages.map(messageHTML).join(''):state.busy?'':welcome()}${pending}${thinking}${state.messageTotal>50?pagination(state.messageTotal,state.messagePage,50,'message-page'):''}`;
+  $('#workspace').innerHTML=heading('01','学习问答','',historyBackButton())+`
+    <div class="chat-layout">
+      ${chatHistory(historyOpen)}
+      <section class="panel chat-panel" aria-label="学习对话">
+        <div class="chat-toolbar${state.cid?'':' chat-toolbar-empty'}">
+          <button type="button" class="chat-history-toggle" id="chat-history-toggle" data-action="toggle-chat-history" aria-expanded="${historyOpen}" aria-controls="chat-history">${icon('menu')}历史会话</button>
+          ${state.cid?`<span class="chat-current-title" title="${esc(currentTitle)}">${esc(currentTitle)}</span><button type="button" class="btn quiet muted" data-action="delete-chat" aria-label="删除当前讨论" ${unavailable?'disabled':''}>删除</button>`:''}
+        </div>
+        <div class="chat-messages" id="chat-messages" aria-busy="${state.busy||loading}">${messages}</div>
+        <form id="chat-form" class="composer">
+          ${pendingAttachmentsHTML()}
+          <textarea id="chat-input" placeholder="输入课程问题" maxlength="12000" aria-label="问题" ${unavailable?'disabled':''} required></textarea>
+          <div class="composer-bottom">
+            <button type="button" class="btn quiet attach-button" data-action="attach-file" ${unavailable?'disabled':''} aria-label="添加附件">${icon('paperclip')}<span>附件</span></button>
+            <input type="file" id="chat-file-input" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.xlsx,.png,.jpg,.jpeg,.gif,.webp" multiple hidden>
+            <small class="composer-shortcut">⌘ / Ctrl + Enter 发送</small>
+            <button type="submit" class="btn send-button" ${unavailable?'disabled':''} aria-label="${state.busy?'正在生成回答':'发送问题'}">${state.busy?'生成中':icon('arrow')}</button>
+          </div>
+        </form>
+      </section>
+      ${directory(openBranches)}
+    </div>`;
   $('#chat-directory').scrollTop=directoryScroll;
+  $('#chat-history-scroll').scrollTop=historyScroll;
   $('#chat-input').value=state.busy?'':readDraft();
-  if(state.anchorId){const target=$('#message-'+state.anchorId);if(target){target.classList.add('message-target');target.scrollIntoView({block:'center'});}}
+  if(toggleFocused)$('#chat-history-toggle').focus({preventScroll:true});
+  if(historyFocused){
+    const button=historyOpen?$('#chat-history-close'):$('#chat-history [aria-current]')||$('#chat-history .chat-new');
+    button?.focus({preventScroll:true});
+  }
+  if(state.anchorId&&!notice){const target=$('#message-'+state.anchorId);if(target){target.classList.add('message-target');target.scrollIntoView({block:'center'});}}
 }
 
 async function loadMessages(last=true){
@@ -341,6 +395,32 @@ async function loadMessages(last=true){
   state.messages=r.items;state.messageTotal=r.total;state.messagePage=r.page;
   return true;
 }
+async function openChatDiscussion(cid,anchorId=null){
+  const stayingInChat=state.view==='chat';
+  if(stayingInChat)saveChatDraft();
+  if(state.view==='history')state.historyReturnCourse=state.course?.id;
+  const panel=stayingInChat?$('#chat-history'):null;
+  const keepHistory=panel?.dataset?.course===String(state.course?.id);
+  if(keepHistory&&panel.hasAttribute('data-open'))setChatHistoryOpen(false);
+  if(state.cid!==cid||cid===null)state.pendingAttachments=[];
+  state.cid=cid;
+  state.anchorId=anchorId;
+  state.messagePage=1;
+  const scope=beginView('chat');
+  if($('#modal').open)$('#modal').close();
+  if(keepHistory){
+    if(cid!==null)renderChat({loading:true});
+  }else{
+    shell();
+    $('#workspace').innerHTML=heading('01','学习问答',anchorId?'正在定位原消息…':'正在读取讨论…',historyBackButton());
+  }
+  try{
+    if(await loadMessages()!==false&&sameView(scope))renderChat();
+  }catch(error){
+    if(sameView(scope))renderChat({error:error.message||'暂时无法读取讨论'});
+  }
+}
+
 async function navigate(view){if(view==='practice-center')view=state.practiceTab||'assessments';if(state.view==='chat')saveChatDraft();stopStudyPolling();const scope=beginView(view);state.page=1;state.historyReturnCourse=null;shell();if(!state.course){renderNoCourse();return;}$('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';try{if(['materials','notebook','assessments'].includes(view)){await renderStudyView(view);return;}if(view==='chat'){await loadMessages();if(sameView(scope))renderChat();}else if(view==='history')await renderHistory();else if(view==='banks')await renderBanks();}catch(e){if(sameView(scope))toast(e.message);}}
 function historyPointCount(count,selected){
   return selected?`已选 ${selected} / ${count}`:`${count} 项`;
@@ -381,7 +461,7 @@ function historyFilters(params=new URLSearchParams()){
     </div>
     <label>开始时间<input name="start" type="datetime-local" value="${esc(start)}"${start?' data-filled':''}></label>
     <label>结束时间<input name="end" type="datetime-local" value="${esc(end)}"${end?' data-filled':''}></label>
-    <fieldset aria-describedby="history-points-hint"><legend>知识点</legend><div class="history-point-row"><div id="history-points">${historyPointChapters(state.points,selected,opened)}</div><p id="history-points-hint" class="small muted">如需选多个章节的知识点，可分别勾选。</p></div></fieldset>
+    <fieldset aria-describedby="history-points-hint"><legend>知识点</legend><div class="history-point-row"><div id="history-points" class="chapter-point-picker">${historyPointChapters(state.points,selected,opened)}</div><p id="history-points-hint" class="small muted">如需选多个章节的知识点，可分别勾选。</p></div></fieldset>
     <div class="row wrap"><button type="button" class="btn secondary" data-action="last-week">上周</button><button class="btn" type="submit">搜索问答 ↗</button><button type="button" class="btn quiet" data-action="clear-history">清空条件</button></div>
   </form></section>`;
 }
@@ -391,10 +471,8 @@ function renderHistory(){
   $('#workspace').innerHTML=heading('02','学习记忆','')+historyFilters(params)+'<div id="history-results"></div>';
   return loadHistory({keepFilters:true});
 }
-function syncHistoryTimeFields(form){
-  for(const input of [form.elements.start,form.elements.end]){
-    input.toggleAttribute('data-filled',Boolean(input.value));
-  }
+function syncDateTimeField(input){
+  input.toggleAttribute('data-filled',Boolean(input.value));
 }
 function filterParams(form){
   const params=new URLSearchParams();
@@ -701,7 +779,7 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b||b.disabled)return;const a=b.dataset.action,scope=viewScope();
-  if(state.busy && !['close-modal','copy-message','copy-code','toggle-menu','close-menu','ai-info','ai-check','view-diagram','download-diagram-png','retry-diagram'].includes(a)){toast('请等待当前回答完成');return;}
+  if(state.busy && !['close-modal','copy-message','copy-code','toggle-menu','close-menu','ai-info','ai-check','view-diagram','download-diagram-png','retry-diagram','toggle-chat-history'].includes(a)){toast('请等待当前回答完成');return;}
   try{
     if(a==='auth-mode')switchAuthMode(b.dataset.mode);
     if(a==='toggle-auth-password')toggleAuthPassword(b);
@@ -723,7 +801,8 @@ document.addEventListener('click',async e=>{
     if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}document.body.classList.remove('menu-open');await navigate(b.dataset.view);}
     if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
     if(a==='logout'){stopStudyPolling();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;document.body.classList.remove('menu-open');renderLogin();}
-    if(a==='new-chat'){saveChatDraft();state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;state.pendingAttachments=[];renderChat();}
+    if(a==='toggle-chat-history')setChatHistoryOpen(!$('#chat-history').hasAttribute('data-open'));
+    if(a==='new-chat')await openChatDiscussion(null);
     if(a==='practice-tab'){const tab=b.dataset.tab;if(state.practiceTab===tab)return;state.practiceTab=tab;await navigate(tab);}
     if(a==='remove-attachment'){b.disabled=true;await removeAttachment(b.dataset.id);if(state.view==='chat')renderChat();}
     if(a==='attach-file'){$('#chat-file-input').click();}
@@ -732,20 +811,17 @@ document.addEventListener('click',async e=>{
     if(a==='confirm-delete-chat'){await api('/conversations/'+state.cid,{method:'DELETE'});state.cid=null;state.messages=[];await refreshConversations();$('#modal').close();renderChat();}
     if(a==='retry'){state.busy=true;b.disabled=true;saveChatDraft();try{const m=await api('/messages/'+b.dataset.id);if(m.status==='pending'&&m.retry_after_seconds>0){toast('回答仍在生成。');}else{await post(`/messages/${b.dataset.id}/retry`);}await loadMessages(false);}finally{state.busy=false;if(state.user&&state.view==='chat')renderChat();}}
     if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'助手回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
-    if(a==='open-conversation'){
-      if(state.view==='history')state.historyReturnCourse=state.course?.id;
-      if(state.view==='chat')saveChatDraft();
-      state.cid=Number(b.dataset.id);state.anchorId=Number(b.dataset.messageId)||null;state.messagePage=1;
-      $('#modal').close();beginView('chat');shell();
-      $('#workspace').innerHTML=heading('01','学习问答','正在定位原消息…',historyBackButton());
-      if(await loadMessages()!==false&&state.view==='chat')renderChat();
-    }
+    if(a==='open-conversation')await openChatDiscussion(Number(b.dataset.id),Number(b.dataset.messageId)||null);
     if(a==='return-history'&&state.historyReturnCourse===state.course?.id)await navigate('history');
     if(a==='edit-tags'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('修正知识点',`<form id="tags-form" data-id="${m.id}"><p class="small muted">可多选或清空。</p><label>知识点<select name="point" multiple>${pointOptions(m.knowledge_points.map(x=>x.id))}</select></label><button class="btn" type="submit">保存修改</button></form>`);}
     if(a==='last-week'){
-      const form=$('#history-form'),week=lastWeekInputs();
-      form.elements.start.value=week.start;form.elements.end.value=week.end;
-      syncHistoryTimeFields(form);state.page=1;await loadHistory();
+      const {start,end}=$('#history-form').elements;
+      const week=lastWeekInputs();
+      start.value=week.start;
+      end.value=week.end;
+      syncDateTimeField(start);
+      syncDateTimeField(end);
+      state.page=1;await loadHistory();
     }
     if(a==='history-suggestion'){
       $('#history-keyword').value=b.dataset.word;
@@ -786,8 +862,10 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('change',e=>{
   const control=e.target;
-  if(control.name==='knowledge_point_ids'&&control.form?.id==='history-form'){
-    const chapter=control.closest('details');
+  if(control.type==='datetime-local')syncDateTimeField(control);
+  if(control.type==='checkbox'&&control.name==='knowledge_point_ids'){
+    const chapter=control.closest('.chapter-point-picker > details');
+    if(!chapter)return;
     const total=chapter.querySelectorAll('input[name="knowledge_point_ids"]').length;
     const selected=chapter.querySelectorAll('input:checked').length;
     chapter.querySelector('summary small').textContent=historyPointCount(total,selected);
@@ -797,14 +875,21 @@ document.addEventListener('change',async e=>{try{if(e.target.id==='chat-file-inp
   const input=e.target,files=Array.from(input.files||[]);input.value='';if(!files.length)return;
   for(const file of files){await uploadAttachment(file);}
   if(state.view==='chat')renderChat();return;
-}if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(e.target.id==='conversation-select'&&state.busy){e.target.value=state.cid||'';toast('请等待当前回答完成');return;}if(e.target.id==='style-select')await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);if(e.target.id==='conversation-select'){saveChatDraft();state.anchorId=null;state.cid=Number(e.target.value)||null;state.messagePage=1;if(await loadMessages()!==false&&state.view==='chat')renderChat();}}catch(err){toast(err.message);}});
+}if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(e.target.id==='style-select')await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);}catch(err){toast(err.message);}});
 document.addEventListener('error',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=true;error.hidden=false;}},true);
 document.addEventListener('load',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=false;error.hidden=true;}},true);
 document.addEventListener('input',e=>{
   if(e.target.id==='chat-input')saveChatDraft();
-  if(e.target.type==='datetime-local'&&e.target.form?.id==='history-form')syncHistoryTimeFields(e.target.form);
+  if(e.target.type==='datetime-local')syncDateTimeField(e.target);
 });
-document.addEventListener('keydown',e=>{if(e.target.id==='chat-input'&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('#chat-form').requestSubmit();}});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!$('#modal')?.open&&$('#chat-history')?.hasAttribute?.('data-open')){
+    e.preventDefault();setChatHistoryOpen(false);
+  }
+  if(e.target.id==='chat-input'&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){
+    e.preventDefault();$('#chat-form').requestSubmit();
+  }
+});
 async function initialize(){state.health=await api('/health');state.courses=await api('/courses');let selected;try{selected=Number(sessionStorage.getItem('study:course:'+state.user.id));}catch{}await switchCourse(state.courses.some(c=>c.id===selected)?selected:(state.courses.find(c=>c.name==='数据库系统概论')||state.courses[0])?.id);}
 document.addEventListener('DOMContentLoaded',async()=>{try{state.health=await api('/health');state.user=await api('/me');await initialize();}catch(e){if(state.user)toast(e.message);else renderLogin();}});
 
