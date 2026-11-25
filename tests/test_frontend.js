@@ -4,15 +4,112 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-function harness(){
+function harness(browser={}){
   const nodes=new Map(),requests=[],handlers={};
   const document={addEventListener(type,fn){(handlers[type]??=[]).push(fn);},querySelector(s){if(!nodes.has(s))nodes.set(s,{innerHTML:'',textContent:'',value:'',open:false,showModal(){this.open=true;},close(){this.open=false;},classList:{add(){},remove(){}}});return nodes.get(s);}};
-  const c=vm.createContext({document,console,Intl,URLSearchParams,FormData,crypto:require('node:crypto').webcrypto,setTimeout(){return 1;},clearTimeout(){}});
+  const c=vm.createContext({document,console,Intl,URLSearchParams,FormData,crypto:require('node:crypto').webcrypto,setTimeout(){return 1;},clearTimeout(){},addEventListener:document.addEventListener,...browser});
   for(const file of ['app.js','courses.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),c);
   c.pending=requests;
   vm.runInContext(`const realAPI=api;api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));shell=()=>{};saveChatDraft=()=>{};heading=(n,title,subtitle,extra='')=>title+extra;Object.assign(state,{user:{id:1},course:{id:1},courses:[{id:1}],health:{limits:{}},points:[]});`,c);
   return {run:s=>vm.runInContext(s,c),requests,node:s=>document.querySelector(s),dispatch:(type,e)=>Promise.all(handlers[type].map(fn=>fn(e)))};
 }
+
+function navigationHarness(){
+  const historyWrites=[];
+  const history={
+    state:null,
+    replaceState(state){this.state=state;historyWrites.push('replace');},
+    pushState(state){this.state=state;historyWrites.push('push');}
+  };
+  const h=harness({history});
+  h.run("document.body={classList:{remove(){}}}");
+  return {...h,history,historyWrites,
+    click:dataset=>h.dispatch('click',{target:{closest:()=>({dataset})}}),
+    pop(entry){history.state=entry;return h.dispatch('popstate',{state:entry});}
+  };
+}
+
+test('main navigation seeds history once and restores views without adding entries',async()=>{
+  const h=navigationHarness();
+  await h.run(`
+    api=async url=>url==='/courses'?state.courses:[];
+    refreshConversations=async()=>{};
+    renderChat=()=>$('#workspace').innerHTML='学习问答';
+    renderStudyView=async view=>$('#workspace').innerHTML=view;
+    initialize()
+  `);
+  const home=h.history.state;
+  await h.click({action:'navigate',view:'materials'});
+  const materials=h.history.state;
+  await h.click({action:'navigate',view:'notebook'});
+  const notebook=h.history.state;
+  await h.click({action:'navigate',view:'notebook'});
+  assert.deepEqual(h.historyWrites,['replace','push','push']);
+  await h.pop(materials);
+  assert.equal(h.node('#workspace').innerHTML,'materials');
+  await h.pop(home);
+  assert.equal(h.node('#workspace').innerHTML,'学习问答');
+  await h.pop(notebook);
+  assert.equal(h.node('#workspace').innerHTML,'notebook');
+  assert.equal(h.historyWrites.length,3);
+});
+
+test('history restores the selected assessment question and discards an obsolete response',async()=>{
+  const h=navigationHarness();
+  await h.run("state.navigationReady=true;renderBanks=async()=>$('#workspace').innerHTML='我的题库';navigate('banks',{},'replace')");
+  const banks=h.history.state;
+  const items=['第一题','第二题'].map((stem,i)=>({id:i+5,stem,question_type:'true_false',knowledge_points:[],attempts:[]}));
+  const detail={task:{id:7,title:'本周考察',status:'success'},items};
+  const open=h.click({action:'open-assessment',id:'7'});
+  h.requests[0].resolve(detail);
+  await open;
+  const next=h.click({action:'quiz-next'});
+  h.requests[1].resolve(detail);
+  await next;
+  const second=h.history.state;
+  assert.equal(second.studyPage.params.index,1);
+  const reload=h.run('renderAssessment(7,1)');
+  h.requests[2].resolve(detail);
+  await reload;
+  assert.equal(h.historyWrites.length,3);
+
+  await h.pop(banks);
+  const stale=h.pop(second);
+  await h.pop(banks);
+  h.requests[3].resolve(detail);
+  await stale;
+  assert.equal(h.node('#workspace').innerHTML,'我的题库');
+
+  const forward=h.pop(second);
+  assert.equal(h.requests[4].url,'/assessments/7/questions');
+  h.requests[4].resolve(detail);
+  await forward;
+  assert.match(h.node('#workspace').innerHTML,/第二题/);
+  assert.equal(h.historyWrites.length,3);
+});
+
+test('going back while an answer is pending restores the target after the answer finishes',async()=>{
+  const h=navigationHarness();
+  h.node('#chat-input').focus=()=>{};
+  await h.run(`
+    state.navigationReady=true;
+    renderStudyView=async()=>$('#workspace').innerHTML='课程资料';
+    renderChat=()=>$('#workspace').innerHTML='学习问答';
+    loadMessages=async()=>true;
+    navigate('materials',{},'replace')
+  `);
+  const materials=h.history.state;
+  await h.run("navigate('chat',{cid:8})");
+  const sending=h.run("send('什么是索引？')");
+  await h.pop(materials);
+  assert.equal(h.run('state.view'),'chat');
+  assert.match(h.node('#toast').textContent,/回答完成后/);
+  h.requests[0].resolve({question:{status:'success'}});
+  await sending;
+  assert.equal(h.node('#workspace').innerHTML,'课程资料');
+  assert.equal(h.history.state,materials);
+  assert.equal(h.historyWrites.length,2);
+});
 test('SQL editor escapes source, preserves whitespace, and both question paths render the same editor',async()=>{
   const h=harness();h.run("state.course={id:1,name:'数据库系统概论'}");
   const question={id:7,stem:'列出学生编号',knowledge_points:[],question_type:'code',options:null};

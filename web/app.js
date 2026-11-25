@@ -104,6 +104,7 @@ async function downloadChenPNG(id,value,button){
 async function copyText(text){if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);else{const field=document.createElement('textarea');field.value=text;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw new Error('复制失败，请选择文字手动复制');}}
 const state = {view:'chat', user:null, health:null, points:[], conversations:[], cid:null, messages:[], messagePage:1, messageTotal:0, page:1, bank:null, question:null, busy:false, preview:null, anchorId:null, drafts:{}, historySearches:new Map(), historyReturnCourse:null, practiceTab:'assessments', materialTab:'all', materialPage:1, materialItems:[], pendingAttachments:[]};
 let toastTimer;
+let pendingHistoryNavigation=false;
 function viewScope(){return {view:state.view,epoch:state.viewEpoch||0,course:state.course?.id,user:state.user?.id};}
 function sameView(scope){return scope.view===state.view&&scope.epoch===(state.viewEpoch||0)&&scope.course===state.course?.id&&scope.user===state.user?.id;}
 function beginView(view){state.view=view;state.viewEpoch=(state.viewEpoch||0)+1;return viewScope();}
@@ -249,7 +250,7 @@ async function submitAuth(form){
 function shell(){
   const names={chat:'学习问答',history:'学习记忆','practice-center':'题库练习',banks:'题库练习',questions:'题库练习',practice:'题目练习',materials:'课程资料',notebook:'知识整理',assessments:'题库练习',assessment:'考察作答'};
   const active=v=>state.view===v||(v==='practice-center'&&['assessments','banks','questions','practice','assessment'].includes(state.view));
-  $('#root').innerHTML=`<button class="sidebar-scrim" data-action="close-menu" aria-label="收起导航"></button><aside class="sidebar"><a class="brand" href="/" aria-label="知无不言首页"><div class="brand-mark">${icon('dialogue')}</div><div><strong>知无不言</strong></div></a><div class="course-card"><label for="course-select">当前课程</label><select id="course-select" aria-label="选择课程">${state.courses?.length?state.courses.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join(''):'<option value="">创建你的第一门课程</option>'}</select><div class="row"><button class="btn quiet" data-action="new-course">${icon('plus')}添加其他课程</button>${state.course?'<button class="btn quiet course-rename" data-action="rename-course">改名</button>':''}</div><span class="small muted">${state.points.length} 个知识点</span></div><nav class="nav" aria-label="主导航">${[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习']].map(([v,n])=>`<button data-action="navigate" data-view="${v}" class="${active(v)?'active':''}" ${active(v)?'aria-current="page"':''}>${icon(v)}<span>${n}</span>${active(v)?'<i></i>':''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="profile"><div class="avatar">${esc(state.user.login_name.slice(-1).toUpperCase())}</div><div><strong>${esc(state.user.login_name)}</strong></div><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="toggle-menu" aria-label="打开导航">${icon('menu')}</button><div class="breadcrumb"><span>${esc(state.course?.name||'学习空间')}</span>${icon('chevron')}<strong>${names[state.view]||'课程'}</strong></div></div><div class="top-right"><label class="style-label" for="style-select">回答方式</label><select id="style-select" aria-label="回答偏好" title="${answerStyleInfo().description}" ${state.busy||state.preferencePending?'disabled':''}>${answerStyleOptions()}</select><button data-action="ai-info" class="model-badge ${modelBadgeClass()}" title="AI 设置"><span class="dot"></span>${esc(modelName())}</button></div></header><div class="workspace" id="workspace"></div></main>`;
+  $('#root').innerHTML=`<button class="sidebar-scrim" data-action="close-menu" aria-label="收起导航"></button><aside class="sidebar"><a class="brand" href="/" aria-label="知无不言首页"><div class="brand-mark">${icon('dialogue')}</div><div><strong>知无不言</strong></div></a><div class="course-card"><label for="course-select">当前课程</label><select id="course-select" aria-label="选择课程">${state.courses?.length?state.courses.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join(''):'<option value="">创建你的第一门课程</option>'}</select><div class="row"><button class="btn quiet" data-action="new-course">${icon('plus')}添加其他课程</button>${state.course?'<button class="btn quiet course-rename" data-action="rename-course">改名</button>':''}</div><span class="small muted">${state.points.length} 个知识点</span></div><nav class="nav" aria-label="主导航">${[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习']].map(([v,n])=>`<button data-action="navigate" data-view="${v}" class="${active(v)?'active':''}" ${active(v)?'aria-current="page"':''} ${state.courseLoading?'disabled':''}>${icon(v)}<span>${n}</span>${active(v)?'<i></i>':''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="profile"><div class="avatar">${esc(state.user.login_name.slice(-1).toUpperCase())}</div><div><strong>${esc(state.user.login_name)}</strong></div><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="toggle-menu" aria-label="打开导航">${icon('menu')}</button><div class="breadcrumb"><span>${esc(state.course?.name||'学习空间')}</span>${icon('chevron')}<strong>${names[state.view]||'课程'}</strong></div></div><div class="top-right"><label class="style-label" for="style-select">回答方式</label><select id="style-select" aria-label="回答偏好" title="${answerStyleInfo().description}" ${state.busy||state.preferencePending?'disabled':''}>${answerStyleOptions()}</select><button data-action="ai-info" class="model-badge ${modelBadgeClass()}" title="AI 设置"><span class="dot"></span>${esc(modelName())}</button></div></header><div class="workspace" id="workspace"></div></main>`;
 }
 function heading(number,title,subtitle,extra=''){return `<div class="page-heading"><div><h1>${title}</h1>${subtitle?`<p>${subtitle}</p>`:''}</div>${extra}</div>`;}
 function practiceTabs(active){
@@ -301,14 +302,18 @@ function pendingAttachmentsHTML(){
 }
 async function uploadAttachment(file){
   if(!file)return;
+  const scope=viewScope();
   if(!state.cid){
     const c=await post('/conversations',{title:(file.name||'附件讨论').slice(0,50),course_id:state.course.id});
-    state.cid=c.id;state.anchorId=null;await refreshConversations();
+    if(!sameView(scope))return;
+    state.cid=c.id;state.anchorId=null;updateChatHistory();await refreshConversations();
   }
+  if(!sameView(scope))return;
   if(file.size>state.health.limits.upload_bytes)throw new Error('文件超过当前上传大小限制');
   const data=new FormData();data.set('file',file);
-  const a=await api(`/conversations/${state.cid}/attachments`,{method:'POST',body:data});
-  state.pendingAttachments.push(a);
+  const cid=state.cid;
+  const a=await api(`/conversations/${cid}/attachments`,{method:'POST',body:data});
+  if(sameView(scope)&&state.cid===cid)state.pendingAttachments.push(a);
 }
 async function removeAttachment(id){
   const aid=Number(id);
@@ -341,7 +346,59 @@ async function loadMessages(last=true){
   state.messages=r.items;state.messageTotal=r.total;state.messagePage=r.page;
   return true;
 }
-async function navigate(view){if(view==='practice-center')view=state.practiceTab||'assessments';if(state.view==='chat')saveChatDraft();stopStudyPolling();const scope=beginView(view);state.page=1;state.historyReturnCourse=null;shell();if(!state.course){renderNoCourse();return;}$('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';try{if(['materials','notebook','assessments'].includes(view)){await renderStudyView(view);return;}if(view==='chat'){await loadMessages();if(sameView(scope))renderChat();}else if(view==='history')await renderHistory();else if(view==='banks')await renderBanks();}catch(e){if(sameView(scope))toast(e.message);}}
+function chatPage(params={}){
+  return {cid:state.cid,anchorId:state.anchorId,fromHistory:false,...params};
+}
+function savePageHistory(view,params,mode){
+  if(mode==='none'||!globalThis.history||!state.user)return;
+  const page={userId:state.user.id,courseId:state.course?.id??null,view,params};
+  if(mode==='replace')history.replaceState({studyPage:page},'');
+  else if(JSON.stringify(page)!==JSON.stringify(history.state?.studyPage))history.pushState({studyPage:page},'');
+}
+function updateChatHistory(){
+  const page=globalThis.history?.state?.studyPage;
+  if(pendingHistoryNavigation||state.view!=='chat'||page?.view!=='chat'||page.userId!==state.user?.id||page.courseId!==state.course?.id)return;
+  savePageHistory('chat',chatPage({fromHistory:state.historyReturnCourse===state.course.id}),'replace');
+}
+function renderNavigationError(error){
+  $('#workspace').innerHTML=`<section class="panel empty"><strong>暂时无法打开此页面</strong><p role="alert">${esc(error.message)}</p></section>`;
+}
+async function navigate(view,params={},mode='push'){
+  if(view==='practice-center')view=state.practiceTab||'assessments';
+  if(state.view==='chat')saveChatDraft();
+  stopStudyPolling();
+  document.body?.classList.remove('menu-open');
+  if($('#modal')?.open)$('#modal').close();
+  const scope=beginView(view);
+  state.page=1;
+  state.historyReturnCourse=null;
+  if(view==='assessments'||view==='banks')state.practiceTab=view;
+  if(view==='chat'){
+    params=chatPage(params);
+    if(state.cid!==params.cid)state.pendingAttachments=[];
+    state.cid=params.cid;
+    state.anchorId=params.anchorId;
+    state.messagePage=1;
+    if(params.fromHistory)state.historyReturnCourse=state.course?.id;
+  }
+  savePageHistory(view,params,mode);
+  shell();
+  try{
+    if(!state.course)return renderNoCourse();
+    $('#workspace').innerHTML=view==='chat'&&params.anchorId
+      ?heading('01','学习问答','正在定位原消息…',historyBackButton())
+      :'<div class="loading">正在整理记录…</div>';
+    if(['materials','notebook','assessments'].includes(view))return await renderStudyView(view);
+    if(view==='chat'){
+      if(await loadMessages()!==false&&sameView(scope))renderChat();
+    }else if(view==='history')await renderHistory();
+    else if(view==='banks')await renderBanks();
+    else if(view==='uploaded-banks')await renderUploadedBanks();
+    else if(view==='questions')await renderBank(params.id);
+    else if(view==='practice')await renderPractice(params.id,params.bankId);
+    else if(view==='assessment')await renderAssessment(params.id,params.index,params.questionId);
+  }catch(error){if(sameView(scope))renderNavigationError(error);}
+}
 function historyPointCount(count,selected){
   return selected?`已选 ${selected} / ${count}`:`${count} 项`;
 }
@@ -642,9 +699,20 @@ async function renderBanks(){
   void fillQuestionTopics(r.items,scope);
 }
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
-async function openBank(id){beginView('questions');const scope=viewRequest('bank');const bank=await api('/question-banks/'+id);if(!currentRequest(scope))return;state.bank=bank;state.page=1;shell();$('#workspace').innerHTML=heading('03',esc(state.bank.name),'','<button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>')+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
+function openBank(id){return navigate('questions',{id});}
+async function renderBank(id){
+  const scope=viewRequest('bank'),bank=await api('/question-banks/'+id);
+  if(!currentRequest(scope))return;
+  state.bank=bank;$('#workspace').innerHTML=heading('03',esc(state.bank.name),'','<button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>')+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
 async function loadQuestions(){const scope=viewRequest('questions');const p=filterParams($('#question-filter'));p.set('bank_id',state.bank.id);p.set('page',state.page);const r=await api('/questions?'+p);if(!currentRequest(scope))return;$('#question-results').innerHTML=`<div class="results-head"><span>找到 ${r.total} 道题</span></div><div class="question-list">${r.items.map(q=>`<article class="panel question-card"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">#${q.id}</span></div><h3>${esc(q.stem)}</h3><div class="row wrap">${tags(q.knowledge_points)}<div class="spacer"></div><button class="btn secondary" data-action="practice" data-id="${q.id}">开始作答 ↗</button></div></article>`).join('')||'<div class="empty">未找到题目，请调整条件。</div>'}</div>${pagination(r.total,state.page,12)}`;}
-async function practice(id){beginView('practice');const scope=viewRequest('practice');const question=await api('/questions/'+id);if(!currentRequest(scope))return;state.question=question;state.page=1;state.attemptKey=null;state.referenceOpen=false;shell();const q=state.question;
+function practice(id){
+  return navigate('practice',{id,bankId:state.view==='questions'?state.bank?.id??null:null});
+}
+async function renderPractice(id,bankId){
+  const scope=viewRequest('practice'),question=await api('/questions/'+id);
+  if(!currentRequest(scope))return;
+  state.question=question;state.practiceBankId=bankId;state.attemptKey=null;state.referenceOpen=false;
+  const q=state.question;
   if(q.question_type==='code'){
     $('#workspace').innerHTML=heading('03','代码练习','','<button class="btn secondary" data-action="back-bank">← 返回题目</button>')+codeWorkspace(q,'attempt-form')+'<section class="panel code-history"><h3>作答记录</h3><div id="attempts-list"></div></section>';
     await loadAttempts();return;
@@ -660,16 +728,17 @@ async function send(text){
   state.busy=true;state.pendingMessage={id:'sending',role:'user',content:text,status:'sending',knowledge_points:[]};writeDraft(text);renderChat();
   $('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
   try{
-    if(!state.cid){const c=await post('/conversations',{title:text.slice(0,50),course_id:state.course.id});state.cid=c.id;state.anchorId=null;writeDraft(text);writeDraft('',originalKey);await refreshConversations();}
+    if(!state.cid){const c=await post('/conversations',{title:text.slice(0,50),course_id:state.course.id});state.cid=c.id;state.anchorId=null;updateChatHistory();writeDraft(text);writeDraft('',originalKey);await refreshConversations();}
     if(state.draftText!==text){state.draftText=text;state.draftKey=crypto.randomUUID();}
     const messageBody={content:text,request_id:state.draftKey};
     if(state.pendingAttachments.length)messageBody.attachment_ids=state.pendingAttachments.map(a=>a.id);
     const result=await post(`/conversations/${state.cid}/messages`,messageBody);
-    state.draftKey=null;state.draftText=null;state.pendingAttachments=[];writeDraft('');state.anchorId=null;state.messagePage=1;
+    state.draftKey=null;state.draftText=null;state.pendingAttachments=[];writeDraft('');state.anchorId=null;state.messagePage=1;updateChatHistory();
     await loadMessages();state.busy=false;state.pendingMessage=null;if(!sameView(scope))return;renderChat();$('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
     if(result.question.status==='failed')toast('问题已保存。回答未完成，可在消息下方重试。');
     else $('#chat-input').focus();
   }catch(e){state.busy=false;state.pendingMessage=null;writeDraft(text);if(sameView(scope)){renderChat();$('#chat-input').value=text;toast(e.message);}}
+  finally{await resumePageNavigation();}
 }
 
 document.addEventListener('submit',async e=>{
@@ -720,26 +789,21 @@ document.addEventListener('click',async e=>{
     if(a==='ai-info')await openAiInfo();
     if(a==='ai-check')await checkAiConnection();
     if(a==='ai-models')await loadAiModels();
-    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}document.body.classList.remove('menu-open');await navigate(b.dataset.view);}
+    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}await navigate(b.dataset.view);}
     if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
     if(a==='logout'){stopStudyPolling();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;document.body.classList.remove('menu-open');renderLogin();}
-    if(a==='new-chat'){saveChatDraft();state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;state.pendingAttachments=[];renderChat();}
-    if(a==='practice-tab'){const tab=b.dataset.tab;if(state.practiceTab===tab)return;state.practiceTab=tab;await navigate(tab);}
+    if(a==='new-chat'){saveChatDraft();state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;state.pendingAttachments=[];updateChatHistory();renderChat();}
+    if(a==='practice-tab'&&state.practiceTab!==b.dataset.tab)await navigate(b.dataset.tab);
     if(a==='remove-attachment'){b.disabled=true;await removeAttachment(b.dataset.id);if(state.view==='chat')renderChat();}
     if(a==='attach-file'){$('#chat-file-input').click();}
     if(a==='prompt'){$('#chat-input').value=b.dataset.text;saveChatDraft();$('#chat-input').focus();}
     if(a==='delete-chat')modal('删除这次讨论？','<p>将删除讨论和其中的消息。</p><br><button class="btn danger" data-action="confirm-delete-chat">确认删除</button>');
-    if(a==='confirm-delete-chat'){await api('/conversations/'+state.cid,{method:'DELETE'});state.cid=null;state.messages=[];await refreshConversations();$('#modal').close();renderChat();}
-    if(a==='retry'){state.busy=true;b.disabled=true;saveChatDraft();try{const m=await api('/messages/'+b.dataset.id);if(m.status==='pending'&&m.retry_after_seconds>0){toast('回答仍在生成。');}else{await post(`/messages/${b.dataset.id}/retry`);}await loadMessages(false);}finally{state.busy=false;if(state.user&&state.view==='chat')renderChat();}}
+    if(a==='confirm-delete-chat'){await api('/conversations/'+state.cid,{method:'DELETE'});if(!sameView(scope))return;state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;updateChatHistory();await refreshConversations();if(sameView(scope)){$('#modal').close();renderChat();}}
+    if(a==='retry'){state.busy=true;b.disabled=true;saveChatDraft();try{const m=await api('/messages/'+b.dataset.id);if(m.status==='pending'&&m.retry_after_seconds>0){toast('回答仍在生成。');}else{await post(`/messages/${b.dataset.id}/retry`);}await loadMessages(false);}finally{state.busy=false;if(state.user&&state.view==='chat')renderChat();await resumePageNavigation();}}
     if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'助手回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
-    if(a==='open-conversation'){
-      if(state.view==='history')state.historyReturnCourse=state.course?.id;
-      if(state.view==='chat')saveChatDraft();
-      state.cid=Number(b.dataset.id);state.anchorId=Number(b.dataset.messageId)||null;state.messagePage=1;
-      $('#modal').close();beginView('chat');shell();
-      $('#workspace').innerHTML=heading('01','学习问答','正在定位原消息…',historyBackButton());
-      if(await loadMessages()!==false&&state.view==='chat')renderChat();
-    }
+    if(a==='open-conversation')await navigate('chat',{
+      cid:Number(b.dataset.id),anchorId:Number(b.dataset.messageId)||null,fromHistory:state.view==='history'
+    });
     if(a==='return-history'&&state.historyReturnCourse===state.course?.id)await navigate('history');
     if(a==='edit-tags'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('修正知识点',`<form id="tags-form" data-id="${m.id}"><p class="small muted">可多选或清空。</p><label>知识点<select name="point" multiple>${pointOptions(m.knowledge_points.map(x=>x.id))}</select></label><button class="btn" type="submit">保存修改</button></form>`);}
     if(a==='last-week'){
@@ -755,11 +819,11 @@ document.addEventListener('click',async e=>{
     if(a==='retry-history')await loadHistory({keepFilters:true});
     if(a==='clear-history'){state.historySearches.delete(historySearchKey());await renderHistory();}
     if(a==='upload')uploadModal();
-    if(a==='confirm-import'){if(!state.preview)throw new Error('请重新检查文件');b.disabled=true;await post('/question-banks/confirm',{preview_id:state.preview,name:$('#upload-form').elements.name.value.trim()});$('#modal').close();state.view='banks';state.page=1;shell();await renderBanks();toast('题库已完整导入');}
+    if(a==='confirm-import'){if(!state.preview)throw new Error('请重新检查文件');b.disabled=true;await post('/question-banks/confirm',{preview_id:state.preview,name:$('#upload-form').elements.name.value.trim()});if(!sameView(scope))return;await navigate('banks');toast('题库已完整导入');}
     if(a==='open-bank')await openBank(Number(b.dataset.id));
-    if(a==='back-bank'){if(state.bank)await openBank(state.bank.id);else await navigate('banks');}
+    if(a==='back-bank'){if(state.practiceBankId)await openBank(state.practiceBankId);else await navigate('banks');}
     if(a==='back-question-library')await navigate('banks');
-    if(a==='uploaded-banks'){beginView('uploaded-banks');state.page=1;await renderUploadedBanks();}
+    if(a==='uploaded-banks')await navigate('uploaded-banks');
     if(a==='bank-question'){
       state.bank=null;
       if(b.dataset.source==='system')await openAssessment(Number(b.dataset.task),0,Number(b.dataset.id));
@@ -778,10 +842,10 @@ document.addEventListener('click',async e=>{
     }
     if(a==='practice')await practice(Number(b.dataset.id));
     if(a==='delete-bank')modal('删除这个题库？','<p>删除后无法恢复。已有作答记录的题库不能删除。</p><br><button class="btn danger" data-action="confirm-delete-bank">确认删除</button>');
-    if(a==='confirm-delete-bank'){await api('/question-banks/'+state.bank.id,{method:'DELETE'});$('#modal').close();await navigate('banks');}
+    if(a==='confirm-delete-bank'){await api('/question-banks/'+state.bank.id,{method:'DELETE'});if(sameView(scope))await navigate('banks');}
     if(a==='show-reference'){if(state.referenceOpen){$('#reference-answer').innerHTML='';state.referenceOpen=false;b.textContent='展开参考答案';}else{const r=await api(`/questions/${state.question.id}/reference`);if(!sameView(scope))return;$('#reference-answer').innerHTML=`<div class="answer-block"><strong>参考答案</strong>\n${esc(r.answer??'未提供')}\n\n<strong>解析</strong>\n${esc(r.explanation??'未提供')}\n\n<span class="small muted">来源：${esc(r.source)}</span></div>`;state.referenceOpen=true;b.textContent='收起参考答案';}}
     if(a==='page'){state.page=Number(b.dataset.page);if(state.view==='history')await loadHistory({keepFilters:true});if(state.view==='banks')await renderBanks();if(state.view==='uploaded-banks')await renderUploadedBanks();if(state.view==='questions')await loadQuestions();if(state.view==='practice')await loadAttempts();}
-    if(a==='message-page'){saveChatDraft();state.anchorId=null;state.messagePage=Number(b.dataset.page);if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}
+    if(a==='message-page'){saveChatDraft();state.anchorId=null;state.messagePage=Number(b.dataset.page);updateChatHistory();if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
 document.addEventListener('change',e=>{
@@ -794,10 +858,10 @@ document.addEventListener('change',e=>{
   }
 });
 document.addEventListener('change',async e=>{try{if(e.target.id==='chat-file-input'){
-  const input=e.target,files=Array.from(input.files||[]);input.value='';if(!files.length)return;
-  for(const file of files){await uploadAttachment(file);}
+  const scope=viewScope(),input=e.target,files=Array.from(input.files||[]);input.value='';if(!files.length)return;
+  for(const file of files){await uploadAttachment(file);if(!sameView(scope))return;}
   if(state.view==='chat')renderChat();return;
-}if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(e.target.id==='conversation-select'&&state.busy){e.target.value=state.cid||'';toast('请等待当前回答完成');return;}if(e.target.id==='style-select')await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);if(e.target.id==='conversation-select'){saveChatDraft();state.anchorId=null;state.cid=Number(e.target.value)||null;state.messagePage=1;if(await loadMessages()!==false&&state.view==='chat')renderChat();}}catch(err){toast(err.message);}});
+}if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(e.target.id==='conversation-select'&&state.busy){e.target.value=state.cid||'';toast('请等待当前回答完成');return;}if(e.target.id==='style-select')await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);if(e.target.id==='conversation-select'){saveChatDraft();state.anchorId=null;state.cid=Number(e.target.value)||null;state.messagePage=1;updateChatHistory();if(await loadMessages()!==false&&state.view==='chat')renderChat();}}catch(err){toast(err.message);}});
 document.addEventListener('error',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=true;error.hidden=false;}},true);
 document.addEventListener('load',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=false;error.hidden=true;}},true);
 document.addEventListener('input',e=>{
@@ -805,6 +869,45 @@ document.addEventListener('input',e=>{
   if(e.target.type==='datetime-local'&&e.target.form?.id==='history-form')syncHistoryTimeFields(e.target.form);
 });
 document.addEventListener('keydown',e=>{if(e.target.id==='chat-input'&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('#chat-form').requestSubmit();}});
-async function initialize(){state.health=await api('/health');state.courses=await api('/courses');let selected;try{selected=Number(sessionStorage.getItem('study:course:'+state.user.id));}catch{}await switchCourse(state.courses.some(c=>c.id===selected)?selected:(state.courses.find(c=>c.name==='数据库系统概论')||state.courses[0])?.id);}
+function defaultCourseId(){
+  let selected;
+  try{selected=Number(sessionStorage.getItem('study:course:'+state.user.id));}catch{}
+  return state.courses.some(c=>c.id===selected)?selected:(state.courses.find(c=>c.name==='数据库系统概论')||state.courses[0])?.id??null;
+}
+async function restorePage(entry,mode='none'){
+  if(!state.user||!state.navigationReady)return;
+  const saved=entry?.studyPage;
+  const views=['chat','materials','notebook','history','assessments','banks','uploaded-banks','questions','practice','assessment'];
+  const valid=saved?.userId===state.user.id&&views.includes(saved.view)&&
+    (saved.courseId===null||state.courses.some(c=>c.id===saved.courseId));
+  const page=valid?saved:{courseId:defaultCourseId(),view:'chat',params:{}};
+  const historyMode=valid?mode:'replace';
+  if(mode==='replace'||state.courseLoading||page.courseId!==(state.course?.id??null)){
+    await switchCourse(page.courseId,page.view,page.params,historyMode);
+  }else{
+    await navigate(page.view,page.params,historyMode);
+  }
+}
+async function resumePageNavigation(){
+  if(!pendingHistoryNavigation)return;
+  pendingHistoryNavigation=false;
+  await restorePage(history.state);
+}
+globalThis.addEventListener?.('popstate',async event=>{
+  if(!state.user||!state.navigationReady)return;
+  if(state.busy){
+    pendingHistoryNavigation=true;
+    toast('回答完成后将返回所选页面');
+    return;
+  }
+  await restorePage(event.state);
+});
+async function initialize(){
+  state.navigationReady=false;
+  state.health=await api('/health');
+  state.courses=await api('/courses');
+  state.navigationReady=true;
+  await restorePage(globalThis.history?.state,'replace');
+}
 document.addEventListener('DOMContentLoaded',async()=>{try{state.health=await api('/health');state.user=await api('/me');await initialize();}catch(e){if(state.user)toast(e.message);else renderLogin();}});
 
