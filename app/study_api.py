@@ -33,7 +33,7 @@ class QuizInput(SearchArgs):
     basis: Literal['history','materials']='history'
     count: int=Field(default=5,ge=1,le=10)
     difficulty: Literal['基础','适中','进阶']='适中'
-    question_type: Optional[Literal['single_choice','true_false','short_answer','extended_answer','code']]=None
+    question_type: Optional[Literal['single_choice','multiple_choice','true_false','short_answer','extended_answer','code']]=None
 
 class RecommendedQuizInput(Input):
     request_id: str=Field(min_length=8,max_length=80)
@@ -476,8 +476,10 @@ def save_assessment(db, user, qid, answer, request_id, attachment=None):
     a = stored_assessment_attempt(db, qid, request_id, answer, attachment)
     if a is None:
         if attachment and q.question_type not in grading.ATTACHMENT_TYPES:
-            raise HTTPException(422, '仅简答题和大题支持作答附件')
+            raise HTTPException(422, '仅简答题和综合题支持作答附件')
         if q.question_type == 'single_choice' and answer not in (q.options or {}):
+            raise HTTPException(422, '请选择有效选项')
+        if q.question_type == 'multiple_choice' and not grading.choice_keys(answer, q.options, multiple=True):
             raise HTTPException(422, '请选择有效选项')
         if q.question_type == 'true_false' and answer not in ('正确', '错误'):
             raise HTTPException(422, '请选择正确或错误')

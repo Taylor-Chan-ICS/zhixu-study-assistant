@@ -185,7 +185,7 @@ class AssessmentQuestion(Base):
     knowledge_points = Column(JSONB, nullable=False, default=list)
     sources = Column(JSONB, nullable=False, default=list)
     __table_args__ = (UniqueConstraint('task_id', 'position'),
-        CheckConstraint("question_type IN ('single_choice','true_false','short_answer','extended_answer','code')"),)
+        CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer','extended_answer','code')"),)
 
 class AssessmentAttempt(Base):
     __tablename__ = 'assessment_attempts'

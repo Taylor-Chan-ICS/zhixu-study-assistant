@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.openapi.utils import get_openapi
-from sqlalchemy import select, func, delete, update, or_, and_, literal, case, union_all
+from sqlalchemy import Integer, select, func, delete, update, or_, and_, literal, case, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
@@ -596,10 +596,16 @@ def delete_bank(bid: int, user: User = Depends(current_user), db: DBSession = De
 
 @app.get(API + '/my-questions')
 def my_questions(course_id: Optional[int] = None, question_type: Optional[str] = None,
-                 source: Optional[str] = None, status: Optional[str] = None,
+                 source: Optional[str] = None, status: Optional[Literal['answered', 'unanswered']] = None,
+                 min_score: Optional[int] = Query(None, ge=0, le=100),
+                 max_score: Optional[int] = Query(None, ge=0, le=100),
                  knowledge_point_id: Optional[int] = Query(None, gt=0),
                  page: int = Query(1, ge=1), user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     cid = own_course(db, user, course_id).id
+    if (min_score is not None or max_score is not None) and status != 'answered':
+        raise HTTPException(422, '请先选择“已完成”，再按得分筛选')
+    if min_score is not None and max_score is not None and min_score > max_score:
+        raise HTTPException(422, '得分下界不能高于上界')
     catalog = question_topics.catalog(db, cid)
     lookup = question_topics.aliases(catalog)
     uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type,
@@ -624,18 +630,24 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
     ).order_by(AssessmentAttempt.answered_at.desc(), AssessmentAttempt.id.desc()).limit(1).lateral()
     attempted = func.coalesce(upload_last.c.id, system_last.c.id)
     correct = func.coalesce(upload_last.c.is_correct, system_last.c.is_correct)
-    score = func.coalesce(upload_last.c.grading['score'], system_last.c.grading['score'])
-    subjective = questions.c.question_type.in_(grading.SUBJECTIVE_TYPES)
-    outcome = case((attempted.is_(None), 'unanswered'),
-                   (subjective & (func.jsonb_typeof(score) == 'number'), 'graded'),
-                   (correct.is_(None), 'ungraded'), (correct.is_(True), 'correct'), else_='incorrect')
-    query = select(questions, outcome.label('status')).select_from(questions).outerjoin(upload_last, literal(True)).outerjoin(system_last, literal(True))
+    stored_score = func.coalesce(upload_last.c.grading['score'], system_last.c.grading['score'])
+    objective = questions.c.question_type.in_((*grading.CHOICE_TYPES, 'true_false'))
+    # Older objective attempts may have a verdict but no numeric grading payload.
+    score = case((func.jsonb_typeof(stored_score) == 'number', stored_score.cast(Integer)),
+                 (objective & correct.is_(True), 100), (objective & correct.is_(False), 0))
+    outcome = case((attempted.is_(None), 'unanswered'), else_='answered')
+    query = select(questions, outcome.label('status'), score.label('score')).select_from(questions).outerjoin(
+        upload_last, literal(True)).outerjoin(system_last, literal(True))
     if question_type:
         query = query.where(questions.c.question_type == question_type)
     if source:
         query = query.where(questions.c.source == source)
     if status:
         query = query.where(outcome == status)
+    if min_score is not None:
+        query = query.where(score >= min_score)
+    if max_score is not None:
+        query = query.where(score <= max_score)
     size = 20
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     items = [dict(row) for row in db.execute(
@@ -657,6 +669,31 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
         item['knowledge_points'] = (uploaded_points.get(item['id'], []) if item['source'] == 'upload'
                                     else question_topics.canonical_names(generated_points.get(item['id']) or [], lookup))
     return {'items': items, 'total': total, 'page': page, 'page_size': size}
+
+
+@app.delete(API + '/my-questions/{source}/{qid}')
+def delete_library_question(source: Literal['upload', 'system'], qid: int,
+                            user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    if source == 'upload':
+        question = own_question(db, user, qid)
+        own_bank(db, user, question.bank_id, lock=True)
+        question_model, attempt_model = Question, AnswerAttempt
+    else:
+        task = db.scalar(select(StudyTask).join(Course).join(AssessmentQuestion, AssessmentQuestion.task_id == StudyTask.id)
+                         .where(AssessmentQuestion.id == qid, Course.user_id == user.id, StudyTask.status == 'success')
+                         .with_for_update(of=StudyTask))
+        if task is None:
+            raise HTTPException(404, '题目不存在')
+        question_model, attempt_model = AssessmentQuestion, AssessmentAttempt
+    if db.scalar(select(question_model.id).where(question_model.id == qid).with_for_update()) is None:
+        raise HTTPException(404, '题目不存在')
+    db.execute(delete(attempt_model).where(attempt_model.question_id == qid))
+    db.execute(delete(question_model).where(question_model.id == qid))
+    if source == 'system':
+        remaining = db.scalar(select(func.count()).select_from(AssessmentQuestion).where(AssessmentQuestion.task_id == task.id))
+        task.result = {**(task.result or {}), 'question_count': remaining}
+    db.commit()
+    return {'ok': True}
 
 
 @app.post(API + '/my-questions/{source}/{qid}/knowledge-points')
@@ -687,6 +724,7 @@ def classify_question_topics(source: Literal['upload', 'system'], qid: int,
         return {'knowledge_points': []}
     if source == 'upload':
         own_bank(db, user, question.bank_id, lock=True)
+        own_question(db, user, qid)
         existing = set(db.scalars(select(QuestionKnowledgePoint.knowledge_point_id)
                                  .where(QuestionKnowledgePoint.question_id == qid)))
         db.add_all([QuestionKnowledgePoint(question_id=qid, knowledge_point_id=point.id, source='manual')
@@ -758,13 +796,14 @@ def save_attempt(qid, answer, request_id, user, db, attachment=None):
     if old:
         return attempt_data(old)
     if attachment and q.question_type not in grading.ATTACHMENT_TYPES:
-        raise HTTPException(422, '仅简答题和大题支持作答附件')
+        raise HTTPException(422, '仅简答题和综合题支持作答附件')
     answered_at = now()
     # End the read transaction before potentially waiting for the model.
     db.commit()
     correct, feedback = grading.grade(user, q, answer, attachment)
     # Serialize the final write against deletion of the same question bank.
     own_bank(db, user, q.bank_id, lock=True)
+    own_question(db, user, qid)
     statement = insert(AnswerAttempt).values(user_id=user.id, question_id=qid, submitted_answer=answer,
         request_id=request_id, is_correct=correct, grading=feedback, answered_at=answered_at).on_conflict_do_nothing(
         index_elements=['user_id', 'request_id']).returning(AnswerAttempt)

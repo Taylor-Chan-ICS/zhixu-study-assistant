@@ -201,7 +201,7 @@ CREATE TABLE public.assessment_questions (
     explanation text NOT NULL,
     knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
-    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
+    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
 );
 
 

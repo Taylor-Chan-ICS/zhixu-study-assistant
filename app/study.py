@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Dict, Literal, Optional
 from pydantic import Field, model_validator
 from sqlalchemy import select, or_, and_
-from . import ai, config, materials, question_topics
+from . import ai, config, grading, materials, question_topics
 from .db import Session
 from .model_catalog import effective_model
 from .recommendations import normalized_topic, topic_resolver
@@ -47,7 +47,7 @@ summary 用一至三句话概括本批实际讲清的内容。points 按知识�
 RETIRED_MEMORY = '已停用从聊天整理知识点，请上传课件或手动添加知识点。'
 
 class GeneratedQuestion(Input):
-    question_type: Literal['single_choice', 'true_false', 'short_answer', 'extended_answer', 'code']
+    question_type: Literal['single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code']
     stem: str = Field(min_length=1, max_length=3000)
     options: Optional[Dict[str, str]] = None
     answer: str = Field(min_length=1, max_length=4000)
@@ -57,11 +57,15 @@ class GeneratedQuestion(Input):
 
     @model_validator(mode='after')
     def valid_answer(self):
-        if self.question_type == 'single_choice':
-            if not self.options or not 2 <= len(self.options) <= 6 or self.answer not in self.options:
-                raise ValueError('单选题必须有有效选项与唯一答案键')
+        if self.question_type in grading.CHOICE_TYPES:
+            if not self.options or not 2 <= len(self.options) <= 6:
+                raise ValueError('选择题需要 2 至 6 个选项')
             if any(not k.strip() or not v.strip() or len(v) > 1000 for k,v in self.options.items()):
                 raise ValueError('选择题选项不合法')
+            multiple = self.question_type == 'multiple_choice'
+            keys = grading.choice_keys(self.answer, self.options, multiple=multiple)
+            if not keys or (multiple and len(keys) < 2):
+                raise ValueError('选择题的参考答案须包含有效选项，多选题至少有两个正确选项')
         elif self.options is not None:
             raise ValueError('非选择题无需 options')
         if self.question_type == 'true_false' and self.answer not in ('正确', '错误'):
@@ -219,16 +223,32 @@ def generate_quiz(db, task, sources, batches):
     recommendation = task.parameters.get('recommendation') if task.parameters.get('basis') == 'recommendation' else None
     course_name = db.get(Course, task.course_id).name if task.parameters.get('question_type') == 'code' else ''
     if config.MODE == 'mock':
-        questions=[GeneratedQuestion(question_type='short_answer',stem='离线流程示例：请用自己的话解释这段学习内容，并给一个例子。',
-            answer=selected[0]['content'][:1500],explanation='这是原文摘录对照，未执行 AI 出题或评分。',knowledge_points=[],source_ids=[selected[0]['id']])]
-        if task.parameters.get('question_type') == 'code':
+        kind = task.parameters.get('question_type') or 'short_answer'
+        excerpt = selected[0]['content'][:800]
+        options = None
+        explanation = '这是原文摘录对照，未执行 AI 出题或评分。'
+        if kind == 'single_choice':
+            stem, options, answer = '离线示例：哪一项摘自本次学习材料？', {'A': excerpt, 'B': '以上材料没有提供原文。'}, 'A'
+        elif kind == 'multiple_choice':
+            stem = '离线示例：复习下面的材料时，哪些做法有助于核对理解？\n' + excerpt
+            options = {'A': '用自己的话复述原意', 'B': '把猜测直接当成原文结论', 'C': '在原文中找到支持复述的依据'}
+            answer, explanation = 'A,C', '复述后对照原文，可以核对理解是否准确。'
+        elif kind == 'true_false':
+            stem, answer = '离线示例：以下文字摘自本次学习材料。\n' + excerpt, '正确'
+        elif kind == 'extended_answer':
+            stem = '离线示例：概括以下材料，给出一个应用例子，并解释两者的联系。\n' + excerpt
+            answer = excerpt
+        elif kind == 'code':
             database = any(word in course_name.lower() for word in ('数据库', 'sql', 'database'))
-            questions = [GeneratedQuestion(question_type='code',
-                stem=('离线 SQL 示例：Student(sid, name) 中 sid 是主键。查询所有学生的 sid，按升序排列。' if database
-                      else '离线代码示例：用熟悉的语言编写函数，返回两个整数中较大的一个。'),
-                answer='SELECT sid FROM Student ORDER BY sid;' if database else 'def larger(a, b): return max(a, b)',
-                explanation='固定的编辑器练习示例，非 AI 出题，不计分。', knowledge_points=[], source_ids=[selected[0]['id']])]
-        output=QuizOutput(title='离线考察流程示例',questions=questions)
+            stem = ('离线 SQL 示例：Student(sid, name) 中 sid 是主键。查询所有学生的 sid，按升序排列。' if database
+                    else '离线代码示例：用熟悉的语言编写函数，返回两个整数中较大的一个。')
+            answer = 'SELECT sid FROM Student ORDER BY sid;' if database else 'def larger(a, b): return max(a, b)'
+            explanation = '固定的编辑器练习示例，非 AI 出题，不计分。'
+        else:
+            stem, answer = '离线流程示例：请用自己的话解释这段学习内容，并给一个例子。', selected[0]['content'][:1500]
+        question = GeneratedQuestion(question_type=kind, stem=stem, options=options, answer=answer,
+                                     explanation=explanation, knowledge_points=[], source_ids=[selected[0]['id']])
+        output=QuizOutput(title='离线考察流程示例',questions=[question])
     else:
         focus_instruction=('本次是依据真实作答统计推荐的专项练习。只围绕 recommendation.topic 出题，'
             '每题须标注与该主题对应的课程知识点。如果目录中没有对应条目，可以用 recommendation.topic 中的名称。'
@@ -236,8 +256,8 @@ def generate_quiz(db, task, sources, batches):
             '优先使用单选和判断题以便客观反馈，可适当搭配简答。' if recommendation else '')
         output=json_model('你是课程考察助手。依据本次提供的学习历史或课件自主选择考点并生成新题，不能只复述用户疑问当结论。'
             '要求题意明确、答案正确、解析说明理由；历史中的错误必须指出并核验，依据不足少出题。'
-            'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/true_false/short_answer/extended_answer/code",'
-            '"stem":"题干","options":{"A":"选项","B":"选项"},"answer":"单选填选项键；判断填正确或错误；简答填参考要点；大题须包含多问或完整推导，填写分步评分要点",'
+            'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/multiple_choice/true_false/short_answer/extended_answer/code",'
+            '"stem":"题干","options":{"A":"选项","B":"选项"},"answer":"单选题填一个选项键，多选题至少选两个并以逗号分隔（如 A,C），判断题填正确或错误，简答题填参考要点，综合题须包含多问或完整推导并填写分步评分要点",'
             '"explanation":"解析","knowledge_points":["考点"],"source_ids":["输入来源id"]}]}。非选择题 options=null。'
             '仅在指定 code 题型时出代码题。代码题的 answer 必须是可读的参考代码，explanation 给出评分点和边界条件。数据库课使用 SQL，题干给全表名、列、键、输出与排序要求；'
             '其他课程依据课件指定合适语言、输入输出；不适合编程的内容不要硬编代码题。'

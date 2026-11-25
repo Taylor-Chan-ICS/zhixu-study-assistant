@@ -253,13 +253,16 @@ a.attachment-chip.sent{text-decoration:none}
 .bank-table{width:100%;min-width:680px;border-collapse:collapse;text-align:left}
 .bank-table th,.bank-table td{padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line)}
 #my-question-filter > .btn { margin-top: 16px; }
+#my-question-filter .filter-grid > label{min-width:0}
+#my-question-filter select,#my-question-filter input{width:100%;min-width:0}
+#my-question-filter input:disabled{background:var(--surface-quiet);color:var(--muted);opacity:.65;cursor:not-allowed}
+.bank-question-actions{display:flex;align-items:center;gap:4px}
+.bank-table-score{font-variant-numeric:tabular-nums}
 .bank-table th{font-weight:700;color:var(--deep);background:var(--surface-quiet)}
 .bank-table td:nth-child(n+3),.bank-table th{white-space:nowrap}
 .bank-table tr:last-child td{border-bottom:0}
 .bank-table .bank-table-stem{width:44%;max-width:40ch;white-space:pre-wrap;overflow-wrap:anywhere}
 .bank-table .bank-table-points{min-width:110px;max-width:24ch;overflow-wrap:anywhere}
-.bank-table-incorrect .bank-table-stem{box-shadow:inset 3px 0 #a6483d}
-.bank-table-incorrect .bank-table-status{color:#923b32;font-weight:600}
 
 /* Scale workspace typography without changing the login or registration form. */
 body:has(#workspace) { --workspace-font-step: 2px; }

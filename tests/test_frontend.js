@@ -51,7 +51,7 @@ test('late assessment and answer submission cannot replace another page',async()
   const h=harness(),p=h.run('openAssessment(1)');h.run("beginView('materials')");h.node('#workspace').innerHTML='资料页';
   h.requests[0].resolve(assessment('旧考察'));await p;assert.equal(h.node('#workspace').innerHTML,'资料页');
   const submit=harness();
-  submit.run("beginView('assessment');state.assessment={task:{id:1}};state.quizIndex=0;FormData=class{get(){return 'A';}};");
+  submit.run("beginView('assessment');state.assessment={task:{id:1}};state.quizIndex=0;FormData=class{getAll(){return ['A'];}};");
   const form={id:'assessment-answer',dataset:{id:2},querySelector(){return {disabled:false};}};
   const saving=submit.dispatch('submit',{target:form,preventDefault(){}});
   assert.equal(submit.requests.length,1);
