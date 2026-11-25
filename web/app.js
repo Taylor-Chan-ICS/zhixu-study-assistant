@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = v => v ? new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)) : '';
-const types = {single_choice:'单项选择',multiple_choice:'多项选择',true_false:'判断题',short_answer:'简答题',extended_answer:'大题',code:'代码题'};
+const types = {single_choice:'单选题',multiple_choice:'多选题',true_false:'判断题',short_answer:'简答题',extended_answer:'综合题',code:'代码题'};
 const answerStyles={basic:{label:'基础讲解',description:'解释概念和条件，必要时举例。'},concise:{label:'简洁回答',description:'直接给出结论和关键说明。'},detailed:{label:'详细讲解',description:'展开定义、推导步骤和常见易错点。'},guided:{label:'逐步引导',description:'通过提示分步解题。'},review:{label:'考前复习',description:'整理核心结论、易混点和复习提纲。'}};
 function answerStyleInfo(value=state.user?.answer_style){return answerStyles[value]||answerStyles.basic;}
 function answerStyleOptions(){return Object.entries(answerStyles).map(([value,style])=>`<option value="${value}" ${state.user?.answer_style===value?'selected':''}>${style.label}</option>`).join('');}
@@ -216,7 +216,26 @@ async function savePreference(field,value,control){
 function pagination(total,page,size,action='page'){const max=Math.max(1,Math.ceil(total/size));return `<div class="pagination"><button class="btn secondary" data-action="${action}" data-page="${page-1}" ${page<=1?'disabled':''}>← 上一页</button><span>${page} / ${max} 页 · ${total} 条</span><button class="btn secondary" data-action="${action}" data-page="${page+1}" ${page>=max?'disabled':''}>下一页 →</button></div>`;}
 function renderLogin(mode='login',loginName=''){
   const register=mode==='register';state.authMode=register?'register':'login';
-  $('#root').innerHTML=`<div class="login"><section class="login-story"><a class="brand" href="/" aria-label="知无不言首页"><div class="brand-mark">${icon('dialogue')}</div><div><strong>知无不言</strong></div></a><div class="login-editorial"><h1>个人学习助手</h1><p>「以问求解，以练求证」</p></div></section><section class="login-form-wrap"><form class="login-form ${register?'registration-form':''}" id="${register?'register-form':'login-form'}"><div class="auth-switch" role="group" aria-label="账号访问方式"><button type="button" data-action="auth-mode" data-mode="login" aria-pressed="${!register}">登录</button><button type="button" data-action="auth-mode" data-mode="register" aria-pressed="${register}">注册账号</button></div><h2>${register?'创建账号':'登录账号'}</h2><label for="auth-login-name">账号</label><input id="auth-login-name" name="login_name" value="${esc(loginName)}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="${register?32:64}" ${register?'minlength="3" pattern="[A-Za-z][A-Za-z0-9_]{2,31}" aria-describedby="auth-name-hint"':''} placeholder="${register?'例如：study_2026':'输入你的账号'}" required>${register?'<p class="auth-field-hint" id="auth-name-hint">3–32 位字母、数字或下划线，以字母开头；字母不区分大小写。</p>':''}<label for="auth-password">密码</label><div class="auth-password-field"><input id="auth-password" name="password" type="password" autocomplete="${register?'new-password':'current-password'}" maxlength="200" ${register?'minlength="8" aria-describedby="auth-password-hint"':''} placeholder="${register?'设置登录密码':'输入密码'}" required><button type="button" data-action="toggle-auth-password" data-target="auth-password" aria-label="显示密码" aria-pressed="false">显示</button></div>${register?'<p class="auth-field-hint" id="auth-password-hint">8–200 个字符，至少包含一个英文字母和一个数字。</p><label for="auth-confirm-password">确认密码</label><div class="auth-password-field"><input id="auth-confirm-password" name="confirm_password" type="password" autocomplete="new-password" maxlength="200" placeholder="再次输入密码" required><button type="button" data-action="toggle-auth-password" data-target="auth-confirm-password" aria-label="显示确认密码" aria-pressed="false">显示</button></div>':''}<div id="login-error" data-auth-error role="alert" aria-live="polite"></div><button class="btn login-submit" type="submit">${register?'注册':'登录'} ${icon('arrow')}</button></form></section></div>`;
+  $('#root').innerHTML=`<main class="entry-page">
+    <header class="entry-brand">
+      <img src="/static/book-mark.svg" width="32" height="34" alt="">
+      <strong>知无不言</strong><span>个人学习助手</span>
+    </header>
+    <section class="entry-cover" aria-labelledby="entry-title">
+      <h1 id="entry-title">以问求解，<br>以练求证。</h1>
+    </section>
+    <study-demo class="entry-demo" role="region" aria-label="学习助手跨课程功能演示"></study-demo>
+    <section class="entry-access">
+      <form class="login-form ${register?'registration-form':''}" id="${register?'register-form':'login-form'}">
+        <h2>${register?'创建账号':'登录账号'}</h2>
+        <label for="auth-login-name">账号</label><input id="auth-login-name" name="login_name" value="${esc(loginName)}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="${register?32:64}" ${register?'minlength="3" pattern="[A-Za-z][A-Za-z0-9_]{2,31}" aria-describedby="auth-name-hint"':''} placeholder="${register?'例如：study_2026':'输入你的账号'}" required>${register?'<p class="auth-field-hint" id="auth-name-hint">3–32 位字母、数字或下划线，以字母开头；字母不区分大小写。</p>':''}<label for="auth-password">密码</label><div class="auth-password-field"><input id="auth-password" name="password" type="password" autocomplete="${register?'new-password':'current-password'}" maxlength="200" ${register?'minlength="8" aria-describedby="auth-password-hint"':''} placeholder="${register?'设置登录密码':'输入密码'}" required><button type="button" data-action="toggle-auth-password" data-target="auth-password" aria-label="显示密码" aria-pressed="false">显示</button></div>${register?'<p class="auth-field-hint" id="auth-password-hint">8–200 个字符，至少包含一个英文字母和一个数字。</p><label for="auth-confirm-password">确认密码</label><div class="auth-password-field"><input id="auth-confirm-password" name="confirm_password" type="password" autocomplete="new-password" maxlength="200" placeholder="再次输入密码" required><button type="button" data-action="toggle-auth-password" data-target="auth-confirm-password" aria-label="显示确认密码" aria-pressed="false">显示</button></div>':''}<div id="login-error" data-auth-error role="alert" aria-live="polite"></div><button class="btn login-submit" type="submit">${register?'注册':'登录'} ${icon('arrow')}</button>
+        <div class="entry-alternate" role="group" aria-label="账号访问方式">
+          <span>${register?'已有账号？':'还没有账号？'}</span>
+          <button type="button" data-action="auth-mode" data-mode="${register?'login':'register'}">${register?'返回登录':'注册账号'} ${icon('arrow')}</button>
+        </div>
+      </form>
+    </section>
+  </main>`;
 }
 function switchAuthMode(mode){
   if(state.authPending)return;
@@ -247,9 +266,30 @@ async function submitAuth(form){
   finally{state.authPending=false;form.setAttribute('aria-busy','false');form.querySelectorAll('button').forEach(b=>b.disabled=false);button.innerHTML=(register?'注册':'登录')+' '+icon('arrow');}
 }
 function shell(){
-  const names={chat:'学习问答',history:'学习记忆','practice-center':'题库练习',banks:'题库练习',questions:'题库练习',practice:'题目练习',materials:'课程资料',notebook:'知识整理',assessments:'题库练习',assessment:'考察作答'};
+  const pages=[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习']];
   const active=v=>state.view===v||(v==='practice-center'&&['assessments','banks','questions','practice','assessment'].includes(state.view));
-  $('#root').innerHTML=`<button class="sidebar-scrim" data-action="close-menu" aria-label="收起导航"></button><aside class="sidebar"><a class="brand" href="/" aria-label="知无不言首页"><div class="brand-mark">${icon('dialogue')}</div><div><strong>知无不言</strong></div></a><div class="course-card"><label for="course-select">当前课程</label><select id="course-select" aria-label="选择课程">${state.courses?.length?state.courses.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join(''):'<option value="">创建你的第一门课程</option>'}</select><div class="row"><button class="btn quiet" data-action="new-course">${icon('plus')}添加其他课程</button>${state.course?'<button class="btn quiet course-rename" data-action="rename-course">改名</button>':''}</div><span class="small muted">${state.points.length} 个知识点</span></div><nav class="nav" aria-label="主导航">${[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习']].map(([v,n])=>`<button data-action="navigate" data-view="${v}" class="${active(v)?'active':''}" ${active(v)?'aria-current="page"':''}>${icon(v)}<span>${n}</span>${active(v)?'<i></i>':''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="profile"><div class="avatar">${esc(state.user.login_name.slice(-1).toUpperCase())}</div><div><strong>${esc(state.user.login_name)}</strong></div><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="toggle-menu" aria-label="打开导航">${icon('menu')}</button><div class="breadcrumb"><span>${esc(state.course?.name||'学习空间')}</span>${icon('chevron')}<strong>${names[state.view]||'课程'}</strong></div></div><div class="top-right"><label class="style-label" for="style-select">回答方式</label><select id="style-select" aria-label="回答偏好" title="${answerStyleInfo().description}" ${state.busy||state.preferencePending?'disabled':''}>${answerStyleOptions()}</select><button data-action="ai-info" class="model-badge ${modelBadgeClass()}" title="AI 设置"><span class="dot"></span>${esc(modelName())}</button></div></header><div class="workspace" id="workspace"></div></main>`;
+  const courses=state.courses?.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join('');
+  $('#root').innerHTML=`<div class="study-shell">
+    <header class="study-header">
+      <div class="masthead topbar">
+        <a class="masthead-brand" href="/" aria-label="知无不言首页"><img src="/static/book-mark.svg" width="32" height="34" alt=""><strong>知无不言</strong></a>
+        <div class="masthead-course">
+          <select id="course-select" aria-label="选择或管理课程">
+            ${courses||'<option value="">我的课程</option>'}
+            <optgroup label="课程管理"><option value="new">＋ 添加课程</option>${state.course?'<option value="rename">重命名当前课程</option>':''}</optgroup>
+          </select>
+        </div>
+        <div class="masthead-tools">
+          <label class="style-label" for="style-select">回答方式</label>
+          <select id="style-select" aria-label="回答偏好" title="${answerStyleInfo().description}" ${state.busy||state.preferencePending?'disabled':''}>${answerStyleOptions()}</select>
+          <button data-action="ai-info" class="model-badge ${modelBadgeClass()}" title="AI 设置"><span class="dot"></span>${esc(modelName())}</button>
+        </div>
+        <div class="masthead-account"><span>${esc(state.user.login_name)}</span><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div>
+      </div>
+      <nav class="study-nav" aria-label="主导航">${pages.map(([v,n])=>`<button data-action="navigate" data-view="${v}" ${active(v)?'aria-current="page"':''}>${icon(v)}<span>${n}</span></button>`).join('')}</nav>
+    </header>
+    <main class="study-main"><div class="workspace" id="workspace"></div></main>
+  </div>`;
 }
 function heading(number,title,subtitle,extra=''){return `<div class="page-heading"><div><h1>${title}</h1>${subtitle?`<p>${subtitle}</p>`:''}</div>${extra}</div>`;}
 function practiceTabs(active){
@@ -272,7 +312,7 @@ function directory(openBranches=new Set()){
     }
     tree+=branch([chapter],chapter,items,count);
   }
-  return `<aside class="right-panel"><section class="panel directory" id="chat-directory" data-course="${state.course.id}"><div class="directory-heading">${icon('notebook')}<h3>课程知识点</h3><span>${state.points.length}</span></div>${tree?`<div class="directory-tree">${tree}</div>`:'<div class="directory-empty">暂无课程知识点。</div>'}</section><section class="callout"><div class="callout-icon">${icon('history')}</div><h3>历史问答</h3><button data-action="navigate" data-view="history">查看学习记忆 ${icon('arrow')}</button></section></aside>`;
+  return `<aside class="right-panel"><section class="panel directory" id="chat-directory" data-course="${state.course.id}"><div class="directory-heading">${icon('notebook')}<h3>课程知识点</h3><span>${state.points.length}</span></div>${tree?`<div class="directory-tree">${tree}</div>`:'<div class="directory-empty">暂无课程知识点。</div>'}</section></aside>`;
 }
 function welcome(){return courseWelcome();}
 function historyBackButton(){
@@ -596,7 +636,7 @@ async function submitPracticeAnswer(form,path,answer){
   return api(path+'/attachment-attempts',{method:'POST',body:data});
 }
 const questionTopicRequests = new Map();
-const questionStatuses={unanswered:'未做',correct:'做对',incorrect:'做错',graded:'已评分',ungraded:'已做 · 未评分'};
+const questionStatuses={answered:'已完成',unanswered:'未完成'};
 async function fillQuestionTopics(items, scope){
   if(state.health?.ai_mode!=='openai'||!state.points?.length)return;
   for(const question of items){
@@ -622,22 +662,35 @@ async function renderBanks(){
   const params=new URLSearchParams(Object.entries({...filters,page:state.page}).filter(([,value])=>value!==''));
   const r=await api('/my-questions?'+params);
   if(!currentRequest(scope))return;
+  if(!r.items.length&&state.page>1){
+    state.page=Math.max(1,Math.ceil(r.total/r.page_size));
+    return renderBanks();
+  }
   const choices=(name,options)=>Object.entries(options).map(([value,label])=>`<option value="${value}" ${filters[name]===value?'selected':''}>${label}</option>`).join('');
+  const scoreDisabled=filters.status==='answered'?'':'disabled';
   const rows=r.items.map(q=>{
     const points=(q.knowledge_points||[]).map(name=>esc(name)).join('、');
-    const marker=q.status==='incorrect'?' class="bank-table-incorrect"':'';
-    return `<tr${marker}><td class="bank-table-stem">${esc(q.stem)}</td>
+    return `<tr><td class="bank-table-stem">${esc(q.stem)}</td>
       <td class="bank-table-points" data-bank-topics="${q.source}-${q.id}">${points||'<span class="muted">—</span>'}</td>
       <td>${types[q.question_type]||esc(q.question_type)}</td>
       <td>${q.source==='system'?'系统出题':'用户上传'}</td>
       <td class="bank-table-status">${questionStatuses[q.status]||'—'}</td>
-      <td><button class="btn secondary" data-action="bank-question" data-source="${q.source}" data-id="${q.id}" data-task="${q.task_id||''}">开始作答</button></td></tr>`;
+      <td class="bank-table-score">${Number.isInteger(q.score)?q.score+' 分':'<span class="muted">暂无得分</span>'}</td>
+      <td><div class="bank-question-actions"><button class="btn secondary" data-action="bank-question" data-source="${q.source}" data-id="${q.id}" data-task="${q.task_id||''}">开始作答</button>
+        <button class="btn quiet danger-text" data-action="delete-question" data-source="${q.source}" data-id="${q.id}">删除</button></div></td></tr>`;
   }).join('');
   const table=rows?`<div class="panel bank-table-scroll" role="region" aria-label="我的题库" tabindex="0"><table class="bank-table">
-    <thead><tr><th scope="col">题目</th><th scope="col">知识点</th><th scope="col">题型</th><th scope="col">来源</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+    <thead><tr><th scope="col">题目</th><th scope="col">知识点</th><th scope="col">题型</th><th scope="col">来源</th><th scope="col">作答状态</th><th scope="col">得分</th><th scope="col">操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`:'<div class="empty">没有符合条件的题目。</div>';
   $('#workspace').innerHTML=heading('03','题库练习','','<button class="btn" data-action="upload">＋ 导入题库</button><button class="btn secondary" data-action="uploaded-banks">管理上传题库</button>')+practiceTabs('banks')+
-    `<section class="panel filter-panel"><form id="my-question-filter"><div class="filter-grid"><label>题型<select name="question_type"><option value="">全部</option>${choices('question_type',types)}</select></label><label>来源<select name="source"><option value="">全部</option>${choices('source',{upload:'用户上传',system:'系统出题'})}</select></label><label>作答状态<select name="status"><option value="">全部</option>${choices('status',questionStatuses)}</select></label><label>知识点<select name="knowledge_point_id"><option value="">全部知识点</option>${pointOptions([Number(filters.knowledge_point_id)])}</select></label></div><button class="btn" type="submit">筛选</button></form></section><p class="small muted">共 ${r.total} 道题</p>`+
+    `<section class="panel filter-panel"><form id="my-question-filter"><div class="filter-grid">
+      <label>题型<select name="question_type"><option value="">全部</option>${choices('question_type',types)}</select></label>
+      <label>来源<select name="source"><option value="">全部</option>${choices('source',{upload:'用户上传',system:'系统出题'})}</select></label>
+      <label>作答状态<select name="status"><option value="">全部</option>${choices('status',questionStatuses)}</select></label>
+      <label>知识点<select name="knowledge_point_id"><option value="">全部知识点</option>${pointOptions([Number(filters.knowledge_point_id)])}</select></label>
+      <label>得分下界<input name="min_score" type="number" min="0" max="100" step="1" placeholder="最低分" value="${esc(filters.min_score)}" ${scoreDisabled}></label>
+      <label>得分上界<input name="max_score" type="number" min="0" max="100" step="1" placeholder="最高分" value="${esc(filters.max_score)}" ${scoreDisabled}></label>
+      </div><button class="btn" type="submit">筛选</button></form></section><p class="small muted">共 ${r.total} 道题</p>`+
     table+pagination(r.total,state.page,r.page_size);
   void fillQuestionTopics(r.items,scope);
 }
@@ -682,7 +735,15 @@ document.addEventListener('submit',async e=>{
       button.disabled=true;const file=form.elements.file.files[0];if(!file)return;if(file.size>state.health.limits.upload_bytes)throw new Error('文件超过当前上传大小限制');const data=new FormData();data.set('file',file);const r=await api('/question-banks/preview',{method:'POST',body:data});if(!sameView(scope)||form.elements.file.files[0]!==file)return;state.preview=r.preview_id;state.importName=form.elements.name.value.trim();$('#upload-preview').innerHTML=`<div class="results-head"><strong>${r.valid_count} 道题校验通过</strong><span>${r.errors.length} 行错误</span></div>${r.errors.map(x=>`<div class="error">第 ${x.row} 题：${esc(x.error)}</div>`).join('')}<div class="preview-list">${r.items.map((q,i)=>`<div class="preview-row">${i+1}. [${types[q.question_type]}] ${esc(q.stem)}</div>`).join('')}</div>${r.preview_id?'<p class="small muted">预览有效期 15 分钟。仅展示前 20 道题。</p><button class="btn" data-action="confirm-import">确认导入 ↗</button>':'<p class="small muted">修正后重新上传。</p>'}`;
     }
     if(form.id==='tags-form'){button.disabled=true;const ids=new FormData(form).getAll('point').map(Number);await api(`/messages/${form.dataset.id}/knowledge-points`,{method:'PUT',body:JSON.stringify({knowledge_point_ids:ids})});if(!sameView(scope))return;$('#modal').close();toast('知识点已更新');if(state.view==='chat'){if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}else if(state.view==='history')await loadHistory({keepFilters:true});}
-    if(form.id==='my-question-filter'){state.myQuestionFilterCourse=state.course.id;state.myQuestionFilters=Object.fromEntries(new FormData(form));state.page=1;await renderBanks();}
+    if(form.id==='my-question-filter'){
+      const filters=Object.fromEntries(new FormData(form));
+      if(filters.min_score&&filters.max_score&&Number(filters.min_score)>Number(filters.max_score)){
+        form.elements.min_score.focus();
+        throw new Error('得分下界不能高于上界');
+      }
+      state.myQuestionFilterCourse=state.course.id;state.myQuestionFilters=filters;
+      state.page=1;await renderBanks();
+    }
     if(form.id==='attempt-form'){
       button.disabled=true;
       const fd=new FormData(form);
@@ -701,12 +762,10 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b||b.disabled)return;const a=b.dataset.action,scope=viewScope();
-  if(state.busy && !['close-modal','copy-message','copy-code','toggle-menu','close-menu','ai-info','ai-check','view-diagram','download-diagram-png','retry-diagram'].includes(a)){toast('请等待当前回答完成');return;}
+  if(state.busy && !['close-modal','copy-message','copy-code','ai-info','ai-check','view-diagram','download-diagram-png','retry-diagram'].includes(a)){toast('请等待当前回答完成');return;}
   try{
     if(a==='auth-mode')switchAuthMode(b.dataset.mode);
     if(a==='toggle-auth-password')toggleAuthPassword(b);
-    if(a==='toggle-menu')document.body.classList.toggle('menu-open');
-    if(a==='close-menu')document.body.classList.remove('menu-open');
     if(a==='copy-message'){const m=state.messages.find(m=>String(m.id)===b.dataset.id);if(m){await copyText(m.content);toast('回答已复制');}}
     if(a==='copy-code'){await copyText(decodeURIComponent(b.dataset.copy));toast('代码已复制');}
     if(a==='view-diagram')await openChenDiagram(b.dataset.id);
@@ -720,9 +779,9 @@ document.addEventListener('click',async e=>{
     if(a==='ai-info')await openAiInfo();
     if(a==='ai-check')await checkAiConnection();
     if(a==='ai-models')await loadAiModels();
-    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}document.body.classList.remove('menu-open');await navigate(b.dataset.view);}
+    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}await navigate(b.dataset.view);}
     if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
-    if(a==='logout'){stopStudyPolling();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;document.body.classList.remove('menu-open');renderLogin();}
+    if(a==='logout'){stopStudyPolling();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;renderLogin();}
     if(a==='new-chat'){saveChatDraft();state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;state.pendingAttachments=[];renderChat();}
     if(a==='practice-tab'){const tab=b.dataset.tab;if(state.practiceTab===tab)return;state.practiceTab=tab;await navigate(tab);}
     if(a==='remove-attachment'){b.disabled=true;await removeAttachment(b.dataset.id);if(state.view==='chat')renderChat();}
@@ -759,6 +818,22 @@ document.addEventListener('click',async e=>{
     if(a==='open-bank')await openBank(Number(b.dataset.id));
     if(a==='back-bank'){if(state.bank)await openBank(state.bank.id);else await navigate('banks');}
     if(a==='back-question-library')await navigate('banks');
+    if(a==='delete-question'){
+      const stem=b.closest('tr').querySelector('.bank-table-stem').textContent;
+      modal('删除这道题？',`<p>${esc(stem)}</p><p>这道题及其作答记录将一并删除，无法恢复。</p>
+        <div class="row"><button class="btn secondary" data-action="close-modal">取消</button>
+        <button class="btn danger" data-action="confirm-delete-question" data-source="${b.dataset.source}" data-id="${b.dataset.id}">确认删除</button></div>`);
+    }
+    if(a==='confirm-delete-question'){
+      b.disabled=true;
+      try{
+        await api(`/my-questions/${b.dataset.source}/${b.dataset.id}`,{method:'DELETE'});
+        if(!sameView(scope))return;
+        if(b.isConnected)$('#modal').close();
+        await renderBanks();
+        if(sameView(scope))toast('题目已删除');
+      }finally{b.disabled=false;}
+    }
     if(a==='uploaded-banks'){beginView('uploaded-banks');state.page=1;await renderUploadedBanks();}
     if(a==='bank-question'){
       state.bank=null;
@@ -786,6 +861,12 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('change',e=>{
   const control=e.target;
+  if(control.form?.id==='my-question-filter'&&control.name==='status'){
+    for(const field of [control.form.elements.min_score,control.form.elements.max_score]){
+      field.disabled=control.value!=='answered';
+      if(field.disabled)field.value='';
+    }
+  }
   if(control.name==='knowledge_point_ids'&&control.form?.id==='history-form'){
     const chapter=control.closest('details');
     const total=chapter.querySelectorAll('input[name="knowledge_point_ids"]').length;

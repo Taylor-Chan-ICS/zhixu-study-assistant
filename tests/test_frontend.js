@@ -51,7 +51,7 @@ test('late assessment and answer submission cannot replace another page',async()
   const h=harness(),p=h.run('openAssessment(1)');h.run("beginView('materials')");h.node('#workspace').innerHTML='资料页';
   h.requests[0].resolve(assessment('旧考察'));await p;assert.equal(h.node('#workspace').innerHTML,'资料页');
   const submit=harness();
-  submit.run("beginView('assessment');state.assessment={task:{id:1}};state.quizIndex=0;FormData=class{get(){return 'A';}};");
+  submit.run("beginView('assessment');state.assessment={task:{id:1}};state.quizIndex=0;FormData=class{getAll(){return ['A'];}};");
   const form={id:'assessment-answer',dataset:{id:2},querySelector(){return {disabled:false};}};
   const saving=submit.dispatch('submit',{target:form,preventDefault(){}});
   assert.equal(submit.requests.length,1);
@@ -83,6 +83,20 @@ test('other courses show their own subject and knowledge without database prompt
   const html=h.run('courseWelcome()');
   assert.match(html,/数据结构/);assert.match(html,/了解二叉树/);
   assert.doesNotMatch(html,/第三范式|BCNF|JOIN|数据库系统概论/);
+});
+test('course management options keep the current course and respect an in-flight answer',async()=>{
+  const h=harness();
+  h.run("state.course={id:7};courseModal=rename=>state.management=rename?'rename':'new';switchCourse=()=>{throw new Error('unexpected switch');}");
+  for(const value of ['new','rename']){
+    const target={id:'course-select',value};
+    await h.dispatch('change',{target});
+    assert.equal(target.value,7);
+    assert.equal(h.run('state.management'),value);
+  }
+  h.run("state.management=null;state.busy=true");
+  await h.dispatch('change',{target:{id:'course-select',value:'new'}});
+  assert.equal(h.run('state.management'),null);
+  assert.match(h.node('#toast').textContent,/等待/);
 });
 test('switching to the database course installs teaching text before opening study records',async()=>{
   const h=harness();
