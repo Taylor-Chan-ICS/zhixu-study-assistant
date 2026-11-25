@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
+from sqlalchemy import LargeBinary
+from sqlalchemy.orm import deferred
 from sqlalchemy.dialects.postgresql import JSONB
 from .db import Base
 
@@ -94,6 +96,8 @@ class QuestionBank(Base):
 
 class Question(Base):
     __tablename__ = 'questions'
+    practice_draft = Column(JSONB(none_as_null=True))
+    draft_file = deferred(Column(LargeBinary))
     id = Column(Integer, primary_key=True)
     bank_id = Column(Integer, ForeignKey('question_banks.id', ondelete='CASCADE'), nullable=False)
     question_type = Column(String(24), nullable=False)
@@ -174,6 +178,8 @@ class KnowledgeEvidence(Base):
 
 class AssessmentQuestion(Base):
     __tablename__ = 'assessment_questions'
+    practice_draft = Column(JSONB(none_as_null=True))
+    draft_file = deferred(Column(LargeBinary))
     id = Column(Integer, primary_key=True)
     task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='RESTRICT'), nullable=False, index=True)
     position = Column(Integer, nullable=False)

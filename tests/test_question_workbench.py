@@ -209,3 +209,60 @@ def test_question_topics_use_course_catalog_and_filter_both_sources(client, db, 
     assert classified.status_code == 200, classified.text
     assert classified.json()['knowledge_points'] == [name]
     assert any(q['source'] == 'upload' and q['id'] == imported for q in reply()['items'])
+    other = db.scalar(select(KnowledgePoint.id).where(KnowledgePoint.course_id == cid, KnowledgePoint.id != point_id))
+    matches = client.get(API+'/my-questions',params=[('knowledge_point_id',str(point_id)),('knowledge_point_id',str(other))])
+    assert matches.status_code == 200
+    assert {('upload', imported), ('system', qid)} <= {(q['source'],q['id']) for q in matches.json()['items']}
+
+
+
+def test_draft_lifecycle_for_both_sources(client, db, monkeypatch):
+    from app.models import AssessmentQuestion, StudyTask
+    cid = client.get(API + '/courses').json()[0]['id']
+    task = StudyTask(course_id=cid, kind='quiz', request_id=uuid.uuid4().hex, parameters={},
+                     result={}, progress=100, status='success', mode='openai')
+    db.add(task)
+    db.flush()
+    system_q = AssessmentQuestion(task_id=task.id, position=1, question_type='short_answer',
+        stem='系统测试题', answer='答案', explanation='依据', knowledge_points=[], sources=[])
+    db.add(system_q)
+    db.commit()
+    upload = [{'question_type':'short_answer','stem':'上传测试题','answer':'答案'}]
+    preview = client.post(API+'/question-banks/preview', files={'file':('draft.json',json.dumps(upload))}).json()
+    bank = client.post(API+'/question-banks/confirm',json={'preview_id':preview['preview_id'],'name':'暂存测试'}).json()
+    upload_id = client.get(API+'/questions',params={'bank_id':bank['id']}).json()['items'][0]['id']
+    calls = []
+    def model(*args):
+        calls.append(1)
+        return {'content':'{"score":83,"feedback":"已批改"}'}
+    monkeypatch.setattr(config,'MODE','openai')
+    monkeypatch.setattr(ai,'completion',model)
+    for source, qid, attempt_path in [('upload', upload_id, 'questions'), ('system', system_q.id, 'assessment-questions')]:
+        url=f'{API}/my-questions/{source}/{qid}/draft'
+        def listed(status):
+            return {r['id']:r['score'] for r in client.get(API+'/my-questions',params={
+                'course_id':cid,'source':source,'status':status}).json()['items']}
+        before=len(calls)
+        saved=client.put(url,data={'answer':'写到一半'},files={'attachment':('notes.txt',b'first draft')})
+        assert saved.status_code==200, saved.text
+        draft=saved.json();assert draft['filename']=='notes.txt'
+        assert qid in listed('draft') and qid not in listed('answered') and len(calls)==before
+        response=client.get(f'{API}/questions/{qid}') if source=='upload' else client.get(f'{API}/assessments/{task.id}/questions')
+        item=response.json() if source=='upload' else response.json()['items'][0]
+        assert item['draft']==draft
+        assert client.get(url+'/file',params={'revision':draft['revision']}).content==b'first draft'
+        assert client.put(url,data={'answer':'旧页面写入'}).status_code==409
+        changed=client.put(url,data={'answer':'第二版','keep_attachment':'true','revision':draft['revision']}).json()
+        assert changed['filename']=='notes.txt' and changed['revision']!=draft['revision']
+        client.post(API+'/auth/login',json={'login_name':'demo_b','password':'StudyDemo123!'})
+        assert client.put(url,data={'answer':'其他人'}).status_code==404
+        assert client.get(url+'/file',params={'revision':changed['revision']}).status_code==404
+        client.post(API+'/auth/login',json={'login_name':'demo_a','password':'StudyDemo123!'})
+        attempt={'request_id':uuid.uuid4().hex,'submitted_answer':'我的提交'}
+        graded=client.post(f'{API}/{attempt_path}/{qid}/attempts',json=attempt)
+        assert graded.status_code==201,graded.text
+        assert qid not in listed('draft') and listed('answered')[qid]==83 and len(calls)==before+1
+        saved=client.put(url,data={'answer':'重新作答'})
+        assert saved.status_code==200 and listed('draft')[qid]==83
+        assert client.post(f'{API}/{attempt_path}/{qid}/attempts',json=attempt).status_code==201
+        assert listed('draft')[qid]==83 and len(calls)==before+1

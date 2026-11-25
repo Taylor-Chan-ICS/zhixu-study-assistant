@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session as DBSession
 from . import config, ai, imports, study, material_attachments, chen, question_topics, grading
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
+from .drafts import clear_submitted_draft, router as draft_router
 from .db import get_db
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
                      MessageReference, Question, QuestionBank, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, ChatAttachment, now)
@@ -41,6 +42,7 @@ async def lifespan(app):
 
 app = FastAPI(title='知序 · 个人学习助手', version='0.2.0', description='自建课程、课件知识整理、学习记忆与历史考察。', lifespan=lifespan)
 API = '/api/v1'
+app.include_router(draft_router)
 app.include_router(study_router)
 app.include_router(ai_status_router)
 
@@ -596,10 +598,10 @@ def delete_bank(bid: int, user: User = Depends(current_user), db: DBSession = De
 
 @app.get(API + '/my-questions')
 def my_questions(course_id: Optional[int] = None, question_type: Optional[str] = None,
-                 source: Optional[str] = None, status: Optional[Literal['answered', 'unanswered']] = None,
+                 source: Optional[str] = None, status: Optional[Literal['answered', 'draft', 'unanswered']] = None,
                  min_score: Optional[int] = Query(None, ge=0, le=100),
                  max_score: Optional[int] = Query(None, ge=0, le=100),
-                 knowledge_point_id: Optional[int] = Query(None, gt=0),
+                 knowledge_point_id: List[int] = Query(default=[]),
                  page: int = Query(1, ge=1), user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     cid = own_course(db, user, course_id).id
     if (min_score is not None or max_score is not None) and status != 'answered':
@@ -609,16 +611,16 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
     catalog = question_topics.catalog(db, cid)
     lookup = question_topics.aliases(catalog)
     uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type,
-                      Question.stem, literal(None).cast(StudyTask.id.type).label('task_id')).join(
+                      Question.stem, Question.practice_draft.is_not(None).label('has_draft'), literal(None).cast(StudyTask.id.type).label('task_id')).join(
         QuestionBank, QuestionBank.id == Question.bank_id).where(QuestionBank.course_id == cid, QuestionBank.user_id == user.id)
     generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'),
-                       AssessmentQuestion.question_type, AssessmentQuestion.stem, StudyTask.id.label('task_id')).join(
+                       AssessmentQuestion.question_type, AssessmentQuestion.stem, AssessmentQuestion.practice_draft.is_not(None).label('has_draft'), StudyTask.id.label('task_id')).join(
         StudyTask, StudyTask.id == AssessmentQuestion.task_id).where(StudyTask.course_id == cid, StudyTask.status == 'success')
-    if knowledge_point_id is not None:
-        valid_tags(db, cid, [knowledge_point_id])
-        matching_keys = [name for name, point in lookup.items() if point.id == knowledge_point_id]
+    if knowledge_point_id:
+        point_ids = set(valid_tags(db, cid, knowledge_point_id))
+        matching_keys = [name for name, point in lookup.items() if point.id in point_ids]
         uploaded = uploaded.where(Question.id.in_(select(QuestionKnowledgePoint.question_id)
-                                                   .where(QuestionKnowledgePoint.knowledge_point_id == knowledge_point_id)))
+                                                   .where(QuestionKnowledgePoint.knowledge_point_id.in_(point_ids))))
         generated = generated.where(or_(*(AssessmentQuestion.knowledge_points.contains([name])
                                           for name in matching_keys)))
     questions = union_all(uploaded, generated).subquery()
@@ -635,8 +637,9 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
     # Older objective attempts may have a verdict but no numeric grading payload.
     score = case((func.jsonb_typeof(stored_score) == 'number', stored_score.cast(Integer)),
                  (objective & correct.is_(True), 100), (objective & correct.is_(False), 0))
-    outcome = case((attempted.is_(None), 'unanswered'), else_='answered')
-    query = select(questions, outcome.label('status'), score.label('score')).select_from(questions).outerjoin(
+    outcome = case((questions.c.has_draft, 'draft'), (attempted.is_(None), 'unanswered'), else_='answered')
+    query = select(questions.c.source, questions.c.id, questions.c.question_type, questions.c.stem, questions.c.task_id,
+                   outcome.label('status'), score.label('score')).select_from(questions).outerjoin(
         upload_last, literal(True)).outerjoin(system_last, literal(True))
     if question_type:
         query = query.where(questions.c.question_type == question_type)
@@ -757,11 +760,20 @@ def questions(course_id: Optional[int] = None, bank_id: Optional[int] = None, qu
         q = q.where(Question.stem.contains(keyword, autoescape=True))
     if ids:
         q = q.where(Question.id.in_(select(QuestionKnowledgePoint.question_id).where(QuestionKnowledgePoint.knowledge_point_id.in_(ids))))
-    return page_result(db, q.order_by(Question.id), lambda r: question_data(db, r), page, page_size)
+    result = page_result(db, q.order_by(Question.id), lambda r: {**question_data(db, r), 'status': 'draft' if r.practice_draft else 'unanswered'}, page, page_size)
+    ids = [item['id'] for item in result['items'] if item['status'] == 'unanswered']
+    if ids:
+        answered = set(db.scalars(select(AnswerAttempt.question_id).where(AnswerAttempt.question_id.in_(ids),
+                                  AnswerAttempt.user_id == user.id).distinct()))
+        for item in result['items']:
+            if item['id'] in answered:
+                item['status'] = 'answered'
+    return result
 
 @app.get(API + '/questions/{qid}')
 def question_detail(qid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    return question_data(db, own_question(db, user, qid))
+    q = own_question(db, user, qid)
+    return {**question_data(db, q), 'draft': q.practice_draft}
 
 @app.get(API + '/questions/{qid}/reference')
 def reference(qid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
@@ -770,14 +782,14 @@ def reference(qid: int, user: User = Depends(current_user), db: DBSession = Depe
 
 @app.post(API + '/questions/{qid}/attempts', status_code=201)
 def submit_attempt(qid: int, body: Attempt, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    return save_attempt(qid, body.submitted_answer, body.request_id, user, db)
+    return save_attempt(qid, body.submitted_answer, body.request_id, user, db, draft_revision=body.draft_revision)
 
 
 @app.post(API + '/questions/{qid}/attachment-attempts', status_code=201)
 def submit_attachment_attempt(qid: int, request_id: str = Form(..., min_length=8, max_length=80),
-                              submitted_answer: str = Form('', max_length=12000), attachment: UploadFile = File(...),
+                              submitted_answer: str = Form('', max_length=12000), attachment: UploadFile = File(...), draft_revision: Optional[str] = Form(None, max_length=40),
                               user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    return save_attempt(qid, submitted_answer, request_id, user, db, grading.read_attachment(attachment))
+    return save_attempt(qid, submitted_answer, request_id, user, db, grading.read_attachment(attachment), draft_revision=draft_revision)
 
 
 def stored_answer_attempt(db, user, qid, request_id, answer, attachment):
@@ -788,7 +800,7 @@ def stored_answer_attempt(db, user, qid, request_id, answer, attachment):
     return old
 
 
-def save_attempt(qid, answer, request_id, user, db, attachment=None):
+def save_attempt(qid, answer, request_id, user, db, attachment=None, draft_revision=None):
     q = own_question(db, user, qid)
     if attachment is None and q.question_type != 'code':
         answer = answer.strip()
@@ -797,6 +809,7 @@ def save_attempt(qid, answer, request_id, user, db, attachment=None):
         return attempt_data(old)
     if attachment and q.question_type not in grading.ATTACHMENT_TYPES:
         raise HTTPException(422, '仅简答题和综合题支持作答附件')
+    submitted_revision = (q.practice_draft or {}).get('revision') if draft_revision is None else draft_revision
     answered_at = now()
     # End the read transaction before potentially waiting for the model.
     db.commit()
@@ -810,6 +823,8 @@ def save_attempt(qid, answer, request_id, user, db, attachment=None):
     a = db.scalar(statement)
     if a is None:
         a = stored_answer_attempt(db, user, qid, request_id, answer, attachment)
+    else:
+        clear_submitted_draft(db, Question, qid, submitted_revision)
     db.commit()
     return attempt_data(a)
 

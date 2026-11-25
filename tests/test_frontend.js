@@ -523,7 +523,8 @@ test('history picker folds chapters and preserves cross-chapter checkbox selecti
   assert.match(form,/<input id="history-keyword" name="keyword" type="search"/);
   assert.match(form,/<select name="sort"><option value="auto">优先最相关<\/option><option value="recent">优先最新<\/option>/);
   assert.match(form,/<select name="role"><option value="">全部问答<\/option><option value="user">仅提问<\/option><option value="assistant">仅回答<\/option>/);
-  assert.match(form,/id="history-points-hint"[^>]*>如需选多个章节的知识点，可分别勾选。<\/p>/);
+  assert.match(form,/class="topic-picker"/);
+  assert.match(form,/aria-label="搜索知识点"/);
   assert.doesNotMatch(form,/筛选维度|不选即不限|时间（|<details[^>]* open/);
   const html=h.run("historyPointChapters(state.points,new Set(['1','2']),new Set(['SQL']))");
   assert.equal((html.match(/type="checkbox" name="knowledge_point_ids" value="\d+" checked>/g)||[]).length,2);

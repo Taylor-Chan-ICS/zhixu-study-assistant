@@ -191,6 +191,8 @@ ALTER SEQUENCE public.assessment_attempts_id_seq OWNED BY public.assessment_atte
 --
 
 CREATE TABLE public.assessment_questions (
+    practice_draft jsonb,
+    draft_file bytea,
     id integer NOT NULL,
     task_id integer NOT NULL,
     "position" integer NOT NULL,
@@ -551,6 +553,8 @@ CREATE TABLE public.question_knowledge_points (
 --
 
 CREATE TABLE public.questions (
+    practice_draft jsonb,
+    draft_file bytea,
     id integer NOT NULL,
     bank_id integer NOT NULL,
     question_type character varying(24) NOT NULL,

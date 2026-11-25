@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.dialects.postgresql import insert
 from . import config, study, materials, material_preview, material_attachments as attachments
 from . import material_office_preview, material_table_preview, textbook
+from .drafts import clear_submitted_draft
 from .db import get_db
 from . import grading
 from .security import current_user
@@ -436,7 +437,7 @@ def assessment_questions(tid:int,user:User=Depends(current_user),db:DBSession=De
     for q in db.scalars(select(AssessmentQuestion).where(AssessmentQuestion.task_id==tid).order_by(AssessmentQuestion.position)):
         attempts=db.scalars(select(AssessmentAttempt).where(AssessmentAttempt.question_id==q.id)
                            .order_by(AssessmentAttempt.answered_at,AssessmentAttempt.id)).all()
-        row=dict(id=q.id,position=q.position,question_type=q.question_type,stem=q.stem,options=q.options,knowledge_points=q.knowledge_points,
+        row=dict(id=q.id,position=q.position,draft=q.practice_draft,question_type=q.question_type,stem=q.stem,options=q.options,knowledge_points=q.knowledge_points,
             attempts=[dict(id=a.id,submitted_answer=a.submitted_answer,is_correct=a.is_correct,grading=a.grading,answered_at=a.answered_at) for a in attempts])
         if attempts:
             row.update(answer=q.answer,explanation=q.explanation,sources=q.sources)
@@ -447,14 +448,14 @@ def assessment_questions(tid:int,user:User=Depends(current_user),db:DBSession=De
 
 @router.post('/assessment-questions/{qid}/attempts',status_code=201)
 def submit_assessment(qid:int,body:Attempt,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
-    return save_assessment(db, user, qid, body.submitted_answer, body.request_id)
+    return save_assessment(db, user, qid, body.submitted_answer, body.request_id, draft_revision=body.draft_revision)
 
 
 @router.post('/assessment-questions/{qid}/attachment-attempts', status_code=201)
 def submit_assessment_attachment(qid:int, request_id:str=Form(..., min_length=8, max_length=80),
-        submitted_answer:str=Form('', max_length=12000), attachment:UploadFile=File(...),
+        submitted_answer:str=Form('', max_length=12000), attachment:UploadFile=File(...), draft_revision: Optional[str] = Form(None, max_length=40),
         user:User=Depends(current_user), db:DBSession=Depends(get_db)):
-    return save_assessment(db, user, qid, submitted_answer, request_id, grading.read_attachment(attachment))
+    return save_assessment(db, user, qid, submitted_answer, request_id, grading.read_attachment(attachment), draft_revision=draft_revision)
 
 
 def stored_assessment_attempt(db, qid, request_id, answer, attachment):
@@ -466,7 +467,7 @@ def stored_assessment_attempt(db, qid, request_id, answer, attachment):
     return old
 
 
-def save_assessment(db, user, qid, answer, request_id, attachment=None):
+def save_assessment(db, user, qid, answer, request_id, attachment=None, draft_revision=None):
     q = db.get(AssessmentQuestion, qid)
     if not q:
         raise HTTPException(404, '题目不存在')
@@ -483,6 +484,7 @@ def save_assessment(db, user, qid, answer, request_id, attachment=None):
             raise HTTPException(422, '请选择有效选项')
         if q.question_type == 'true_false' and answer not in ('正确', '错误'):
             raise HTTPException(422, '请选择正确或错误')
+        submitted_revision = (q.practice_draft or {}).get('revision') if draft_revision is None else draft_revision
         answered_at = now()
         # Waiting for the model needs neither a transaction nor a row lock.
         db.commit()
@@ -497,6 +499,8 @@ def save_assessment(db, user, qid, answer, request_id, attachment=None):
         a = db.scalar(statement)
         if a is None:
             a = stored_assessment_attempt(db, qid, request_id, answer, attachment)
+        else:
+            clear_submitted_draft(db, AssessmentQuestion, qid, submitted_revision)
         db.commit()
     return dict(id=a.id, is_correct=a.is_correct, grading=a.grading, submitted_answer=a.submitted_answer,
                 answer=q.answer, explanation=q.explanation, sources=q.sources)
