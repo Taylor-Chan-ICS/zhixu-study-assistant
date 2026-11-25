@@ -31,6 +31,47 @@ def local_files(monkeypatch,tmp_path):
     monkeypatch.setattr(study,'FILES',tmp_path)
 
 
+def test_generated_code_uses_course_and_accepts_equivalent_query(client, db, monkeypatch):
+    cid = course(client, '数据库 SQL')
+    source = chat(db, cid, 'Student(sid) 存储学号。SQL 可使用 DISTINCT 或 GROUP BY 去除重复行。')
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    def model(messages, tools):
+        assert tools is False
+        if '静态审阅' in messages[0]['content']:
+            return {'content': json.dumps({'score':100, 'feedback':'GROUP BY 与去重要求等价。'})}
+        payload = json.loads(messages[-1]['content'])
+        assert payload['course_name'] == '数据库 SQL' and payload['question_type'] == 'code'
+        return {'content':json.dumps({'title':'SQL 去重', 'questions':[{'question_type':'code',
+            'stem':'Student(sid) 可能有重复行。查询不同的 sid，无需排序。','answer':'SELECT DISTINCT sid FROM Student;',
+            'explanation':'应保留每个不同学号一次。','knowledge_points':[], 'source_ids':[f'm{source.id}']}]})}
+    monkeypatch.setattr(ai, 'completion', model)
+    created = client.post(f'{A}/courses/{cid}/assessments', json={'request_id':key(),'count':1,'question_type':'code'})
+    tid = created.json()['id']
+    task = run(db, tid)
+    assert task.status == 'success', task.error
+    question = client.get(f'{A}/assessments/{tid}/questions').json()['items'][0]
+    assert 'answer' not in question and question['question_type'] == 'code'
+    path = f"{A}/assessment-questions/{question['id']}/attempts"
+    reply = client.post(path, json={'submitted_answer':'SELECT sid FROM Student GROUP BY sid;', 'request_id':key()}).json()
+    assert reply['grading']['score'] == 100 and reply['is_correct'] is None and reply['sources'][0]['message_id'] == source.id
+
+
+def test_generated_sql_code_and_offline_feedback(client, db):
+    cid = course(client, '数据库 SQL 练习')
+    chat(db, cid, 'SQL 查询可使用 ORDER BY 对学生编号排序。')
+    task = client.post(f'{A}/courses/{cid}/assessments', json={'request_id':key(), 'question_type':'code', 'count':1})
+    assert task.status_code == 202
+    tid = task.json()['id']
+    assert run(db, tid).status == 'success'
+    question = client.get(f'{A}/assessments/{tid}/questions').json()['items'][0]
+    assert question['question_type'] == 'code' and 'SQL' in question['stem'] and 'answer' not in question
+    path = f"{A}/assessment-questions/{question['id']}/attempts"
+    answer = ' SELECT sid\nFROM Student ORDER BY sid;\n'
+    reply = client.post(path, json={'submitted_answer':answer, 'request_id':key()}).json()
+    assert reply['submitted_answer'] == answer and '离线' in reply['grading']['feedback'] and 'score' not in reply['grading']
+    assert client.get(f'{A}/assessments/{tid}/questions').json()['items'][0]['attempts'][0]['submitted_answer'] == answer
+
+
 def upload(client,cid,content='链表由节点和指针组成。',name='课件.txt'):
     return client.post(f'{A}/courses/{cid}/materials',files={'file':(name,content.encode() if isinstance(content,str) else content)})
 

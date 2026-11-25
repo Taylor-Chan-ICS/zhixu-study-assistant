@@ -101,7 +101,7 @@ class Question(Base):
     options = Column(JSONB)
     answer = Column(Text)
     explanation = Column(Text)
-    __table_args__ = (CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer','extended_answer')"), Index('ix_question_type', 'bank_id', 'question_type'))
+    __table_args__ = (CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer','extended_answer','code')"), Index('ix_question_type', 'bank_id', 'question_type'))
 
 class QuestionKnowledgePoint(Base):
     __tablename__ = 'question_knowledge_points'
@@ -185,7 +185,7 @@ class AssessmentQuestion(Base):
     knowledge_points = Column(JSONB, nullable=False, default=list)
     sources = Column(JSONB, nullable=False, default=list)
     __table_args__ = (UniqueConstraint('task_id', 'position'),
-        CheckConstraint("question_type IN ('single_choice','true_false','short_answer','extended_answer')"),)
+        CheckConstraint("question_type IN ('single_choice','true_false','short_answer','extended_answer','code')"),)
 
 class AssessmentAttempt(Base):
     __tablename__ = 'assessment_attempts'

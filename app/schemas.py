@@ -1,7 +1,7 @@
 from datetime import datetime
 import re
-from typing import Optional, List, Literal
-from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
+from typing import Annotated, Optional, List, Literal
+from pydantic import BaseModel, Field, ConfigDict, StringConstraints, field_validator, model_validator
 from .chen import ChenDiagram
 
 class Input(BaseModel):
@@ -64,8 +64,15 @@ class ConfirmImport(Input):
     name: str = Field(min_length=1, max_length=160)
 
 class Attempt(Input):
-    submitted_answer: str = Field(min_length=1, max_length=12000)
+    submitted_answer: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=12000)]
     request_id: str = Field(min_length=8, max_length=80)
+
+    @field_validator('submitted_answer')
+    @classmethod
+    def require_answer(cls, value):
+        if not value.strip():
+            raise ValueError('作答不能为空')
+        return value
 
 class SearchArgs(Input):
     start_time: Optional[datetime] = None

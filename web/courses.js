@@ -200,7 +200,7 @@ async function renderStudyView(view){
   }else if(view==='notebook')await renderNotebook();
   else {
     state.recommendationData=null;
-    $('#workspace').innerHTML=heading('04','题库练习','')+practiceTabs('assessments')+`<div id="practice-recommendations"></div><section class="panel filter-panel"><h2 class="manual-practice-heading">自选练习</h2><form id="quiz-form"><div class="filter-grid"><label>出题依据<select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select></label><label>题型<select name="question_type"><option value="">混合题型</option><option value="single_choice">单选</option><option value="true_false">判断</option><option value="short_answer">简答</option><option value="extended_answer">大题</option></select></label><label>题量<input name="count" type="number" min="1" max="10" value="5" required></label><label>难度<select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><details data-quiz-history><summary>历史范围（可选）</summary><div class="filter-grid"><label>开始时间<input type="datetime-local" name="start"></label><label>结束时间<input type="datetime-local" name="end"></label><label>知识点<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div></details><button class="btn" type="submit">开始考察 ↗</button></form></section><div id="assessment-list"></div>`;
+    $('#workspace').innerHTML=heading('04','题库练习','')+practiceTabs('assessments')+`<div id="practice-recommendations"></div><section class="panel filter-panel"><h2 class="manual-practice-heading">自选练习</h2><form id="quiz-form"><div class="filter-grid"><label>出题依据<select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select></label><label>题型<select name="question_type"><option value="">混合题型</option><option value="single_choice">单选</option><option value="true_false">判断</option><option value="short_answer">简答</option><option value="extended_answer">大题</option><option value="code">代码题</option></select></label><label>题量<input name="count" type="number" min="1" max="10" value="5" required></label><label>难度<select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><details data-quiz-history><summary>历史范围（可选）</summary><div class="filter-grid"><label>开始时间<input type="datetime-local" name="start"></label><label>结束时间<input type="datetime-local" name="end"></label><label>知识点<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div></details><button class="btn" type="submit">开始考察 ↗</button></form></section><div id="assessment-list"></div>`;
     await Promise.all([loadAssessments(),loadRecommendations()]);
   }
 }
@@ -351,6 +351,18 @@ async function openAssessment(id,index=0,questionId=null){
   const showStatus=['pending','running','failed'].includes(t.status);
   $('#workspace').innerHTML=heading('04',esc(t.title||'考察准备中'),'','<button class="btn secondary" data-action="navigate" data-view="assessments">← 考察列表</button>')+`${showStatus||t.recommendation?`<section class="panel study-card">${showStatus?taskStatus(t):''}${recommendationSnapshotHTML(t)}</section>`:''}`;
   if(!q){if(['pending','running'].includes(t.status))pollStudy(()=>openAssessment(id));return;}
+  if(q.question_type==='code'){
+    const previous=q.attempts.at(-1);
+    $('#workspace').innerHTML+=`<p class="small muted">第 ${state.quizIndex+1} / ${r.items.length} 题 · 系统出题</p>`+
+      codeWorkspace(q,'assessment-answer',previous?.submitted_answer||'')+
+      (previous?`<section class="panel code-history"><h3>作答记录</h3>${[...q.attempts].reverse().map(codeAttempt).join('')}
+        <details class="source-chunk"><summary>参考代码与解析</summary><pre>${esc(q.answer)}</pre><p>${esc(q.explanation)}</p></details>
+        ${q.sources?.length?`<details class="source-chunk"><summary>出题依据</summary>${q.sources.map(source=>`<p>${esc(source.filename||'历史消息')} · ${esc(source.location)}</p><p>${esc(source.content)}</p>`).join('')}</details>`:''}</section>`:'')+
+      `<div class="row between code-nav"><button class="btn quiet" data-action="back-question-library">← 我的题库</button>
+        ${state.quizIndex>0?'<button class="btn secondary" data-action="quiz-prev">上一题</button>':''}
+        ${state.quizIndex<r.items.length-1?'<button class="btn secondary" data-action="quiz-next">下一题 →</button>':''}</div>`;
+    return;
+  }
   $('#workspace').innerHTML+=`<section class="panel study-card quiz-card"><button class="btn secondary" data-action="back-question-library">← 我的题库</button><p class="small muted">第 ${state.quizIndex+1} / ${r.items.length} 题 · ${types[q.question_type]} · 系统生成</p><h2>${esc(q.stem)}</h2><div>${tags(q.knowledge_points.map(name=>({name})))}</div><form id="assessment-answer" data-id="${q.id}"><div class="options">${q.options?Object.entries(q.options).map(([k,v])=>`<label class="option"><input name="answer" type="radio" value="${esc(k)}" required>${esc(k)}. ${esc(v)}</label>`).join(''):q.question_type==='true_false'?['正确','错误'].map(v=>`<label class="option"><input name="answer" type="radio" value="${v}" required>${v}</label>`).join(''):'<label>你的作答<textarea name="answer" maxlength="12000" placeholder="输入答案"></textarea></label>'+answerAttachment+''}</div><button class="btn" type="submit">提交作答，查看解析 ↗</button></form>${q.attempts.length?`<div class="answer-block"><strong>参考答案</strong>\n${esc(q.answer)}\n\n<strong>解析</strong>\n${esc(q.explanation)}</div><h3>本题作答</h3>${q.attempts.map(a=>`<div class="attempt-item"><span class="pill">${practiceStatusLabel(a,q.question_type)}</span> ${fmt(a.answered_at)}<p>${esc(a.submitted_answer)}</p>${gradingDetails(a)}</div>`).join('')}<details class="source-chunk"><summary>出题依据（${q.sources.length}）</summary>${q.sources.map(s=>`<p class="small muted">${esc(s.filename||'历史消息')} · ${esc(s.location)} · ${esc(s.id)}</p><p class="message-content">${esc(s.content)}</p>`).join('')}</details>`:''}<div class="row between">${state.quizIndex>0?'<button class="btn secondary" data-action="quiz-prev">← 上一题</button>':'<span></span>'}${state.quizIndex<r.items.length-1?'<button class="btn secondary" data-action="quiz-next">下一题 →</button>':'<span class="small muted">已到最后一题</span>'}</div></section>`;
 }
 // Forms use stable request IDs so a network retry does not create duplicate work.
@@ -374,12 +386,13 @@ document.addEventListener('submit',async e=>{
     }
     if(f.id==='assessment-answer'){
       const taskId=state.assessment.task.id,index=state.quizIndex;
-      const answer=String(new FormData(f).get('answer')||'').trim();
+      const raw=String(new FormData(f).get('answer')||'');
+      const answer=f.classList?.contains('code-console')?raw:raw.trim();
       await submitPracticeAnswer(f,`/assessment-questions/${f.dataset.id}`,answer);
       if(!sameView(scope))return;
       await openAssessment(taskId,index);
     }
-  }catch(err){toast(err.message);}finally{b.disabled=false;}
+  }catch(err){toast(err.message);}finally{b.disabled=false;if(f.classList?.contains('code-console'))b.textContent='提交 AI 批改 ↗';}
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b||b.disabled||state.busy)return;const a=b.dataset.action,scope=viewScope();

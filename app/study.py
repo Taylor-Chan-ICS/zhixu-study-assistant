@@ -47,7 +47,7 @@ summary 用一至三句话概括本批实际讲清的内容。points 按知识�
 RETIRED_MEMORY = '已停用从聊天整理知识点，请上传课件或手动添加知识点。'
 
 class GeneratedQuestion(Input):
-    question_type: Literal['single_choice', 'true_false', 'short_answer', 'extended_answer']
+    question_type: Literal['single_choice', 'true_false', 'short_answer', 'extended_answer', 'code']
     stem: str = Field(min_length=1, max_length=3000)
     options: Optional[Dict[str, str]] = None
     answer: str = Field(min_length=1, max_length=4000)
@@ -217,9 +217,17 @@ def generate_quiz(db, task, sources, batches):
     catalog = question_topics.catalog(db, task.course_id)
     topic_lookup = question_topics.aliases(catalog)
     recommendation = task.parameters.get('recommendation') if task.parameters.get('basis') == 'recommendation' else None
+    course_name = db.get(Course, task.course_id).name if task.parameters.get('question_type') == 'code' else ''
     if config.MODE == 'mock':
         questions=[GeneratedQuestion(question_type='short_answer',stem='离线流程示例：请用自己的话解释这段学习内容，并给一个例子。',
             answer=selected[0]['content'][:1500],explanation='这是原文摘录对照，未执行 AI 出题或评分。',knowledge_points=[],source_ids=[selected[0]['id']])]
+        if task.parameters.get('question_type') == 'code':
+            database = any(word in course_name.lower() for word in ('数据库', 'sql', 'database'))
+            questions = [GeneratedQuestion(question_type='code',
+                stem=('离线 SQL 示例：Student(sid, name) 中 sid 是主键。查询所有学生的 sid，按升序排列。' if database
+                      else '离线代码示例：用熟悉的语言编写函数，返回两个整数中较大的一个。'),
+                answer='SELECT sid FROM Student ORDER BY sid;' if database else 'def larger(a, b): return max(a, b)',
+                explanation='固定的编辑器练习示例，非 AI 出题，不计分。', knowledge_points=[], source_ids=[selected[0]['id']])]
         output=QuizOutput(title='离线考察流程示例',questions=questions)
     else:
         focus_instruction=('本次是依据真实作答统计推荐的专项练习。只围绕 recommendation.topic 出题，'
@@ -228,12 +236,14 @@ def generate_quiz(db, task, sources, batches):
             '优先使用单选和判断题以便客观反馈，可适当搭配简答。' if recommendation else '')
         output=json_model('你是课程考察助手。依据本次提供的学习历史或课件自主选择考点并生成新题，不能只复述用户疑问当结论。'
             '要求题意明确、答案正确、解析说明理由；历史中的错误必须指出并核验，依据不足少出题。'
-            'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/true_false/short_answer/extended_answer",'
+            'JSON结构：{"title":"考察名称","questions":[{"question_type":"single_choice/true_false/short_answer/extended_answer/code",'
             '"stem":"题干","options":{"A":"选项","B":"选项"},"answer":"单选填选项键；判断填正确或错误；简答填参考要点；大题须包含多问或完整推导，填写分步评分要点",'
             '"explanation":"解析","knowledge_points":["考点"],"source_ids":["输入来源id"]}]}。非选择题 options=null。'
+            '仅在指定 code 题型时出代码题。代码题的 answer 必须是可读的参考代码，explanation 给出评分点和边界条件。数据库课使用 SQL，题干给全表名、列、键、输出与排序要求；'
+            '其他课程依据课件指定合适语言、输入输出；不适合编程的内容不要硬编代码题。'
             'knowledge_points 优先使用 course_knowledge_points 中确实考到的既有 name，逐字照抄。普通考察没有合适的条目时返回空数组。'
             'source_ids只允许引用输入来源，若指定 question_type，所有题都使用该类型；至多生成指定题量，不编造来源，不重复出题。'+focus_instruction,
-            {'count':task.parameters.get('count',5),'difficulty':task.parameters.get('difficulty','适中'),
+            {'course_name':course_name,'count':task.parameters.get('count',5),'difficulty':task.parameters.get('difficulty','适中'),
              'basis':task.parameters.get('basis','history'),'question_type':task.parameters.get('question_type'),'sources':selected,
              'course_knowledge_points':question_topics.prompt_catalog(catalog),
              **({'recommendation':recommendation,'prior_question_stems':task.parameters.get('recommendation_prior_stems',[])[:20]} if recommendation else {})},QuizOutput)
@@ -267,7 +277,7 @@ def generate_quiz(db, task, sources, batches):
                     raise ai.AIError('生成题目没有标注本次推荐的知识主题，未保存，请重试。')
                 knowledge_points.append(recommended_title)
         db.add(AssessmentQuestion(task_id=task.id,position=i,question_type=q.question_type,stem=q.stem,options=q.options,
-            answer=q.answer,explanation=q.explanation,knowledge_points=knowledge_points,sources=[source_map[s] for s in dict.fromkeys(q.source_ids)]))
+            answer=q.answer,explanation=q.explanation,knowledge_points=knowledge_points,sources=[] if config.MODE == 'mock' and q.question_type == 'code' else [source_map[s] for s in dict.fromkeys(q.source_ids)]))
     return {'title':output.title,'question_count':len(output.questions),'requested_count':task.parameters.get('count',5),
             'selected_sources':[s['id'] for s in selected],'available_source_count':len(sources),
             'notice':'离线示例，未调用 AI' if config.MODE=='mock' else '生成题仅覆盖所列来源；AI 题目与参考答案请结合教材核实。',

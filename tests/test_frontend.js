@@ -13,6 +13,39 @@ function harness(){
   vm.runInContext(`const realAPI=api;api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));shell=()=>{};saveChatDraft=()=>{};heading=(n,title,subtitle,extra='')=>title+extra;Object.assign(state,{user:{id:1},course:{id:1},courses:[{id:1}],health:{limits:{}},points:[]});`,c);
   return {run:s=>vm.runInContext(s,c),requests,node:s=>document.querySelector(s),dispatch:(type,e)=>Promise.all(handlers[type].map(fn=>fn(e)))};
 }
+test('SQL editor escapes source, preserves whitespace, and both question paths render the same editor',async()=>{
+  const h=harness();h.run("state.course={id:1,name:'数据库系统概论'}");
+  const question={id:7,stem:'列出学生编号',knowledge_points:[],question_type:'code',options:null};
+  h.run('loadAttempts=async()=>{}');
+  const opened=h.run('practice(7)');h.requests[0].resolve(question);await opened;
+  assert.match(h.node('#workspace').innerHTML,/id="attempt-form".*?class="code-console"/s);
+  assert.match(h.node('#workspace').innerHTML,/answer\.sql/);
+  const generation=h.run('openAssessment(8)');
+  h.requests[1].resolve({task:{id:8,status:'success'},items:[{...question,attempts:[]}]});await generation;
+  assert.match(h.node('#workspace').innerHTML,/id="assessment-answer".*?class="code-console"/s);
+  const markup=h.run(`sqlHighlight("SELECT '<tag>' -- <img>")`);
+  assert.match(markup,/class="sql-keyword">SELECT/);assert.match(markup,/&lt;img&gt;/);
+  assert.doesNotMatch(markup,/<img>|<tag>/);
+  assert.equal(h.run("lineNumbers('a\\nb\\n')"),'1\n2\n3');
+  assert.equal(h.run("practiceStatusLabel({grading:{score:87}},'code')"),'已评分');
+  h.run("state.course.name='数据结构'");assert.doesNotMatch(h.run("codeEditor('attempt-form',{id:1})"),/answer\.sql/);
+});
+
+test('SQL colors distinguish functions, types, values and comments without changing the source',()=>{
+  const h=harness(),highlight=source=>h.run('sqlHighlight('+JSON.stringify(source)+')');
+  const query="SeLeCt COUNT (*), count, CAST(price AS NUMERIC), -1.2e+3, 'it''s SQL' FROM 成绩表 /* JOIN\n42 */";
+  const markup=highlight(query);
+  for(const [kind,value] of [['keyword','SeLeCt'],['function','COUNT'],['function','CAST'],['type','NUMERIC'],
+    ['number','1.2e+3'],['string','&#39;it&#39;&#39;s SQL&#39;'],['comment','/* JOIN\n42 */']]){
+    assert.ok(markup.includes('<span class="sql-'+kind+'">'+value+'</span>'),value);
+  }
+  assert.ok(markup.includes('(*), count, '));
+  assert.equal(markup.replace(/<\/?span[^>]*>/g,'').replaceAll('&#39;',"'"),query+'\n');
+  assert.equal(highlight('"select" select_id 中文select -- SUM(8)'), '&quot;select&quot; select_id 中文select <span class="sql-comment">-- SUM(8)</span>\n');
+  assert.equal(highlight("'unfinished SELECT"),'<span class="sql-string">&#39;unfinished SELECT</span>\n');
+  assert.equal(highlight('/* <tag>\nFROM'),'<span class="sql-comment">/* &lt;tag&gt;\nFROM</span>\n');
+});
+
 const assessment=title=>({task:{id:1,title,status:'success',mode:'mock'},items:[]});
 test('late assessment and answer submission cannot replace another page',async()=>{
   const h=harness(),p=h.run('openAssessment(1)');h.run("beginView('materials')");h.node('#workspace').innerHTML='资料页';

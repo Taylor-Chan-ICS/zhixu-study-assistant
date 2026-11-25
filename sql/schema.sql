@@ -201,7 +201,7 @@ CREATE TABLE public.assessment_questions (
     explanation text NOT NULL,
     knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
-    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'true_false', 'short_answer', 'extended_answer'))
+    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
 );
 
 
@@ -562,11 +562,11 @@ CREATE TABLE public.questions (
         (question_type IN ('single_choice', 'multiple_choice')
             AND options IS NOT NULL AND jsonb_typeof(options) = 'object')
         OR
-        (question_type IN ('true_false', 'short_answer', 'extended_answer')
+        (question_type IN ('true_false', 'short_answer', 'extended_answer', 'code')
             AND (options IS NULL OR options = 'null'::jsonb))
     ),
     CONSTRAINT ck_stem_nonempty CHECK ((length(TRIM(BOTH FROM stem)) > 0)),
-    CONSTRAINT ck_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer'))
+    CONSTRAINT ck_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
 );
 
 

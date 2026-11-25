@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = v => v ? new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)) : '';
-const types = {single_choice:'单项选择',multiple_choice:'多项选择',true_false:'判断题',short_answer:'简答题',extended_answer:'大题'};
+const types = {single_choice:'单项选择',multiple_choice:'多项选择',true_false:'判断题',short_answer:'简答题',extended_answer:'大题',code:'代码题'};
 const answerStyles={basic:{label:'基础讲解',description:'解释概念和条件，必要时举例。'},concise:{label:'简洁回答',description:'直接给出结论和关键说明。'},detailed:{label:'详细讲解',description:'展开定义、推导步骤和常见易错点。'},guided:{label:'逐步引导',description:'通过提示分步解题。'},review:{label:'考前复习',description:'整理核心结论、易混点和复习提纲。'}};
 function answerStyleInfo(value=state.user?.answer_style){return answerStyles[value]||answerStyles.basic;}
 function answerStyleOptions(){return Object.entries(answerStyles).map(([value,style])=>`<option value="${value}" ${state.user?.answer_style===value?'selected':''}>${style.label}</option>`).join('');}
@@ -483,9 +483,92 @@ async function loadHistory({keepFilters=false}={}){
     <div class="results-head"><span>检索结果 <strong>${r.total}</strong></span><span class="muted">${sortLabel} · 北京时间</span></div>
     ${items}${pagination(r.total,state.page,r.page_size||20)}`;
 }
+function isSqlCourse(){
+  return /数据库|\bsql\b|database/i.test(state.course?.name||'');
+}
+const sqlKeywords=new Set(('select distinct from where join left right inner outer full cross natural on using as and or not exists in is null true false '+
+  'group by having order asc desc nulls first last limit offset fetch next rows only union all intersect except with recursive case when then else end '+
+  'over partition range unbounded preceding following current row between like ilike escape any some insert into values update set delete returning '+
+  'create alter drop truncate table view index unique primary foreign key references constraint check default cascade add column if '+
+  'begin commit rollback transaction grant revoke to explain analyze window filter').split(' '));
+const sqlTypes=new Set('int integer smallint bigint serial bigserial decimal numeric real float double precision money char character varchar varying text boolean bool date time timestamp interval json jsonb uuid bytea'.split(' '));
+const sqlFunctions=new Set(('count avg sum min max round abs floor ceil coalesce nullif cast extract lower upper length substring trim concat replace '+
+  'now date_trunc row_number rank dense_rank lag lead first_value last_value string_agg array_agg greatest least').split(' '));
+const sqlTokens=/--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|[^'])*(?:'|$)|"(?:""|[^"])*(?:"|$)|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{M}\p{N}_$]*/gu;
+function sqlHighlight(source){
+  let markup='',start=0;
+  for(const match of source.matchAll(sqlTokens)){
+    const value=match[0],word=value.toLowerCase();
+    let kind;
+    if(value.startsWith('--')||value.startsWith('/*'))kind='comment';
+    else if(value.startsWith("'"))kind='string';
+    else if(/^[.\d]/.test(value))kind='number';
+    else if(sqlTypes.has(word))kind='type';
+    else if(sqlKeywords.has(word))kind='keyword';
+    else if(sqlFunctions.has(word)&&/^\s*\(/.test(source.slice(match.index+value.length)))kind='function';
+    if(!kind)continue;
+    markup+=esc(source.slice(start,match.index))+'<span class="sql-'+kind+'">'+esc(value)+'</span>';
+    start=match.index+value.length;
+  }
+  return markup+esc(source.slice(start))+'\n';
+}
+function codeEditor(formId,question,initial=''){
+  const sql=isSqlCourse(),lang=sql?'SQL':'代码';
+  return `<form id="${formId}" data-id="${question.id}" class="code-console">
+    <div class="code-tab"><span aria-hidden="true">〈/〉</span><strong>${sql?'answer.sql':'我的代码'}</strong><small>${sql?'SQL':'CODE'}</small></div>
+    <div class="code-buffer${sql?' is-sql':''}"><div class="code-gutter" aria-hidden="true">${lineNumbers(initial)}</div>
+      ${sql?'<pre class="sql-ink" aria-hidden="true">'+sqlHighlight(initial)+'</pre>':''}
+      <textarea name="answer" aria-label="${lang} 代码编辑器" aria-describedby="code-review-note" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" maxlength="12000" required placeholder="${sql?'-- 在这里编写 SQL 查询':'在这里编写你的代码'}">${esc(initial)}</textarea></div>
+    <div class="code-submit"><small id="code-review-note">AI 静态审阅 · 不运行代码</small><button class="btn" type="submit">提交 AI 批改 ↗</button></div>
+  </form>`;
+}
+function lineNumbers(code){
+  return Array.from({length:code.split('\n').length},(_,index)=>index+1).join('\n');
+}
+function syncCodeGutter(input){
+  const gutter=input.parentElement.querySelector('.code-gutter');
+  const ink=input.parentElement.querySelector('.sql-ink');
+  if(ink){ink.innerHTML=sqlHighlight(input.value);ink.scrollTop=input.scrollTop;ink.scrollLeft=input.scrollLeft;}
+  gutter.textContent=lineNumbers(input.value);
+  gutter.scrollTop=input.scrollTop;
+}
+document.addEventListener('input',event=>{
+  if(event.target.matches?.('.code-buffer textarea'))syncCodeGutter(event.target);
+});
+document.addEventListener('scroll',event=>{
+  const input=event.target;
+  if(!input.matches?.('.code-buffer textarea'))return;
+  input.parentElement.querySelector('.code-gutter').scrollTop=input.scrollTop;
+  const ink=input.parentElement.querySelector('.sql-ink');
+  if(ink){ink.scrollTop=input.scrollTop;ink.scrollLeft=input.scrollLeft;}
+},true);
+document.addEventListener('keydown',event=>{
+  const input=event.target;
+  if(!input.matches?.('.code-buffer textarea')||event.isComposing)return;
+  if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){
+    event.preventDefault();
+    if(!input.form.querySelector('[type=submit]').disabled)input.form.requestSubmit();
+  }else if(event.key==='Enter'&&!event.shiftKey&&!event.altKey){
+    const indent=(input.value.slice(0,input.selectionStart).split('\n').pop().match(/^[ \t]+/)||[])[0];
+    if(indent&&input.value.length-input.selectionEnd+input.selectionStart+indent.length+1<=input.maxLength){
+      event.preventDefault();input.setRangeText('\n'+indent,input.selectionStart,input.selectionEnd,'end');syncCodeGutter(input);
+    }
+  }
+});
+function codeWorkspace(question,formId,initial=''){
+  const points=(question.knowledge_points||[]).map(point=>typeof point==='string'?{name:point}:point);
+  return `<div class="code-workspace"><section class="panel code-brief">
+    <span class="pill">代码题</span><h2>题目要求</h2><p>${esc(question.stem)}</p><div>${tags(points)}</div>
+    ${formId==='attempt-form'?'<button class="btn quiet" type="button" data-action="show-reference">展开参考答案</button><div id="reference-answer"></div>':''}
+    </section>${codeEditor(formId,question,initial)}</div>`;
+}
+function codeAttempt(attempt){
+  return `<article class="attempt-item code-feedback"><div class="row between"><strong>${Number.isInteger(attempt.grading?.score)?'AI 批改反馈':'未评分'}</strong><time>${fmt(attempt.answered_at)}</time></div>
+    ${gradingDetails(attempt)}<details><summary>查看提交的代码</summary><pre><code>${esc(attempt.submitted_answer)}</code></pre></details></article>`;
+}
 const answerAttachment = '<label>作答附件（可选，最多 5 MB）<input type="file" name="attachment" accept=".png,.jpg,.jpeg,.txt,.md,.pdf,.docx,.pptx"></label>';
 function practiceStatusLabel(attempt,questionType){
-  if(['short_answer','extended_answer'].includes(questionType)&&Number.isInteger(attempt.grading?.score))return '已评分';
+  if(['short_answer','extended_answer','code'].includes(questionType)&&Number.isInteger(attempt.grading?.score))return '已评分';
   return attempt.is_correct==null?'未评分':attempt.is_correct?'正确':'错误';
 }
 function gradingDetails(attempt){
@@ -495,6 +578,7 @@ function gradingDetails(attempt){
 }
 async function submitPracticeAnswer(form,path,answer){
   const file=form.elements?.attachment?.files[0];
+  if(!answer.trim()&&form.classList?.contains('code-console'))throw new Error('请先输入代码');
   if(!answer&&!file)throw new Error('请填写答案或添加附件');
   if(file?.size>5*1024*1024)throw new Error('附件不能超过 5 MB');
   if(!form.dataset.requestId||form.dataset.answer!==answer||form.answerAttachment!==file){
@@ -502,6 +586,7 @@ async function submitPracticeAnswer(form,path,answer){
     form.dataset.answer=answer;
     form.answerAttachment=file;
   }
+  if(form.classList?.contains('code-console'))form.querySelector('[type=submit]').textContent='正在批改…';
   const request_id=form.dataset.requestId;
   if(!file)return post(path+'/attempts',{submitted_answer:answer,request_id});
   const data=new FormData();
@@ -559,9 +644,14 @@ async function renderBanks(){
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
 async function openBank(id){beginView('questions');const scope=viewRequest('bank');const bank=await api('/question-banks/'+id);if(!currentRequest(scope))return;state.bank=bank;state.page=1;shell();$('#workspace').innerHTML=heading('03',esc(state.bank.name),'','<button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>')+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
 async function loadQuestions(){const scope=viewRequest('questions');const p=filterParams($('#question-filter'));p.set('bank_id',state.bank.id);p.set('page',state.page);const r=await api('/questions?'+p);if(!currentRequest(scope))return;$('#question-results').innerHTML=`<div class="results-head"><span>找到 ${r.total} 道题</span></div><div class="question-list">${r.items.map(q=>`<article class="panel question-card"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">#${q.id}</span></div><h3>${esc(q.stem)}</h3><div class="row wrap">${tags(q.knowledge_points)}<div class="spacer"></div><button class="btn secondary" data-action="practice" data-id="${q.id}">开始作答 ↗</button></div></article>`).join('')||'<div class="empty">未找到题目，请调整条件。</div>'}</div>${pagination(r.total,state.page,12)}`;}
-async function practice(id){beginView('practice');const scope=viewRequest('practice');const question=await api('/questions/'+id);if(!currentRequest(scope))return;state.question=question;state.page=1;state.attemptKey=null;state.referenceOpen=false;shell();const q=state.question;$('#workspace').innerHTML=heading('03','题目练习','','<button class="btn secondary" data-action="back-bank">← 返回题目</button>')+`<div class="practice-grid"><section class="panel practice-panel"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">题目 #${q.id}</span></div><h2>${esc(q.stem)}</h2><div class="row wrap">${tags(q.knowledge_points)}</div><form id="attempt-form"><div class="options">${q.options?Object.entries(q.options).map(([k,v])=>`<label class="option"><input type="${q.question_type==='multiple_choice'?'checkbox':'radio'}" name="choice" value="${esc(k)}"> <span>${esc(k)}. ${esc(v)}</span></label>`).join(''):q.question_type==='true_false'?['正确','错误'].map(v=>`<label class="option"><input type="radio" name="choice" value="${v}">${v}</label>`).join(''):''}</div>${['short_answer','extended_answer'].includes(q.question_type)?'<label>你的作答<textarea name="answer" maxlength="12000" placeholder="输入答案"></textarea></label>'+answerAttachment:''}<div class="row wrap"><button class="btn" type="submit">提交批改 ↗</button><button class="btn secondary" type="button" data-action="show-reference">展开参考答案</button></div></form><div id="reference-answer"></div></section><section class="panel practice-panel"><h3>作答记录</h3><div id="attempts-list"></div></section></div>`;await loadAttempts();}
-async function loadAttempts(){const scope=viewRequest('attempts');const r=await api(`/questions/${state.question.id}/attempts?page=${state.page}`);if(!currentRequest(scope))return;$('#attempts-list').innerHTML=r.items.map(a=>`<article class="attempt-item"><div class="row between"><time>${fmt(a.answered_at)}</time><span class="status-neutral">${practiceStatusLabel(a,state.question.question_type)}</span></div><p>${esc(a.submitted_answer)}</p>${gradingDetails(a)}</article>`).join('')||'<div class="empty">还没有作答记录。</div>';$('#attempts-list').innerHTML+=pagination(r.total,state.page,20);}
-function uploadModal(){state.preview=null;modal('导入个人题库',`<form id="upload-form"><label>题库名称<input name="name" value="${esc(state.course.name)}题库" maxlength="160" required></label><label>选择 CSV / JSON 文件<input name="file" type="file" accept=".csv,.json" required></label><div class="row wrap"><a href="/samples/question_bank_template.csv" download>下载 CSV 模板 ↓</a><a href="/samples/question_bank_sample.json" download>下载 JSON 示例 ↓</a><a href="/samples/question_bank_invalid.json" download>错误示例 ↓</a></div><p class="small muted">CSV 知识点用 | 分隔，JSON 使用数组。</p><button class="btn" type="submit">检查并预览 ↗</button></form><div id="upload-preview"></div>`);}
+async function practice(id){beginView('practice');const scope=viewRequest('practice');const question=await api('/questions/'+id);if(!currentRequest(scope))return;state.question=question;state.page=1;state.attemptKey=null;state.referenceOpen=false;shell();const q=state.question;
+  if(q.question_type==='code'){
+    $('#workspace').innerHTML=heading('03','代码练习','','<button class="btn secondary" data-action="back-bank">← 返回题目</button>')+codeWorkspace(q,'attempt-form')+'<section class="panel code-history"><h3>作答记录</h3><div id="attempts-list"></div></section>';
+    await loadAttempts();return;
+  }
+  $('#workspace').innerHTML=heading('03','题目练习','','<button class="btn secondary" data-action="back-bank">← 返回题目</button>')+`<div class="practice-grid"><section class="panel practice-panel"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">题目 #${q.id}</span></div><h2>${esc(q.stem)}</h2><div class="row wrap">${tags(q.knowledge_points)}</div><form id="attempt-form"><div class="options">${q.options?Object.entries(q.options).map(([k,v])=>`<label class="option"><input type="${q.question_type==='multiple_choice'?'checkbox':'radio'}" name="choice" value="${esc(k)}"> <span>${esc(k)}. ${esc(v)}</span></label>`).join(''):q.question_type==='true_false'?['正确','错误'].map(v=>`<label class="option"><input type="radio" name="choice" value="${v}">${v}</label>`).join(''):''}</div>${['short_answer','extended_answer'].includes(q.question_type)?'<label>你的作答<textarea name="answer" maxlength="12000" placeholder="输入答案"></textarea></label>'+answerAttachment:''}<div class="row wrap"><button class="btn" type="submit">提交批改 ↗</button><button class="btn secondary" type="button" data-action="show-reference">展开参考答案</button></div></form><div id="reference-answer"></div></section><section class="panel practice-panel"><h3>作答记录</h3><div id="attempts-list"></div></section></div>`;await loadAttempts();}
+async function loadAttempts(){const scope=viewRequest('attempts');const r=await api(`/questions/${state.question.id}/attempts?page=${state.page}`);if(!currentRequest(scope))return;$('#attempts-list').innerHTML=r.items.map(a=>state.question.question_type==='code'?codeAttempt(a):`<article class="attempt-item"><div class="row between"><time>${fmt(a.answered_at)}</time><span class="status-neutral">${practiceStatusLabel(a,state.question.question_type)}</span></div><p>${esc(a.submitted_answer)}</p>${gradingDetails(a)}</article>`).join('')||'<div class="empty">还没有作答记录。</div>';$('#attempts-list').innerHTML+=pagination(r.total,state.page,20);}
+function uploadModal(){state.preview=null;modal('导入个人题库',`<form id="upload-form"><label>题库名称<input name="name" value="${esc(state.course.name)}题库" maxlength="160" required></label><label>选择 CSV / JSON 文件<input name="file" type="file" accept=".csv,.json" required></label><div class="row wrap"><a href="/samples/question_bank_template.csv" download>下载 CSV 模板 ↓</a><a href="/samples/question_bank_sample.json" download>下载 JSON 示例 ↓</a><a href="/samples/question_bank_invalid.json" download>错误示例 ↓</a><a href="/samples/sql_code_sample.json" download>SQL 代码题示例 ↓</a></div><div class="row wrap">${isSqlCourse()?'<button class="btn secondary" type="button" data-action="use-sql-sample">使用 SQL 示例题</button>':''}</div><p class="small muted">CSV 知识点用 | 分隔，JSON 使用数组。</p><button class="btn" type="submit">检查并预览 ↗</button></form><div id="upload-preview"></div>`);}
 async function refreshConversations(){let p=1,all=[],r;do{r=await api(`/conversations?page=${p++}&page_size=100`);all.push(...r.items);}while(all.length<r.total);state.conversations=all;}
 async function send(text){
   if(state.busy)return;
@@ -596,7 +686,7 @@ document.addEventListener('submit',async e=>{
     if(form.id==='attempt-form'){
       button.disabled=true;
       const fd=new FormData(form);
-      const answer=['short_answer','extended_answer'].includes(state.question.question_type)?String(fd.get('answer')||'').trim():fd.getAll('choice').join(',');
+      const answer=state.question.question_type==='code'?String(fd.get('answer')||''):['short_answer','extended_answer'].includes(state.question.question_type)?String(fd.get('answer')||'').trim():fd.getAll('choice').join(',');
       const result=await submitPracticeAnswer(form,`/questions/${state.question.id}`,answer);
       if(!sameView(scope))return;
       delete form.dataset.requestId;
@@ -607,7 +697,7 @@ document.addEventListener('submit',async e=>{
 
     }
   }catch(err){if(form.id==='login-form')$('#login-error').innerHTML=`<div class="error">${esc(err.message)}</div>`;else toast(err.message);}
-  finally{if(button)button.disabled=false;}
+  finally{if(button){button.disabled=false;if(form.classList?.contains('code-console'))button.textContent='提交 AI 批改 ↗';}}
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b||b.disabled)return;const a=b.dataset.action,scope=viewScope();
@@ -674,6 +764,17 @@ document.addEventListener('click',async e=>{
       state.bank=null;
       if(b.dataset.source==='system')await openAssessment(Number(b.dataset.task),0,Number(b.dataset.id));
       else await practice(Number(b.dataset.id));
+    }
+    if(a==='use-sql-sample'){
+      const form=b.closest('form');b.disabled=true;
+      try{
+        const response=await fetch('/samples/sql_code_sample.json');
+        if(!response.ok)throw new Error('SQL 示例读取失败');
+        const sample=new File([await response.blob()],'sql_code_sample.json',{type:'application/json'});
+        if(!sameView(scope)||!form.isConnected||!$('#modal').open)return;
+        const selection=new DataTransfer();selection.items.add(sample);
+        form.elements.file.files=selection.files;form.elements.name.value='SQL 查询练习';form.requestSubmit();
+      }finally{b.disabled=false;}
     }
     if(a==='practice')await practice(Number(b.dataset.id));
     if(a==='delete-bank')modal('删除这个题库？','<p>删除后无法恢复。已有作答记录的题库不能删除。</p><br><button class="btn danger" data-action="confirm-delete-bank">确认删除</button>');

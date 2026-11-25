@@ -6,6 +6,40 @@ from app import ai, config
 API = '/api/v1'
 
 
+def test_code_import_review_and_replay(client, monkeypatch):
+    sample = client.get('/samples/sql_code_sample.json')
+    assert sample.status_code == 200
+    preview = client.post(API + '/question-banks/preview', files={'file': ('sql.json', sample.content)}).json()
+    assert preview['valid_count'] == 2 and not preview['errors']
+    bank = client.post(API + '/question-banks/confirm', json={'name': 'SQL 测试', 'preview_id': preview['preview_id']}).json()
+    question = client.get(API + '/questions', params={'bank_id': bank['id'], 'question_type': 'code'}).json()['items'][0]
+    path = f"{API}/questions/{question['id']}/attempts"
+    code = '  SELECT s.sid, COUNT(e.cid)\nFROM Student AS s LEFT JOIN Enrollment AS e ON s.sid=e.sid\nGROUP BY s.sid ORDER BY s.sid;\n'
+    payload = {'submitted_answer': code, 'request_id': uuid.uuid4().hex}
+    assert client.post(path, json={**payload, 'submitted_answer': ' \n'}).status_code == 422
+    calls = []
+    def review(messages, tools):
+        assert tools is False and '静态审阅' in messages[0]['content'] and '等价实现' in messages[0]['content']
+        assert json.loads(messages[1]['content'][0]['text'])['学生回答'] == code
+        calls.append(1)
+        return {'content': '{"score":95,"feedback":"连接与计数正确，可补上要求的列名。"}'}
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    monkeypatch.setattr(ai, 'completion', review)
+    result = client.post(path, json=payload)
+    assert result.status_code == 201 and result.json()['grading']['score'] == 95
+    assert result.json()['is_correct'] is None
+    assert client.post(path, json=payload).json()['id'] == result.json()['id'] and len(calls) == 1
+    assert client.get(path).json()['items'][0]['submitted_answer'] == code
+    assert any(row['id'] == question['id'] for row in client.get(API + '/my-questions', params={'question_type':'code','status':'graded'}).json()['items'])
+    def fail(*args):
+        raise ai.AIError('模型暂时不可用')
+    monkeypatch.setattr(ai, 'completion', fail)
+    failure = client.post(path, json={**payload, 'request_id': uuid.uuid4().hex}).json()
+    assert 'score' not in failure['grading'] and '未完成' in failure['grading']['feedback']
+    missing = client.post(API + '/question-banks/preview', files={'file': ('bad.json', json.dumps([{'question_type':'code','stem':'写 SQL'}]))}).json()
+    assert missing['errors'] and not missing['preview_id']
+
+
 def test_unified_library_and_attachment_grading(client, db, monkeypatch):
     questions = [{'question_type': 'extended_answer', 'stem': '比较两种关系模式',
                   'answer': '需要说明键、依赖和分解条件'}]

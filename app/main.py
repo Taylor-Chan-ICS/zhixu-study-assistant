@@ -752,10 +752,12 @@ def stored_answer_attempt(db, user, qid, request_id, answer, attachment):
 
 def save_attempt(qid, answer, request_id, user, db, attachment=None):
     q = own_question(db, user, qid)
+    if attachment is None and q.question_type != 'code':
+        answer = answer.strip()
     old = stored_answer_attempt(db, user, qid, request_id, answer, attachment)
     if old:
         return attempt_data(old)
-    if attachment and q.question_type not in grading.SUBJECTIVE_TYPES:
+    if attachment and q.question_type not in grading.ATTACHMENT_TYPES:
         raise HTTPException(422, '仅简答题和大题支持作答附件')
     answered_at = now()
     # End the read transaction before potentially waiting for the model.
@@ -788,7 +790,7 @@ app.mount('/static', StaticFiles(directory=str(config.ROOT / 'web')), name='stat
 @app.get('/samples/{filename}')
 def sample_download(filename: str):
     # Never expose history_seed/practice_seed through the public download endpoint.
-    if filename not in {'question_bank_template.csv', 'question_bank_sample.json', 'question_bank_invalid.json', 'knowledge_points.csv'}:
+    if filename not in {'question_bank_template.csv', 'question_bank_sample.json', 'question_bank_invalid.json', 'sql_code_sample.json', 'knowledge_points.csv'}:
         raise HTTPException(404, '文件不存在')
     return FileResponse(config.ROOT / 'data' / filename, filename=filename)
 

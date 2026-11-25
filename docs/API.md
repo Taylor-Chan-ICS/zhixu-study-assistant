@@ -66,12 +66,14 @@ JSON 顶层为题目数组；CSV 一行一题，必须有表头。支持 UTF-8 �
 
 | 字段 | 约定 |
 |---|---|
-| question_type | `single_choice/multiple_choice/true_false/short_answer` |
+| question_type | `single_choice/multiple_choice/true_false/short_answer/extended_answer/code` |
 | stem | 必填文本，最长 12000 字符 |
 | options | 选择题必填 JSON 对象，例如 `{"A":"原子性","B":"任意性"}`，2～10 个选项；其他题型留空 |
-| answer | 可缺失的原始参考答案文本；不自动评分，也不把答案重新解释为结构化评分规则 |
+| answer | 代码题必须提供参考代码，其余题型可留空；无参考答案时只保存作答，不评分 |
 | explanation | 可缺失的原始解析文本 |
 | knowledge_points | JSON 数组，或 CSV 用 `|` 分隔；接受当前课程的名称、别名、编号 |
+
+代码题（`code`）可导入，也可在自选练习中按课件或历史生成。数据库课程使用 SQL；输入代码沿用文本作答接口，以原始缩进和换行保存，不执行。在线 AI 根据题干和参考代码给出 0–100 分及修改建议；离线或模型失败只保存不计分。示例文件：`/samples/sql_code_sample.json`。
 
 上限 5 MB、500 道题。有错误时返回题目序号（不是 CSV 物理行号），不生成可确认预览；全部合法后可确认。默认新建，不覆盖旧题库。
 
