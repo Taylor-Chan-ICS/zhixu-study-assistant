@@ -521,7 +521,7 @@ test('history picker folds chapters and preserves cross-chapter checkbox selecti
   const form=h.run('historyFilters()');
   assert.match(form,/<label for="history-keyword">关键词（问答正文）[\s\S]*<label>开始时间[\s\S]*<label>结束时间[\s\S]*<legend>知识点/);
   assert.match(form,/<input id="history-keyword" name="keyword" type="search"/);
-  assert.match(form,/<select name="sort"><option value="auto">优先最相关<\/option><option value="recent">优先最新<\/option>/);
+  assert.doesNotMatch(form,/<select name="sort">/);
   assert.match(form,/<select name="role"><option value="">全部问答<\/option><option value="user">仅提问<\/option><option value="assistant">仅回答<\/option>/);
   assert.match(form,/id="history-points-hint"[^>]*>如需选多个章节的知识点，可分别勾选。<\/p>/);
   assert.doesNotMatch(form,/筛选维度|不选即不限|时间（|<details[^>]* open/);
@@ -543,11 +543,11 @@ test('history uses closed minute boundaries and the last week shortcut follows B
   assert.equal(other,'2026-11-09T00:00:00+08:00');
   assert.deepEqual(JSON.parse(h.run("JSON.stringify(lastWeekInputs(new Date('2026-11-08T16:00:00Z')))")),{start:'2026-11-02T00:00',end:'2026-11-08T23:59'});
 });
-test('submitted history keywords are literal text and pagination keeps the applied search',async()=>{
+test('history sorting and pagination keep the applied keyword and filters',async()=>{
   const h=harness();
   h.run("beginView('history');FormData=class{constructor(form){return form.fields;}}");
   const form=h.node('#history-form');
-  Object.assign(form,{id:'history-form',fields:[['keyword','  SQL 50%_  '],['sort','recent'],['role','assistant']],querySelector(){return null;}});
+  Object.assign(form,{id:'history-form',fields:[['keyword','  SQL 50%_  '],['role','assistant']],querySelector(){return null;}});
   const submit=h.dispatch('submit',{target:form,preventDefault(){}});
   const query=new URLSearchParams(h.requests[0].url.split('?')[1]);
   assert.equal(query.get('keyword'),'SQL 50%_');
@@ -558,9 +558,9 @@ test('submitted history keywords are literal text and pagination keeps the appli
   h.requests[0].resolve(result);
   h.requests[1].resolve([]);
   await submit;
-  assert.match(h.node('#history-results').innerHTML,/正文关键词：SQL 50%_ · [^<]+ · 仅回答/);
+  assert.match(h.node('#history-summary').textContent,/正文关键词：SQL 50%_ · [^<]+ · 仅回答/);
 
-  form.fields=[['keyword','尚未提交的关键词'],['sort','auto'],['role','user']];
+  form.fields=[['keyword','尚未提交的关键词'],['role','user']];
   const nextPage=h.dispatch('click',{target:{closest:()=>({dataset:{action:'page',page:'2'}})}});
   const nextQuery=new URLSearchParams(h.requests[2].url.split('?')[1]);
   assert.equal(nextQuery.get('keyword'),query.get('keyword'));
@@ -570,12 +570,29 @@ test('submitted history keywords are literal text and pagination keeps the appli
   h.requests[2].resolve(result);
   h.requests[3].resolve([]);
   await nextPage;
+
+  const reorder=h.dispatch('change',{target:{id:'history-sort',value:'oldest'}});
+  const oldestQuery=new URLSearchParams(h.requests[4].url.split('?')[1]);
+  assert.equal(oldestQuery.get('keyword'),query.get('keyword'));
+  assert.equal(oldestQuery.get('role'),query.get('role'));
+  assert.equal(oldestQuery.get('sort'),'oldest');
+  assert.equal(oldestQuery.get('page'),'1');
+  h.requests[4].resolve({...result,sort:'oldest'});
+  h.requests[5].resolve([]);
+  await reorder;
+
+  const nextSortedPage=h.dispatch('click',{target:{closest:()=>({dataset:{action:'page',page:'2'}})}});
+  oldestQuery.set('page','2');
+  assert.equal(h.requests[6].url,'/history?'+oldestQuery);
+  h.requests[6].resolve({...result,sort:'oldest'});
+  h.requests[7].resolve([]);
+  await nextSortedPage;
 });
 test('returning from an original message restores the course search form and result page',async()=>{
   const h=harness(),result={items:[diagramMessage()],total:44,page_size:20,filters:{keyword:'SQL & 表',role:'assistant',knowledge_point_ids:[2]}};
   h.run(`beginView('history');state.points=[{id:2,name:'数据类型',chapter:'SQL'}];
     state.historySearches.set('1:1',new URLSearchParams([
-      ['page','2'],['keyword','SQL & 表'],['role','assistant'],['sort','recent'],['end_time','2026-11-08T23:59:59.999999+08:00'],['knowledge_point_ids','2']
+      ['page','2'],['keyword','SQL & 表'],['role','assistant'],['sort','oldest'],['end_time','2026-11-08T23:59:59.999999+08:00'],['knowledge_point_ids','2']
     ]).toString());`);
   h.node('#message-42').scrollIntoView=()=>{};
   const open=h.dispatch('click',{target:{closest:()=>({dataset:{action:'open-conversation',id:'8',messageId:'42'}})}});
@@ -589,11 +606,13 @@ test('returning from an original message restores the course search form and res
   assert.equal(restored.get('keyword'),'SQL & 表');
   assert.equal(restored.get('end_time'),'2026-11-08T23:59:59.999999+08:00');
   assert.equal(restored.get('role'),'assistant');
-  assert.equal(restored.get('sort'),'recent');
+  assert.equal(restored.get('sort'),'oldest');
   assert.deepEqual(restored.getAll('knowledge_point_ids'),['2']);
   assert.match(h.node('#workspace').innerHTML,/value="SQL &amp; 表"/);
   assert.match(h.node('#workspace').innerHTML,/type="datetime-local" value="2026-11-08T23:59" data-filled/);
   assert.match(h.node('#workspace').innerHTML,/value="2" checked/);
+  assert.match(h.node('#workspace').innerHTML,/<select id="history-sort" aria-label="按时间排序">\s*<option value="recent">从近到远<\/option>\s*<option value="oldest" selected>从远到近<\/option>/);
+  assert.doesNotMatch(h.node('#workspace').innerHTML,/北京时间/);
   h.requests[1].resolve(result);
   h.requests[2].resolve([{id:2,name:'数据类型',chapter:'SQL'}]);
   await back;
@@ -603,6 +622,7 @@ test('returning from an original message restores the course search form and res
   const other=h.run("navigate('history')");
   const otherParams=new URLSearchParams(h.requests[3].url.split('?')[1]);
   assert.equal(otherParams.get('page'),'1');
+  assert.equal(otherParams.get('sort'),'recent');
   assert.equal(otherParams.get('keyword'),null);
   h.requests[3].resolve({items:[],total:0,filters:{}});
   h.requests[4].resolve([]);
@@ -623,7 +643,7 @@ test('history errors stay in the results area and retry the same submitted condi
   h.requests[2].resolve({items:[],total:0,filters:{keyword:'数据库索引'}});
   h.requests[3].resolve([]);
   await retry;
-  assert.match(h.node('#history-results').innerHTML,/正文关键词：数据库索引/);
+  assert.match(h.node('#history-summary').textContent,/正文关键词：数据库索引/);
 });
 test('the unified question library sends the active course to the server',async()=>{
   const h=harness();
@@ -662,17 +682,17 @@ test('materials-based assessments omit history-only inputs even if they contain 
   assert.equal(history.end_time,'2026-11-08T22:12:00+08:00');
   assert.deepEqual(history.knowledge_point_ids,[2,7]);
 });
-test('ranked history escapes highlighted excerpts and keeps the original answer available',async()=>{
+test('history escapes highlighted excerpts and keeps the original answer available',async()=>{
   const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams({keyword:'3NF'});");
   const messages=[diagramMessage({content:'**用于回看的完整回答**',search_excerpt:[
     {text:'… <img src=x> ',match:false},{text:'第三范式<&>',match:true},{text:' 的条件…',match:false}
   ]})];
   const loading=h.run('loadHistory()');
-  h.requests[0].resolve({items:messages,total:1,sort:'relevance',filters:{keyword:'3NF'}});
+  h.requests[0].resolve({items:messages,total:1,sort:'recent',filters:{keyword:'3NF'}});
   h.requests[1].resolve([]);
   await loading;
   const html=h.node('#history-results').innerHTML;
-  assert.match(html,/按相关性排列/);
+  assert.match(h.node('#history-count').innerHTML,/检索结果 <strong>1<\/strong>/);
   assert.match(html,/&lt;img src=x&gt; <mark>第三范式&lt;&amp;&gt;<\/mark> 的条件…/);
   assert.doesNotMatch(html,/<img src=x>/);
   assert.match(html,/<details class="history-full"><summary>展开全文<\/summary>[\s\S]*<strong>用于回看的完整回答<\/strong>/);
