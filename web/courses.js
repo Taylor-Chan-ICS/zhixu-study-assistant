@@ -179,8 +179,10 @@ async function startRecommendedAssessment(topicKey,button){
 }
 function syncQuizBasis(form){
   const materials=form.elements.basis.value==='materials';
-  form.querySelector('[data-quiz-history]').hidden=materials;
-  for(const name of ['start','end','knowledge_point_ids'])form.elements[name].disabled=materials;
+  for(const group of form.querySelectorAll('[data-quiz-history]')){
+    group.hidden=materials;
+    group.disabled=materials;
+  }
 }
 function quizPayload(form){
   const params=filterParams(form);
@@ -200,7 +202,36 @@ async function renderStudyView(view){
   }else if(view==='notebook')await renderNotebook();
   else {
     state.recommendationData=null;
-    $('#workspace').innerHTML=heading('04','题库练习','')+practiceTabs('assessments')+`<div id="practice-recommendations"></div><section class="panel filter-panel"><h2 class="manual-practice-heading">自选练习</h2><form id="quiz-form"><div class="filter-grid"><label>出题依据<select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select></label><label>题型<select name="question_type"><option value="">混合题型</option><option value="single_choice">单选</option><option value="true_false">判断</option><option value="short_answer">简答</option><option value="extended_answer">大题</option><option value="code">代码题</option></select></label><label>题量<input name="count" type="number" min="1" max="10" value="5" required></label><label>难度<select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select></label></div><details data-quiz-history><summary>历史范围（可选）</summary><div class="filter-grid"><label>开始时间<input type="datetime-local" name="start"></label><label>结束时间<input type="datetime-local" name="end"></label><label>知识点<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div></details><button class="btn" type="submit">开始考察 ↗</button></form></section><div id="assessment-list"></div>`;
+    $('#workspace').innerHTML=heading('04','题库练习','')+practiceTabs('assessments')+`
+      <div id="practice-recommendations"></div>
+      <section class="panel filter-panel">
+        <h2 class="manual-practice-heading">自选练习</h2>
+        <form id="quiz-form">
+          <label class="quiz-basis">出题依据
+            <select name="basis"><option value="history">本课程历史聊天</option><option value="materials">本课程课件</option></select>
+          </label>
+          <label>题型
+            <select name="question_type"><option value="">混合题型</option>${Object.entries(types).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select>
+          </label>
+          <label>题量<input name="count" type="number" min="1" max="10" value="5" required></label>
+          <div class="quiz-scope">
+            <label>难度
+              <select name="difficulty"><option>基础</option><option selected>适中</option><option>进阶</option></select>
+            </label>
+            <fieldset class="quiz-dates" data-quiz-history aria-label="历史时间范围（可选）">
+              <label>开始时间<input type="datetime-local" name="start"></label>
+              <label>结束时间<input type="datetime-local" name="end"></label>
+            </fieldset>
+          </div>
+          <fieldset class="quiz-points" data-quiz-history aria-describedby="quiz-points-hint">
+            <legend>知识点</legend>
+            <div class="chapter-point-picker">${historyPointChapters(state.points)}</div>
+            <p id="quiz-points-hint" class="small muted">展开章节后勾选，可跨章节多选。</p>
+          </fieldset>
+          <button class="btn" type="submit">开始考察 ↗</button>
+        </form>
+      </section>
+      <div id="assessment-list"></div>`;
     await Promise.all([loadAssessments(),loadRecommendations()]);
   }
 }
