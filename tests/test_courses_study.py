@@ -317,18 +317,23 @@ def test_history_quiz_without_question_bank_and_answers_hidden(client,db):
     assert client.post(f"{A}/assessment-questions/{q['id']}/attempts",json=attempt).status_code==404
 
 
-def test_real_structured_quiz_validates_answers_and_scores_objective(client,db,monkeypatch):
+@pytest.mark.parametrize(('kind','options','answer','submission'), [
+    ('single_choice', {'A': '指针', 'B': '固定数组下标'}, 'A', 'A'),
+    ('multiple_choice', {'A': '前驱指针', 'B': '固定数组下标', 'C': '后继指针'}, 'A,C', 'C,A'),
+])
+def test_real_structured_quiz_validates_answers_and_scores_objective(client,db,monkeypatch,kind,options,answer,submission):
     cid=course(client);m=chat(db,cid)
     monkeypatch.setattr(config,'MODE','openai')
     def fake(messages,tools):
         assert tools is False
-        return {'content':json.dumps({'title':'链表测试','questions':[{'question_type':'single_choice','stem':'链表使用什么连接节点？','options':{'A':'指针','B':'固定数组下标'},'answer':'A','explanation':'依据历史中的节点与指针关系。','knowledge_points':['链表'],'source_ids':[f'm{m.id}']}]})}
+        return {'content':json.dumps({'title':'链表测试','questions':[{'question_type':kind,'stem':'链表使用什么连接节点？','options':options,'answer':answer,'explanation':'依据历史中的节点与指针关系。','knowledge_points':['链表'],'source_ids':[f'm{m.id}']}]})}
     monkeypatch.setattr(ai,'completion',fake)
-    t=client.post(f'{A}/courses/{cid}/assessments',json={'request_id':key(),'count':1}).json()
+    t=client.post(f'{A}/courses/{cid}/assessments',json={'request_id':key(),'count':1,'question_type':kind}).json()
     task=run(db,t['id']);assert task.status=='success',task.error
     q=client.get(f"{A}/assessments/{t['id']}/questions").json()['items'][0]
     assert client.post(f"{A}/assessment-questions/{q['id']}/attempts",json={'request_id':key(),'submitted_answer':'X'}).status_code==422
-    assert client.post(f"{A}/assessment-questions/{q['id']}/attempts",json={'request_id':key(),'submitted_answer':'A'}).json()['is_correct'] is True
+    scored=client.post(f"{A}/assessment-questions/{q['id']}/attempts",json={'request_id':key(),'submitted_answer':submission}).json()
+    assert scored['is_correct'] is True and scored['grading']['score']==100
 
 
 @pytest.mark.parametrize('invalid',['source','answer','duplicate'])

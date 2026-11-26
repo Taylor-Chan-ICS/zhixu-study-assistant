@@ -64,6 +64,7 @@ class ConfirmImport(Input):
     name: str = Field(min_length=1, max_length=160)
 
 class Attempt(Input):
+    draft_revision: Optional[str] = Field(default=None, max_length=40)
     submitted_answer: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=12000)]
     request_id: str = Field(min_length=8, max_length=80)
 

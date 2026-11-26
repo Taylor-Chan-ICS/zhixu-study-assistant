@@ -30,12 +30,20 @@ def test_code_import_review_and_replay(client, monkeypatch):
     assert result.json()['is_correct'] is None
     assert client.post(path, json=payload).json()['id'] == result.json()['id'] and len(calls) == 1
     assert client.get(path).json()['items'][0]['submitted_answer'] == code
-    assert any(row['id'] == question['id'] for row in client.get(API + '/my-questions', params={'question_type':'code','status':'graded'}).json()['items'])
+    filters = {'source': 'upload', 'question_type': 'code', 'status': 'answered'}
+    def listed(**bounds):
+        return {row['id']: row['score'] for row in client.get(API + '/my-questions', params={**filters, **bounds}).json()['items']}
+    assert listed(min_score=95, max_score=95)[question['id']] == 95
+    assert question['id'] not in listed(max_score=94)
     def fail(*args):
         raise ai.AIError('模型暂时不可用')
     monkeypatch.setattr(ai, 'completion', fail)
     failure = client.post(path, json={**payload, 'request_id': uuid.uuid4().hex}).json()
     assert 'score' not in failure['grading'] and '未完成' in failure['grading']['feedback']
+    assert listed()[question['id']] is None
+    assert question['id'] not in listed(min_score=0)
+    assert client.get(API + '/my-questions', params={'status': 'unanswered', 'min_score': 0}).status_code == 422
+    assert client.get(API + '/my-questions', params={**filters, 'min_score': 76, 'max_score': 75}).status_code == 422
     missing = client.post(API + '/question-banks/preview', files={'file': ('bad.json', json.dumps([{'question_type':'code','stem':'写 SQL'}]))}).json()
     assert missing['errors'] and not missing['preview_id']
 
@@ -53,7 +61,7 @@ def test_unified_library_and_attachment_grading(client, db, monkeypatch):
     page = client.get(query, params={'question_type': 'extended_answer', 'status': 'unanswered'})
     assert page.status_code == 200, page.text
     question = page.json()['items'][0]
-    assert question['source'] == 'upload'
+    assert question['source'] == 'upload' and question['score'] is None
 
     def fake(messages, tools):
         assert not db.in_transaction()
@@ -72,8 +80,12 @@ def test_unified_library_and_attachment_grading(client, db, monkeypatch):
     assert attempt.json()['grading']['score'] == 80
     assert attempt.json()['is_correct'] is None
     assert client.post(path, data=params, files=files).json()['id'] == attempt.json()['id']
-    page = client.get(query, params={'question_type': 'extended_answer', 'status': 'graded'})
+    page = client.get(query, params={'question_type': 'extended_answer', 'status': 'answered', 'min_score': 80})
     assert [q['id'] for q in page.json()['items']] == [question['id']]
+    delete_path = f"{query}/upload/{question['id']}"
+    assert client.delete(delete_path).status_code == 200
+    assert client.get(f"{API}/questions/{question['id']}").status_code == 404
+    assert client.delete(delete_path).status_code == 404
 
 
 def test_system_question_appears_in_same_library(client, db, monkeypatch):
@@ -109,8 +121,16 @@ def test_system_question_appears_in_same_library(client, db, monkeypatch):
     assert attempt.json()['is_correct'] is None
     assert client.post(path, json=answer).json()['id'] == attempt.json()['id']
     result = client.get(API + '/my-questions', params={'course_id': course_id, 'source': 'system',
-                                                       'status': 'graded'})
-    assert any(item['id'] == question.id for item in result.json()['items'])
+                                                       'status': 'answered', 'max_score': 75})
+    assert any(item['id'] == question.id and item['score'] == 75 for item in result.json()['items'])
+    qid, tid = question.id, task.id
+    delete_path = f'{API}/my-questions/system/{qid}'
+    client.post(API + '/auth/login', json={'login_name':'demo_b', 'password':'StudyDemo123!'})
+    assert client.delete(delete_path).status_code == 404
+    client.post(API + '/auth/login', json={'login_name':'demo_a', 'password':'StudyDemo123!'})
+    assert client.delete(delete_path).status_code == 200
+    remaining = client.get(f'{API}/assessments/{tid}/questions').json()
+    assert remaining['items'] == [] and remaining['task']['question_count'] == 0
 
 
 def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(client, monkeypatch):
@@ -141,6 +161,9 @@ def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(c
     assert invalid.status_code == 422
     attempt = client.post(unknown, json={'submitted_answer': 'A,C', 'request_id': uuid.uuid4().hex}).json()
     assert attempt['is_correct'] is None and 'score' not in attempt['grading']
+    bounds = {'status': 'answered', 'source': 'upload', 'question_type': 'multiple_choice', 'max_score': 0}
+    scores = {row['id']: row['score'] for row in client.get(API + '/my-questions', params=bounds).json()['items']}
+    assert scores[listed[0]['id']] == 0 and listed[1]['id'] not in scores
 
 
 def test_question_topics_use_course_catalog_and_filter_both_sources(client, db, monkeypatch):
@@ -186,3 +209,60 @@ def test_question_topics_use_course_catalog_and_filter_both_sources(client, db, 
     assert classified.status_code == 200, classified.text
     assert classified.json()['knowledge_points'] == [name]
     assert any(q['source'] == 'upload' and q['id'] == imported for q in reply()['items'])
+    other = db.scalar(select(KnowledgePoint.id).where(KnowledgePoint.course_id == cid, KnowledgePoint.id != point_id))
+    matches = client.get(API+'/my-questions',params=[('knowledge_point_id',str(point_id)),('knowledge_point_id',str(other))])
+    assert matches.status_code == 200
+    assert {('upload', imported), ('system', qid)} <= {(q['source'],q['id']) for q in matches.json()['items']}
+
+
+
+def test_draft_lifecycle_for_both_sources(client, db, monkeypatch):
+    from app.models import AssessmentQuestion, StudyTask
+    cid = client.get(API + '/courses').json()[0]['id']
+    task = StudyTask(course_id=cid, kind='quiz', request_id=uuid.uuid4().hex, parameters={},
+                     result={}, progress=100, status='success', mode='openai')
+    db.add(task)
+    db.flush()
+    system_q = AssessmentQuestion(task_id=task.id, position=1, question_type='short_answer',
+        stem='系统测试题', answer='答案', explanation='依据', knowledge_points=[], sources=[])
+    db.add(system_q)
+    db.commit()
+    upload = [{'question_type':'short_answer','stem':'上传测试题','answer':'答案'}]
+    preview = client.post(API+'/question-banks/preview', files={'file':('draft.json',json.dumps(upload))}).json()
+    bank = client.post(API+'/question-banks/confirm',json={'preview_id':preview['preview_id'],'name':'暂存测试'}).json()
+    upload_id = client.get(API+'/questions',params={'bank_id':bank['id']}).json()['items'][0]['id']
+    calls = []
+    def model(*args):
+        calls.append(1)
+        return {'content':'{"score":83,"feedback":"已批改"}'}
+    monkeypatch.setattr(config,'MODE','openai')
+    monkeypatch.setattr(ai,'completion',model)
+    for source, qid, attempt_path in [('upload', upload_id, 'questions'), ('system', system_q.id, 'assessment-questions')]:
+        url=f'{API}/my-questions/{source}/{qid}/draft'
+        def listed(status):
+            return {r['id']:r['score'] for r in client.get(API+'/my-questions',params={
+                'course_id':cid,'source':source,'status':status}).json()['items']}
+        before=len(calls)
+        saved=client.put(url,data={'answer':'写到一半'},files={'attachment':('notes.txt',b'first draft')})
+        assert saved.status_code==200, saved.text
+        draft=saved.json();assert draft['filename']=='notes.txt'
+        assert qid in listed('draft') and qid not in listed('answered') and len(calls)==before
+        response=client.get(f'{API}/questions/{qid}') if source=='upload' else client.get(f'{API}/assessments/{task.id}/questions')
+        item=response.json() if source=='upload' else response.json()['items'][0]
+        assert item['draft']==draft
+        assert client.get(url+'/file',params={'revision':draft['revision']}).content==b'first draft'
+        assert client.put(url,data={'answer':'旧页面写入'}).status_code==409
+        changed=client.put(url,data={'answer':'第二版','keep_attachment':'true','revision':draft['revision']}).json()
+        assert changed['filename']=='notes.txt' and changed['revision']!=draft['revision']
+        client.post(API+'/auth/login',json={'login_name':'demo_b','password':'StudyDemo123!'})
+        assert client.put(url,data={'answer':'其他人'}).status_code==404
+        assert client.get(url+'/file',params={'revision':changed['revision']}).status_code==404
+        client.post(API+'/auth/login',json={'login_name':'demo_a','password':'StudyDemo123!'})
+        attempt={'request_id':uuid.uuid4().hex,'submitted_answer':'我的提交'}
+        graded=client.post(f'{API}/{attempt_path}/{qid}/attempts',json=attempt)
+        assert graded.status_code==201,graded.text
+        assert qid not in listed('draft') and listed('answered')[qid]==83 and len(calls)==before+1
+        saved=client.put(url,data={'answer':'重新作答'})
+        assert saved.status_code==200 and listed('draft')[qid]==83
+        assert client.post(f'{API}/{attempt_path}/{qid}/attempts',json=attempt).status_code==201
+        assert listed('draft')[qid]==83 and len(calls)==before+1

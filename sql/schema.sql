@@ -191,6 +191,8 @@ ALTER SEQUENCE public.assessment_attempts_id_seq OWNED BY public.assessment_atte
 --
 
 CREATE TABLE public.assessment_questions (
+    practice_draft jsonb,
+    draft_file bytea,
     id integer NOT NULL,
     task_id integer NOT NULL,
     "position" integer NOT NULL,
@@ -201,7 +203,7 @@ CREATE TABLE public.assessment_questions (
     explanation text NOT NULL,
     knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
-    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
+    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
 );
 
 
@@ -552,6 +554,8 @@ CREATE TABLE public.question_knowledge_points (
 --
 
 CREATE TABLE public.questions (
+    practice_draft jsonb,
+    draft_file bytea,
     id integer NOT NULL,
     bank_id integer NOT NULL,
     question_type character varying(24) NOT NULL,
