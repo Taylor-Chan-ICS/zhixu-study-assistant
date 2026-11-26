@@ -68,8 +68,8 @@ const MATERIAL_TABS=[
   {key:'textbook',label:'教材'}
 ];
 function materialName(m){return m.display_name||m.original_file?.filename||m.filename||'';}
-function materialCategory(name){
-  const n=String(name);
+function materialCategory(m){
+  const n=m.original_file?.filename||m.filename||'';
   if(n.includes('王珊')&&n.includes('第6版'))return 'textbook';
   if(n.includes('课堂练习'))return 'classwork';
   if(n.trim().startsWith('实验')||n.includes('s-c-sc'))return 'lab';
@@ -80,7 +80,17 @@ function materialTabs(active,counts){
   return `<div class="sub-tabs" role="tablist" aria-label="课程资料分类">${MATERIAL_TABS.map(t=>`<button role="tab" data-action="material-tab" data-tab="${t.key}" class="${active===t.key?'active':''}" aria-selected="${active===t.key}">${esc(t.label)}<span class="tab-count">${counts[t.key]||0}</span></button>`).join('')}</div>`;
 }
 function materialCard(m){
-  return `<article class="panel study-card material-card"><div class="row between wrap"><h3>${esc(materialName(m))}</h3>${taskStatus(m.task,m.attachment_only)}</div><p class="small muted">${materialFileSummary(m)} · ${fmt(m.created_at)}</p><div class="row wrap material-actions"><button class="btn quiet" data-action="material-detail" data-id="${m.id}">${m.attachment_only?'查看附件详情':'查看文字'}</button>${materialFileActions(m)}</div></article>`;
+  const name=materialName(m);
+  return `<article class="catalog-entry">
+    <div class="catalog-icon">${attachmentIcon(name)}</div>
+    <div class="catalog-description"><h3>${esc(name)}</h3><p>${materialFileSummary(m)} · ${fmt(m.created_at)}</p></div>
+    <button type="button" class="btn quiet danger-text catalog-delete" data-action="material-delete" data-id="${m.id}" aria-label="删除 ${esc(name)}">删除</button>
+    <div class="row wrap material-actions">
+      <button class="btn quiet" data-action="material-detail" data-id="${m.id}">${m.attachment_only?'查看附件详情':'查看文字'}</button>
+      <button class="btn quiet" data-action="material-rename" data-id="${m.id}">更名</button>
+      ${materialFileActions(m)}
+    </div>
+  </article>`;
 }
 async function loadAllMaterials(){
   const first=await api(`/courses/${state.course.id}/materials?page=1`);
@@ -97,8 +107,8 @@ function renderMaterials(){
   const all=state.materialItems||[];
   const tab=state.materialTab||'all';
   const counts={};
-  for(const t of MATERIAL_TABS){counts[t.key]=t.key==='all'?all.length:all.filter(m=>materialCategory(materialName(m))===t.key).length;}
-  const filtered=tab==='all'?all:all.filter(m=>materialCategory(materialName(m))===tab);
+  for(const t of MATERIAL_TABS){counts[t.key]=t.key==='all'?all.length:all.filter(m=>materialCategory(m)===t.key).length;}
+  const filtered=tab==='all'?all:all.filter(m=>materialCategory(m)===tab);
   const size=20,max=Math.max(1,Math.ceil(filtered.length/size));
   const page=Math.min(state.materialPage||1,max);
   state.materialPage=page;
@@ -197,7 +207,22 @@ function quizPayload(form){
 }
 async function renderStudyView(view){
   if(view==='materials'){
-    $('#workspace').innerHTML=heading('02','课程资料','')+`<section class="panel filter-panel"><form id="material-form"><div class="filter-grid"><label>保存方式<select name="attachment_only"><option value="false">保存原文件并自动整理</option><option value="true">仅保存附件</option></select></label><label>选择文件<input type="file" name="file" accept=".pdf,.pptx,.docx,.txt,.md" required></label></div><p class="small muted" data-material-help>${materialUploadHelp(false)}</p><button class="btn" type="submit">上传并自动整理 ↗</button></form></section><div id="materials-list"></div>`;
+    $('#workspace').innerHTML=heading('02','课程资料','')+`
+      <section class="material-upload" aria-labelledby="material-upload-title">
+        <h2 id="material-upload-title">${icon('upload')}上传课程资料</h2>
+        <form id="material-form">
+          <div class="material-upload-fields">
+            <label>保存方式
+              <select name="attachment_only"><option value="false">保存原文件并自动整理</option><option value="true">仅保存附件</option></select>
+            </label>
+            <label>选择文件<input type="file" name="file" accept=".pdf,.pptx,.docx,.txt,.md" required></label>
+            <label>文件名（可选，留空使用原文件名）<input type="text" name="display_name" maxlength="255"></label>
+          </div>
+          <p class="small muted" data-material-help>${materialUploadHelp(false)}</p>
+          <button class="btn" type="submit">上传并自动整理 ↗</button>
+        </form>
+      </section>
+      <div id="materials-list"></div>`;
     await loadMaterials();
   }else if(view==='notebook')await renderNotebook();
   else {
@@ -243,13 +268,23 @@ async function loadMaterials(){
   renderMaterials();
   if(items.some(m=>['pending','running'].includes(m.task?.status)))pollStudy(loadMaterials);
 }
+function materialRenameModal(id){
+  const m=state.materialItems.find(item=>item.id===id);
+  if(!m)return;
+  viewRequest('source-modal');
+  modal('更名课程资料',`<form id="material-rename-form" data-id="${id}">
+    <label>文件名<input name="display_name" value="${esc(materialName(m))}" maxlength="255" required autofocus></label>
+    <p class="small muted">可省略扩展名，系统会补上原扩展名。</p>
+    <button class="btn" type="submit">保存名称</button>
+  </form>`);
+}
 async function materialDetail(id,page=1){
   const scope=viewRequest('source-modal');
   const m=await api(`/materials/${id}?page=${page}`);
   if(!currentRequest(scope))return;
   const attachmentOnly=!!(m.attachment_only||m.task?.parameters?.attachment_only),chunks=m.chunks||[];
   const text=attachmentOnly?'<p class="material-empty-text">未提取文字</p>':`<div class="source-summary">${(m.task?.mode==='local'?[]:m.task?.summaries||[]).map(s=>`<p>${esc(s)}</p>`).join('')}</div>${m.total?`<p class="small muted">${m.total} 个文字提取片段 · 第 ${m.page} 页</p>`:'<p class="material-empty-text">暂无文字</p>'}${chunks.map(c=>`<details class="source-chunk"><summary>${esc(c.location)}</summary><div class="message-content">${esc(c.content)}</div></details>`).join('')}${page>1?`<button class="btn secondary" data-action="material-page" data-id="${id}" data-page="${page-1}">上一页</button>`:''}${page*20<m.total?`<button class="btn secondary" data-action="material-page" data-id="${id}" data-page="${page+1}">下一页</button>`:''}`;
-  modal(m.display_name||m.original_file?.filename||m.filename,`${taskStatus(m.task,attachmentOnly)}<section class="material-files"><h3>文件</h3><p class="small muted">${materialFileSummary(m)}</p><div class="row wrap material-actions">${materialFileActions(m)}</div></section><h3>提取文字</h3>${(m.extraction_warnings||[]).map(w=>`<p class="mode-banner">${esc(w)}</p>`).join('')}${text}<div class="row wrap"><button class="btn quiet" data-action="close-modal">关闭</button></div>`);
+  modal(materialName(m),`${taskStatus(m.task,attachmentOnly)}<section class="material-files"><h3>文件</h3><p class="small muted">${materialFileSummary(m)}</p><div class="row wrap material-actions">${materialFileActions(m)}</div></section><h3>提取文字</h3>${(m.extraction_warnings||[]).map(w=>`<p class="mode-banner">${esc(w)}</p>`).join('')}${text}<div class="row wrap"><button class="btn quiet" data-action="close-modal">关闭</button></div>`);
 }
 async function renderNotebook(){
   const scope=viewRequest('notebook');
@@ -398,11 +433,32 @@ async function openAssessment(id,index=0,questionId=null){
 }
 // Forms use stable request IDs so a network retry does not create duplicate work.
 document.addEventListener('submit',async e=>{
-  const f=e.target;if(!['course-form','material-form','quiz-form','point-form','assessment-answer'].includes(f.id))return;
+  const f=e.target;if(!['course-form','material-form','material-rename-form','quiz-form','point-form','assessment-answer'].includes(f.id))return;
   e.preventDefault();const b=f.querySelector('[type=submit]');b.disabled=true;const scope=viewScope();
   try{
     if(f.id==='course-form'){const data=Object.fromEntries(new FormData(f));const c=f.dataset.rename==='yes'?await api('/courses/'+state.course.id,{method:'PATCH',body:JSON.stringify(data)}):await post('/courses',data);state.courses=await api('/courses');$('#modal').close();await switchCourse(c.id);}
-    if(f.id==='material-form'){const attachmentOnly=f.elements.attachment_only.value==='true',file=f.elements.file.files[0];if(!file)throw new Error('请选择要上传的文件');if(file.size>materialUploadLimit(attachmentOnly))throw new Error(`文件超过${attachmentOnly?'附件':'自动整理'}大小限制（${materialUploadLimit(attachmentOnly)/1024/1024} MB）`);const data=new FormData(f);data.set('attachment_only',String(attachmentOnly));const saved=await api(`/courses/${state.course.id}/materials`,{method:'POST',body:data});if(!sameView(scope))return;f.reset();updateMaterialUploadMode(f);await loadMaterials();if(sameView(scope))toast((saved.attachment_only??saved.task?.parameters?.attachment_only??attachmentOnly)?'附件已保存':saved.task?.status==='success'?'资料已保存':'已上传，正在整理');}
+    if(f.id==='material-form'){
+      const attachmentOnly=f.elements.attachment_only.value==='true',file=f.elements.file.files[0];
+      if(!file)throw new Error('请选择要上传的文件');
+      const limit=materialUploadLimit(attachmentOnly);
+      if(file.size>limit)throw new Error(`文件超过${attachmentOnly?'附件':'自动整理'}大小限制（${limit/1024/1024} MB）`);
+      const data=new FormData(f);
+      data.set('attachment_only',String(attachmentOnly));
+      const saved=await api(`/courses/${state.course.id}/materials`,{method:'POST',body:data});
+      if(!sameView(scope))return;
+      f.reset();updateMaterialUploadMode(f);
+      await loadMaterials();
+      if(sameView(scope))toast((saved.attachment_only??saved.task?.parameters?.attachment_only??attachmentOnly)?'附件已保存':saved.task?.status==='success'?'资料已保存':'已上传，正在整理');
+    }
+    if(f.id==='material-rename-form'){
+      const modalEpoch=state.modalEpoch,displayName=f.elements.display_name.value.trim();
+      if(!displayName)throw new Error('请输入文件名');
+      await api(`/materials/${f.dataset.id}`,{method:'PATCH',body:JSON.stringify({display_name:displayName})});
+      if(!sameView(scope))return;
+      if(state.modalEpoch===modalEpoch)$('#modal').close();
+      await loadMaterials();
+      if(sameView(scope))toast('资料已更名');
+    }
     if(f.id==='quiz-form'){const payload=quizPayload(f);const signature=JSON.stringify(payload);if(f.dataset.signature!==signature){f.dataset.requestId=crypto.randomUUID();f.dataset.signature=signature;}const t=await post(`/courses/${state.course.id}/assessments`,{...payload,request_id:f.dataset.requestId});if(!sameView(scope))return;await openAssessment(t.id);}
     if(f.id==='point-form'){
       const data=Object.fromEntries(new FormData(f));
@@ -433,6 +489,26 @@ document.addEventListener('click',async e=>{
     if(a==='recommended-practice')await startRecommendedAssessment(b.dataset.topicKey,b);
     if(a==='recommendation-evidence')await openAssessment(Number(b.dataset.id),0,Number(b.dataset.questionId));
     if(a==='material-detail'||a==='material-page')await materialDetail(Number(b.dataset.id),Number(b.dataset.page)||1);
+    if(a==='material-rename')materialRenameModal(Number(b.dataset.id));
+    if(a==='material-delete'){
+      const m=state.materialItems.find(item=>item.id===Number(b.dataset.id));
+      if(!m)return;
+      viewRequest('source-modal');
+      modal('删除课程资料？',`<p>确认从本课程删除「${esc(materialName(m))}」？</p>
+        <div class="row"><button class="btn secondary" data-action="close-modal">取消</button>
+        <button class="btn danger" data-action="confirm-material-delete" data-id="${m.id}">确认删除</button></div>`);
+    }
+    if(a==='confirm-material-delete'){
+      const epoch=state.modalEpoch;
+      b.disabled=true;
+      try{
+        await api(`/materials/${b.dataset.id}`,{method:'DELETE'});
+        if(!sameView(scope))return;
+        if(state.modalEpoch===epoch)$('#modal').close();
+        await loadMaterials();
+        if(sameView(scope))toast('资料已删除');
+      }finally{b.disabled=false;}
+    }
     if(a==='retry-task'){b.disabled=true;await post(`/study-tasks/${b.dataset.id}/retry`);if(!sameView(scope))return;if(state.view==='assessment')await openAssessment(state.assessment.task.id);else await renderStudyView(state.view);}
     if(a==='point-sources'||a==='source-page')await pointSources(Number(b.dataset.id),Number(b.dataset.page)||1);
     if(a==='point-textbook')await openPointTextbook(Number(b.dataset.id));

@@ -66,6 +66,12 @@ def test_ranked_history_prefers_exact_phrase_then_direct_terms_and_keeps_ties_st
     assert recent['sort'] == 'recent'
     assert message_ids(recent) == [alias_only.id, later_id.id, earlier_id.id, phrase.id]
 
+    oldest_first = search(client, course_id, keyword='bcnf 分解', sort='oldest', page_size=2)
+    oldest_second = search(client, course_id, keyword='bcnf 分解', sort='oldest', page_size=2, page=2)
+    assert oldest_first['sort'] == oldest_second['sort'] == 'oldest'
+    assert message_ids(oldest_first) == [phrase.id, earlier_id.id]
+    assert message_ids(oldest_second) == [later_id.id, alias_only.id]
+
 
 def test_aliases_expand_both_directions_only_in_the_current_course(client, db):
     course_id, chat_id = conversation(client, '关系数据库')
@@ -195,6 +201,9 @@ def test_excerpt_and_role_filters_work_with_literal_symbols_time_and_tags(client
     assert without_keyword['sort'] == 'recent'
     assert message_ids(without_keyword) == [other_question.id, question.id]
     assert all('search_excerpt' not in item for item in without_keyword['items'])
+    oldest = search(client, course_id, role='user', sort='oldest')
+    assert oldest['sort'] == 'oldest'
+    assert message_ids(oldest) == [question.id, other_question.id]
 
 
 def test_empty_sentence_search_suggests_a_course_term_without_expanding_the_query(client, db):

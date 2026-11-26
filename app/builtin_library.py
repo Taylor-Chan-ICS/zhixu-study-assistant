@@ -2,14 +2,14 @@
 import hashlib
 import json
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
 from . import config
 from .course_defaults import DEFAULT_COURSE_NAME
-from .models import Course, Material, MaterialChunk, StudyTask
+from .models import Course, Material, MaterialChunk, RemovedBuiltinMaterial, StudyTask
 from . import material_attachments as attachments
 
 
@@ -24,6 +24,8 @@ def _read_catalog(path, modified, size):
         raise ValueError('预置课程资料目录格式不正确')
     if not data['sources'] or len(data['sources']) > 200:
         raise ValueError('预置课程资料数量不正确')
+    exclusions = set()
+    warnings = {}
     for source in data['sources']:
         if not source.get('source_id') or not source.get('title') or not source.get('parts'):
             raise ValueError('预置资料缺少来源或文本')
@@ -32,10 +34,13 @@ def _read_catalog(path, modified, size):
                 raise ValueError('预置资料包含空白文本')
             if not part.get('location') or len(part['location']) > 120 or len(part['content']) > 4500:
                 raise ValueError('预置资料的位置或片段长度不正确')
-    data['_exclusions'] = {(source_filename(s), p['location']) for s in data['sources']
-                           for p in s['parts'] if p.get('usable_for_retrieval') is False}
-    data['_warnings'] = {source_filename(s): [p['location']+'：'+p['extraction_note'] for p in s['parts']
-                                            if p.get('extraction_note')] for s in data['sources']}
+        notes = [p['location']+'：'+p['extraction_note'] for p in source['parts'] if p.get('extraction_note')]
+        # Older POSIX installs kept Windows directories in the persisted material filename.
+        for name in {source_filename(source), _text_filename(source['path'])}:
+            warnings[name] = notes
+            exclusions.update((name, p['location']) for p in source['parts'] if p.get('usable_for_retrieval') is False)
+    data['_exclusions'] = exclusions
+    data['_warnings'] = warnings
     return data
 
 
@@ -46,8 +51,12 @@ def load_catalog():
     return _read_catalog(str(CATALOG), stat.st_mtime_ns, stat.st_size)
 
 
+def _text_filename(path):
+    return PurePosixPath(path).stem[:210] + '（预置文字版）.md'
+
+
 def source_filename(source):
-    return Path(source['path']).stem[:210] + '（预置文字版）.md'
+    return _text_filename(attachments.filename_basename(source['path']))
 
 
 def retrieval_exclusions():
@@ -82,11 +91,14 @@ def install_library(db, course):
             raise ValueError('预置附件与文字资料的来源校验值不一致')
     # A course lock serializes first-open, refresh, and concurrent browser tabs.
     db.scalar(select(Course.id).where(Course.id == course.id).with_for_update())
+    removed = set(db.scalars(select(RemovedBuiltinMaterial.source_id).where(RemovedBuiltinMaterial.course_id == course.id)))
     existing = {m.checksum: m for m in db.scalars(select(Material).where(Material.course_id == course.id))}
     from .study import FILES
 
     installed = attachment_updated = attachment_installed = 0
     for source in catalog['sources']:
+        if source['source_id'] in removed:
+            continue
         content = extracted_file(source)
         checksum = hashlib.sha256(content).hexdigest()
         if checksum in existing:
@@ -137,6 +149,8 @@ def install_library(db, course):
         existing[checksum] = material
         installed += 1
     for item in manifest['attachments']:
+        if item['source_id'] in removed:
+            continue
         metadata = attachments.attachment_metadata(item)
         if item['sha256'] in existing:
             material = existing[item['sha256']]
