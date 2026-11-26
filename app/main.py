@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional, List
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse
@@ -15,7 +15,7 @@ from sqlalchemy import Integer, select, func, delete, update, or_, and_, literal
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
-from . import config, ai, imports, study, material_attachments, chen, question_topics, grading
+from . import config, ai, imports, study, material_attachments, chen, question_topics, grading, question_pdf
 from .growth import router as growth_router
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
@@ -23,7 +23,7 @@ from .drafts import clear_submitted_draft, router as draft_router
 from .db import get_db
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
                      MessageReference, Question, QuestionBank, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, ChatAttachment, now)
-from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs
+from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs, QuestionExport, QuestionPDF
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_excerpt, history_excerpt_pattern, history_keyword_plan, history_query, valid_tags
 from .courses import own_course, ensure_default_course
@@ -778,6 +778,67 @@ def questions(course_id: Optional[int] = None, bank_id: Optional[int] = None, qu
 def question_detail(qid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     q = own_question(db, user, qid)
     return {**question_data(db, q), 'draft': q.practice_draft}
+
+@app.post(API + '/question-export')
+def question_export(body: QuestionExport, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    items = export_question_items(body, user, db, body.include_answers)
+    return JSONResponse({'items': items}, headers={'Cache-Control': 'no-store'})
+
+
+@app.post(API + '/question-export/pdf')
+def question_export_pdf(body: QuestionPDF, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    items = export_question_items(body, user, db, body.layout != 'exercise')
+    db.rollback()
+    document = question_pdf.question_pages(items, body)
+    headers = {'Cache-Control': 'no-store'}
+    if body.preview:
+        return JSONResponse(document, headers=headers)
+    filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '-', body.title)[:100] + '.pdf'
+    headers['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(filename, safe='')}"
+    return Response(question_pdf.render_pdf(document, body.title), media_type='application/pdf', headers=headers)
+
+
+def export_question_items(body, user, db, include_answers):
+    course = own_course(db, user, body.course_id)
+    items = {}
+
+    def add_item(source, question, source_title, points):
+        item = dict(source=source, id=question.id, question_type=question.question_type,
+                    stem=question.stem, options=question.options, source_title=source_title,
+                    knowledge_points=points)
+        if include_answers:
+            item.update(answer=question.answer, explanation=question.explanation)
+        items[source, question.id] = item
+
+    uploaded_ids = [ref.id for ref in body.questions if ref.source == 'upload']
+    if uploaded_ids:
+        rows = db.execute(select(Question, QuestionBank.name).join(QuestionBank).where(
+            Question.id.in_(uploaded_ids), QuestionBank.user_id == user.id,
+            QuestionBank.course_id == course.id)).all()
+        points = {}
+        for question_id, name in db.execute(
+            select(QuestionKnowledgePoint.question_id, KnowledgePoint.name)
+            .join(KnowledgePoint)
+            .where(QuestionKnowledgePoint.question_id.in_([question.id for question, _ in rows]),
+                   KnowledgePoint.course_id == course.id)
+            .order_by(KnowledgePoint.id)
+        ):
+            points.setdefault(question_id, []).append(name)
+        for question, title in rows:
+            add_item('upload', question, title, points.get(question.id, []))
+
+    generated_ids = [ref.id for ref in body.questions if ref.source == 'system']
+    if generated_ids:
+        rows = db.execute(select(AssessmentQuestion, StudyTask.result).join(StudyTask).where(
+            AssessmentQuestion.id.in_(generated_ids), StudyTask.kind == 'quiz',
+            StudyTask.status == 'success', StudyTask.course_id == course.id))
+        for question, result in rows:
+            title = (result or {}).get('title') or '系统生成考察'
+            add_item('system', question, title, question.knowledge_points or [])
+
+    if len(items) != len(body.questions):
+        raise HTTPException(404, '有题目已移除或不属于当前课程，请重新打开导出')
+    return [items[ref.source, ref.id] for ref in body.questions]
 
 @app.get(API + '/questions/{qid}/reference')
 def reference(qid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
