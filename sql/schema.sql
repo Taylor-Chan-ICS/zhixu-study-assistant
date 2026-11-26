@@ -407,7 +407,8 @@ CREATE TABLE public.materials (
     storage_key character varying(80) NOT NULL,
     checksum character varying(64) NOT NULL,
     size integer NOT NULL,
-    created_at timestamp with time zone NOT NULL
+    created_at timestamp with time zone NOT NULL,
+    display_name character varying(255)
 );
 
 
@@ -1405,6 +1406,12 @@ ALTER TABLE ONLY public.study_tasks
 ALTER TABLE ONLY public.study_tasks
     ADD CONSTRAINT study_tasks_material_id_fkey FOREIGN KEY (material_id) REFERENCES public.materials(id) ON DELETE RESTRICT;
 
+
+CREATE TABLE public.removed_builtin_materials (
+    course_id integer NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+    source_id text NOT NULL,
+    PRIMARY KEY (course_id, source_id)
+);
 
 --
 -- PostgreSQL database dump complete

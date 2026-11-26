@@ -147,4 +147,6 @@ def history_query(db, user_id, course_id, args, cutoff=None, *, match_groups=Non
         q = q.where(Message.id.in_(select(MessageKnowledgePoint.message_id).where(MessageKnowledgePoint.knowledge_point_id.in_(ids))))
     if cutoff:
         q = q.where(or_(Message.created_at < cutoff.created_at, and_(Message.created_at == cutoff.created_at, Message.id < cutoff.id)))
+    if sort == 'oldest':
+        return q.order_by(Message.created_at.asc(), Message.id.asc())
     return q.order_by(Message.created_at.desc(), Message.id.desc())
