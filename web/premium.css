@@ -92,7 +92,9 @@ input[type="datetime-local"]:not([data-filled]):valid::-webkit-datetime-edit { o
 #history-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 #history-form>:not(label){grid-column:1/-1}
 #history-form>label,.history-keyword,.history-select{display:grid;gap:5px;min-width:0}
-.history-search-controls{display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(120px,155px));gap:16px;align-items:start}
+.history-search-controls{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
+.history-results-head{align-items:center;gap:8px;flex-wrap:wrap}
+#history-sort{margin-inline-start:auto;min-height:36px;padding-block:5px;padding-inline-start:10px;color:var(--ink);cursor:pointer}
 #history-form input:not([type=checkbox]){width:100%;min-width:0;margin:0}
 #history-form fieldset{margin:0;padding:0;border:0;min-width:0}
 #history-form legend{padding:0;margin-bottom:5px;font-size:calc(13px + var(--workspace-font-step, 0px));font-weight:600}
@@ -471,22 +473,6 @@ body:has(#workspace) { --workspace-font-step: 2px; }
   padding-inline: 16px;
 }
 
-/* The file catalog keeps each title, file metadata, and its actions together. */
-.material-upload {
-  margin: 0 0 20px;
-  padding: 4px 16px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface-quiet);
-}
-.material-upload summary { display: flex; align-items: center; gap: 8px; padding: 10px 2px; width: fit-content; cursor: pointer; color: var(--accent); }
-.material-upload summary::after { content: "+"; font: 18px monospace; }
-.material-upload[open] summary::after { content: "−"; }
-.material-upload summary .ui-icon { width: 17px; height: 17px; }
-.material-upload summary::-webkit-details-marker { display: none; }
-.material-upload form { padding: 0 0 17px; }
-.material-upload .filter-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); max-width: 700px; }
-.material-upload form p { margin: 10px 0; }
 #materials-list .sub-tabs {
   background: var(--soft);
   padding: 4px;
@@ -500,25 +486,6 @@ body:has(#workspace) { --workspace-font-step: 2px; }
   border-radius: 9999px;
 }
 #materials-list .sub-tabs button.active { color: var(--white); background: var(--accent); box-shadow: none; }
-.catalog-entry {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 16px;
-  align-items: start; padding: 17px 4px; border-bottom: 1px solid var(--line);
-}
-.catalog-icon {
-  grid-row: span 2;
-  color: var(--muted);
-  padding-top: 3px;
-}
-.catalog-description h3 { font-weight: 600; font-size: 17px; overflow-wrap: anywhere; }
-.catalog-description p { font-size: 13px; color: var(--muted); }
-.catalog-entry .material-actions { grid-column: 2 / -1; gap: 4px 18px; }
-.catalog-entry .material-actions .btn { min-height: 30px; padding: 3px 0; border: 0; border-radius: 0; background: transparent; color: var(--accent); font-size: 13px; }
-.catalog-entry .material-actions .btn:hover {
-  text-decoration: underline;
-  background: transparent;
-  color: var(--ink);
-}
-
 /* Shared workspace controls. */
 .btn, .entry-access .login-submit, .sub-tabs, .sub-tabs button { border-radius: 9999px; }
 .btn:not(.secondary, .quiet, .danger):enabled:hover, .entry-access .login-submit:enabled:hover { background-color: #37393e; color: var(--white); }
@@ -583,10 +550,6 @@ body:has(#workspace) { --workspace-font-step: 2px; }
   .chat-messages { padding: 10px 0; }
   #materials-list .sub-tabs { width: 100%; display: grid; grid-template-columns: 1fr 1fr 1.3fr 1fr 1fr; gap: 2px; }
   #materials-list .sub-tabs button { flex-direction: column; gap: 2px; font-size: 13px; padding: 6px 0; }
-  .catalog-entry { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; }
-  .catalog-icon { display: none; }
-  .catalog-entry .material-actions { grid-column: 1 / -1; }
-  .catalog-entry .material-actions .btn { min-height: 38px; }
 }
 
 /* Shared dropdown chevrons. */
@@ -713,4 +676,49 @@ select:not([multiple]):is(:not([size]), [size="1"]) {
   }
   .chat-history-close { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; }
   .chat-history-item { min-height: 44px; }
+}
+
+/* The file catalog keeps each title, file metadata, and its actions together. */
+.material-upload {
+  margin: 0 0 20px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-quiet);
+}
+.material-upload > h2 {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 14px;
+  color: var(--accent); font-size: calc(15px + var(--workspace-font-step, 0px)); font-weight: 600;
+}
+.material-upload > h2 .ui-icon { width: 17px; height: 17px; }
+.material-upload-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px 16px; max-width: 880px; }
+.material-upload-fields :is(input, select) { display: block; width: 100%; min-width: 0; height: 46px; padding-block: 8px; }
+.material-upload-fields input[type=file] { padding: 6px 10px; background: var(--white); }
+.material-upload form p { margin: 10px 0; }
+.catalog-entry {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 16px;
+  align-items: start; padding: 17px 4px; border-bottom: 1px solid var(--line);
+}
+.catalog-icon {
+  grid-row: span 2;
+  color: var(--muted);
+  padding-top: 3px;
+}
+.catalog-description h3 { font-weight: 600; font-size: 17px; overflow-wrap: anywhere; }
+.catalog-description p { font-size: 13px; color: var(--muted); }
+.catalog-entry .catalog-delete { justify-self: end; min-height: 32px; padding: 3px 10px; color: #a34332; }
+.catalog-entry .material-actions { grid-column: 2 / -1; gap: 4px 18px; }
+.catalog-entry .material-actions .btn { min-height: 30px; padding: 3px 0; border: 0; border-radius: 0; background: transparent; color: var(--accent); font-size: 13px; }
+.catalog-entry .material-actions .btn:hover {
+  text-decoration: underline;
+  background: transparent;
+  color: var(--ink);
+}
+
+@media (max-width: 720px) {
+  .material-upload-fields { grid-template-columns: minmax(0, 1fr); }
+  .catalog-entry { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; }
+  .catalog-icon { display: none; }
+  .catalog-entry .material-actions { grid-column: 1 / -1; }
+  .catalog-entry .material-actions .btn { min-height: 38px; }
 }

@@ -3,13 +3,14 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 from sqlalchemy import func, select
 
 from app import ai, material_attachments as attachments, materials, study, textbook
 from app.course_defaults import DEFAULT_KNOWLEDGE_POINTS
-from app.models import Material, MaterialChunk, StudyTask
+from app.models import AssessmentQuestion, KnowledgeEvidence, Material, MaterialChunk, StudyTask
 from test_builtin_library import install, local_catalog, register_student
 
 
@@ -60,6 +61,121 @@ def rows(client, cid):
     return client.get(A + f'/courses/{cid}/materials').json()['items']
 
 
+@pytest.mark.parametrize('status', ['pending', 'running', 'success'])
+def test_delete_upload_removes_file_and_sources_and_allows_reupload(client, db, status):
+    cid = client.post(A + '/courses', json={'name': '资料删除测试'}).json()['id']
+    url = A + f'/courses/{cid}/materials'
+    files = {'file': ('链表笔记.txt', '链表由节点和指针组成。'.encode())}
+    row = client.post(url, files=files).json()
+    mid, tid = row['id'], row['task']['id']
+    cached = attachments.managed_path(db.get(Material, mid).storage_key)
+    if status != 'pending':
+        task = study.claim(db, tid)
+    if status == 'success':
+        study.process_task(db, task)
+        assert task.status == 'success'
+        assert db.scalar(select(KnowledgeEvidence.id).where(KnowledgeEvidence.task_id == tid))
+        quiz = study.create_task(db, cid, 'quiz', 'quiz-before-delete', {'basis': 'materials', 'count': 1})
+        db.commit()
+        study.process_task(db, study.claim(db, quiz.id))
+        question = db.scalars(select(AssessmentQuestion).where(AssessmentQuestion.task_id == quiz.id)).one()
+
+    assert cached.is_file()
+    path = A + f'/materials/{mid}'
+    assert client.delete(path).status_code == 204
+    assert client.delete(path).status_code == 404
+    if status == 'running':
+        study.process_task(db, task)
+    assert rows(client, cid) == [] and not cached.exists()
+    for suffix in ('', '/original', '/preview', '/file'):
+        assert client.get(path + suffix).status_code == 404
+    assert client.post(A + f'/study-tasks/{tid}/retry').status_code == 404
+    assert not db.scalar(select(MaterialChunk.id).where(MaterialChunk.material_id == mid))
+    assert not db.scalar(select(KnowledgeEvidence.id).where(KnowledgeEvidence.task_id == tid))
+    if status == 'success':
+        assert client.get(A + f'/courses/{cid}/assessments').json()['total'] == 1
+        assert db.get(AssessmentQuestion, question.id).sources
+    uploaded = client.post(url, files=files)
+    assert uploaded.status_code == 202 and uploaded.json()['id'] != mid
+
+
+def test_deleted_presets_stay_deleted_only_in_the_owning_course(client, original_files):
+    _, originals = publish_manifest(original_files)
+    _, cid = register_student(client, 'delete_presets')
+    install(client, cid)
+    before = rows(client, cid)
+    removed = [m for m in before if m['attachment_only'] or m['task']['parameters']['source_id'] == 'lab-query']
+    for material in removed:
+        assert client.delete(A + f'/materials/{material["id"]}').status_code == 204
+    again = install(client, cid)
+    assert again['installed'] == again['attachment_installed'] == 0
+    remaining = rows(client, cid)
+    assert len(remaining) == len(before) - len(removed)
+    _, other = register_student(client, 'keep_presets')
+    assert client.delete(A + f'/materials/{remaining[0]["id"]}').status_code == 404
+    install(client, other)
+    assert len(rows(client, other)) == len(before)
+    for material in rows(client, other):
+        source_id = material['task']['parameters']['source_id']
+        assert client.get(material['original_file']['download_url']).content == originals[source_id]
+
+
+def test_delete_restores_uploaded_attachment_if_commit_fails(client, db, monkeypatch):
+    cid = client.post(A + '/courses', json={'name': '附件删除测试'}).json()['id']
+    row = client.post(A + f'/courses/{cid}/materials', data={'attachment_only': 'true'},
+                      files={'file': ('附件.pdf', b'attachment')}).json()
+    path = A + f'/materials/{row["id"]}'
+    def fail_commit():
+        raise RuntimeError('commit failed')
+    with monkeypatch.context() as patch:
+        patch.setattr(db, 'commit', fail_commit)
+        with pytest.raises(RuntimeError, match='commit failed'):
+            client.delete(path)
+    db.rollback()
+    assert client.get(path + '/original').content == b'attachment'
+    assert client.delete(path).status_code == 204
+    assert not list(study.FILES.iterdir())
+
+
+def test_rename_windows_source_with_an_existing_directory_in_its_filename(client, db, local_catalog):
+    payload, catalog, _ = local_catalog
+    source = payload['sources'][0]
+    source['path'] = r'D:\大三上\数据库系统概论\s-c-sc.sql'
+    source['parts'][0].update(usable_for_retrieval=False, extraction_note='请核对原文')
+    catalog.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+    _, cid = register_student(client, 'legacy_filename')
+    install(client, cid)
+    row = next(item for item in rows(client, cid) if item['task']['parameters']['source_id'] == source['source_id'])
+    path = A + f'/materials/{row["id"]}'
+    name = 's-c-sc（预置文字版）.md'
+    stored = db.get(Material, row['id'])
+    assert stored.filename == name
+    assert row['extraction_warnings'] == [source['parts'][0]['location'] + '：请核对原文']
+
+    # Simulate a material installed on macOS before Windows source paths were recognized.
+    old_directory = 'D:\\大三上\\数据库系统概论\\'
+    stored.filename = old_directory + name
+    db.commit()
+    detail = client.get(path).json()
+    assert detail['filename'] == detail['display_name'] == name
+    assert detail['extraction_warnings'] == row['extraction_warnings']
+    assert all(hit['id'] != detail['chunks'][0]['id'] for hit in ai.course_materials(db, cid, '第三范式'))
+    text = client.get(row['text_file_url'])
+    assert unquote(text.headers['content-disposition']).endswith(name)
+
+    for entered, expected in [(name, name), (name.replace('s-c-sc', '选课练习'), '选课练习（预置文字版）.md'),
+                              (old_directory + '关系模式', '关系模式.md')]:
+        response = client.patch(path, json={'display_name': entered})
+        assert response.status_code == 200, response.text
+        assert response.json()['display_name'] == expected
+    assert client.patch(path, json={'display_name': old_directory + r'其他\讲义'}).status_code == 422
+    assert install(client, cid)['installed'] == 0
+    assert next(item for item in rows(client, cid) if item['id'] == row['id'])['display_name'] == '关系模式.md'
+    downloaded = client.get(row['text_file_url'])
+    assert downloaded.content == text.content
+    assert unquote(downloaded.headers['content-disposition']).endswith('关系模式.md')
+
+
 def test_existing_library_gets_originals_without_changing_text_ids_or_citations(client, db, original_files):
     _, cid = register_student(client, 'attachment_backfill')
     assert install(client, cid)['installed'] == 2
@@ -68,6 +184,10 @@ def test_existing_library_gets_originals_without_changing_text_ids_or_citations(
     before_tasks = {row['task']['id'] for row in before}
     chunks = [(c.id, c.material_id, c.content) for c in db.scalars(select(MaterialChunk).join(Material).where(Material.course_id == cid))]
     downloaded = {row['id']: client.get(A + f'/materials/{row["id"]}/file').content for row in before}
+    renamed_id = before[0]['id']
+    renamed = client.patch(A + f'/materials/{renamed_id}', json={'display_name': '课堂讲义'})
+    assert renamed.status_code == 200
+    assert renamed.json()['display_name'] == '课堂讲义.md'
     publish_manifest(original_files)
 
     result = install(client, cid)
@@ -84,7 +204,15 @@ def test_existing_library_gets_originals_without_changing_text_ids_or_citations(
         assert row['display_name'].endswith(('.pptx', '.docx'))
         assert row['original_file']['available'] is True
         assert 'storage_key' not in row['original_file']
-        assert client.get(row['text_file_url']).content == downloaded[row['id']]
+        text_file = client.get(row['text_file_url'])
+        assert text_file.content == downloaded[row['id']]
+        if row['id'] == renamed_id:
+            original = row['original_file']
+            original_name = '课堂讲义' + Path(original['filename']).suffix
+            assert row['display_name'] == original_name
+            assert unquote(text_file.headers['content-disposition']).endswith('课堂讲义.md')
+            original_file = client.get(original['download_url'])
+            assert unquote(original_file.headers['content-disposition']).endswith(original_name)
     repeated = install(client, cid)
     assert repeated['installed'] == repeated['attachment_installed'] == repeated['attachment_updated'] == 0
     assert {row['id'] for row in rows(client, cid)} == {row['id'] for row in after}
@@ -141,14 +269,22 @@ def test_original_endpoints_require_login_and_course_ownership(client, original_
     publish_manifest(original_files)
     _, cid = register_student(client, 'attachment_owner')
     install(client, cid)
-    original = rows(client, cid)[0]['original_file']
+    book = rows(client, cid)[0]
+    original = book['original_file']
+    path = A + f'/materials/{book["id"]}'
+    renamed = client.patch(path, json={'display_name': '期末复习教材'})
+    assert renamed.status_code == 200
+    assert renamed.json()['display_name'] == '期末复习教材.pdf'
+    assert unquote(client.get(original['preview_url']).headers['content-disposition']).endswith('期末复习教材.pdf')
     client.post(A + '/auth/logout')
     assert client.get(original['download_url']).status_code == 401
     _, other_cid = register_student(client, 'attachment_foreign')
     assert client.get(original['download_url']).status_code == 404
+    assert client.patch(path, json={'display_name': '其他账号名称'}).status_code == 404
     # The shared immutable cache still produces separate per-account materials.
     install(client, other_cid)
     other = rows(client, other_cid)[0]
+    assert other['display_name'] == original['filename']
     assert client.get(other['original_file']['download_url']).status_code == 200
 
 
@@ -219,10 +355,63 @@ def test_default_upload_keeps_extraction_job_and_original_download(client):
     assert response.status_code == 202
     row = response.json()
     assert row['attachment_only'] is False and row['task']['status'] == 'pending'
+    assert row['display_name'] == '课程笔记.txt'
     assert client.get(row['original_file']['download_url']).content == body
     assert row['text_file_url'] is None
     assert client.get(A + f'/materials/{row["id"]}/file').content == body
     assert client.post(A + f'/courses/{cid}/materials', files={'file': ('课程课件.ppt', b'old')}).status_code == 422
+
+
+@pytest.mark.parametrize('attachment_only', ['false', 'true'])
+def test_custom_material_name_persists_and_is_used_for_downloads(client, db, attachment_only):
+    cid = client.post(A + '/courses', json={'name': '资料命名'}).json()['id']
+    url = A + f'/courses/{cid}/materials'
+    original = '数据库笔记.txt'
+    content = '关系数据库的三级模式。'.encode()
+    upload = client.post(url, data={'attachment_only': attachment_only, 'display_name': '  第一章讲义  '},
+                         files={'file': (original, content)})
+    assert upload.status_code == 202, upload.text
+    row = upload.json()
+    assert row['display_name'] == '第一章讲义.txt'
+
+    path = A + f'/materials/{row["id"]}'
+    renamed = client.patch(path, json={'display_name': '第二版讲义.TXT'})
+    assert renamed.status_code == 200, renamed.text
+    name = '第二版讲义.TXT'
+    assert renamed.json()['display_name'] == name
+    assert renamed.json()['task']['id'] == row['task']['id']
+    assert db.get(Material, row['id']).filename == original
+    assert client.get(path).json()['display_name'] == name
+    assert rows(client, cid)[0]['display_name'] == name
+    assert client.get(row['preview_url']).content == content
+    for download_url in (path + '/file', row['original_file']['download_url']):
+        response = client.get(download_url)
+        assert response.content == content
+        assert name in unquote(response.headers['content-disposition'])
+
+    duplicate = client.post(url, data={'attachment_only': attachment_only, 'display_name': '  '},
+                            files={'file': ('另一份笔记.md', content)})
+    assert duplicate.status_code == 202, duplicate.text
+    assert duplicate.json()['id'] == row['id']
+    assert duplicate.json()['display_name'] == name
+
+
+def test_material_rename_validates_name_and_requires_course_ownership(client):
+    _, cid = register_student(client, 'rename_owner')
+    url = A + f'/courses/{cid}/materials'
+    files = {'file': ('笔记.txt', b'example')}
+    assert client.post(url, data={'display_name': '一章/讲义'}, files=files).status_code == 422
+    assert not list(study.FILES.iterdir())
+    row = client.post(url, files=files).json()
+    path = A + f'/materials/{row["id"]}'
+    for name in ('  ', '一章/讲义', '一章\\讲义', '.', 'x' * 255):
+        assert client.patch(path, json={'display_name': name}).status_code == 422
+    assert client.get(path).json()['display_name'] == '笔记.txt'
+
+    client.post(A + '/auth/logout')
+    assert client.patch(path, json={'display_name': '新名称'}).status_code == 401
+    register_student(client, 'rename_foreign')
+    assert client.patch(path, json={'display_name': '新名称'}).status_code == 404
 
 
 def test_attachment_only_can_later_be_queued_for_extraction_without_duplicate_material(client, db):
@@ -230,14 +419,17 @@ def test_attachment_only_can_later_be_queued_for_extraction_without_duplicate_ma
     body = '关系数据库的三级模式。'.encode()
     saved = client.post(A + f'/courses/{cid}/materials', data={'attachment_only': 'true'}, files={'file': ('笔记.txt', body)}).json()
     assert saved['attachment_only']
-    parsed = client.post(A + f'/courses/{cid}/materials', files={'file': ('笔记.txt', body)})
+    parsed = client.post(A + f'/courses/{cid}/materials', data={'display_name': '课堂笔记'},
+                         files={'file': ('笔记.md', body)})
     assert parsed.status_code == 202
     row = parsed.json()
     assert row['id'] == saved['id'] and not row['attachment_only']
+    assert row['display_name'] == '课堂笔记.txt'
     assert row['task']['status'] == 'pending' and row['task']['id'] != saved['task']['id']
     assert client.get(row['original_file']['download_url']).content == body
     again = client.post(A + f'/courses/{cid}/materials', files={'file': ('笔记.txt', body)}).json()
     assert again['task']['id'] == row['task']['id']
+    assert again['display_name'] == row['display_name']
     assert db.scalar(select(func.count()).select_from(Material).where(Material.course_id == cid)) == 1
     assert db.scalar(select(func.count()).select_from(StudyTask).where(StudyTask.course_id == cid)) == 2
     assert len(list(study.FILES.iterdir())) == 1
@@ -364,6 +556,8 @@ def test_csv_previews_grid_and_images_open_inline(client):
     reply = client.get(row['preview_url'])
     assert reply.status_code == 200
     assert '<table' in reply.text and '001' in reply.text and '数据库' in reply.text
+    assert client.patch(A + f'/materials/{row["id"]}', json={'display_name': '学号表'}).status_code == 200
+    assert '<title>学号表.csv' in client.get(row['preview_url']).text
     assert client.get(row['original_file']['download_url']).content == body
     png = b'\x89PNG\r\n\x1a\n' + b'sample content'
     row = client.post(url, data=data, files={'file': ('图示.png', png)}).json()

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Q
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pypdf.errors import PdfReadError
 from pydantic import Field, model_validator
-from sqlalchemy import select, func, delete, update
+from sqlalchemy import select, func, delete, update, or_
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.dialects.postgresql import insert
 from . import config, study, materials, material_preview, material_attachments as attachments
@@ -19,7 +19,7 @@ from .courses import add_preset_points, own_course
 from .history import valid_tags
 from .model_catalog import effective_model
 from .schemas import Input, Attempt, SearchArgs
-from .models import (User, Course, Conversation, Message, Material, MaterialChunk, StudyTask, KnowledgePoint,
+from .models import (User, Course, Conversation, Message, Material, MaterialChunk, RemovedBuiltinMaterial, StudyTask, KnowledgePoint,
     KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, AssessmentQuestion, AssessmentAttempt, now)
 
 router=APIRouter(prefix='/api/v1')
@@ -27,6 +27,9 @@ router=APIRouter(prefix='/api/v1')
 class CourseInput(Input):
     name: str=Field(min_length=1,max_length=160)
     description: str=Field(default='',max_length=3000)
+
+class MaterialRename(Input):
+    display_name: str = Field(min_length=1, max_length=255)
 
 class QuizInput(SearchArgs):
     request_id: str=Field(min_length=8,max_length=80)
@@ -62,8 +65,9 @@ def task_data(t):
         recommendation=(t.parameters or {}).get('recommendation'))
 
 
-def own_task(db,user,tid):
-    row=db.scalar(select(StudyTask).join(Course).where(StudyTask.id==tid,Course.user_id==user.id))
+def own_task(db,user,tid,*,lock=False):
+    query=select(StudyTask).join(Course).where(StudyTask.id==tid,Course.user_id==user.id)
+    row=db.scalar(query.with_for_update(of=StudyTask) if lock else query)
     if not row:raise HTTPException(404,'任务不存在')
     return row
 
@@ -79,20 +83,54 @@ def material_data(db,m):
     parameters=(t.parameters or {}) if t else {}
     original=attachments.original_descriptor(m,parameters)
     attachment_only=bool(parameters.get('attachment_only'))
-    display_name=original['filename'] if original else m.filename
+    display_name=material_filename(m,original['filename'] if original else m.filename)
     preview_url=None
     if original and original['available']:
         preview_url=original['preview_url'] or f'/api/v1/materials/{m.id}/preview'
-    return dict(id=m.id,filename=m.filename,course_id=m.course_id,size=m.size,created_at=m.created_at,task=task_data(t) if t else None,
+    return dict(id=m.id,filename=attachments.filename_basename(m.filename),course_id=m.course_id,size=m.size,created_at=m.created_at,task=task_data(t) if t else None,
                 display_name=display_name,original_file=original,attachment_only=attachment_only,preview_url=preview_url,
                 text_file_url=f'/api/v1/materials/{m.id}/file' if parameters.get('builtin') and not attachment_only else None,
                 extraction_warnings=extraction_warnings(m.filename) if t and t.mode=='local' else [])
 
 
-def own_material(db,user,mid):
-    row=db.scalar(select(Material).join(Course).where(Material.id==mid,Course.user_id==user.id))
+def own_material(db,user,mid,*,lock=False):
+    query=select(Material).join(Course).where(Material.id==mid,Course.user_id==user.id)
+    row=db.scalar(query.with_for_update(of=Material) if lock else query)
     if not row:raise HTTPException(404,'资料不存在')
     return row
+
+
+def named_material_filename(name: str, original_filename: str) -> str:
+    suffix = Path(original_filename).suffix
+    if not name.lower().endswith(suffix.lower()):
+        name += suffix
+    if not attachments.valid_filename(name) or not Path(name).stem.strip(' .'):
+        if '/' in name or '\\' in name:
+            raise HTTPException(422, '文件名不能包含 / 或 \\，请去掉文件夹路径')
+        if len(name) > 255:
+            raise HTTPException(422, '文件名加上扩展名最多 255 个字符')
+        raise HTTPException(422, '请输入有效文件名，扩展名前需要有名称，且不能包含控制字符')
+    return name
+
+
+def set_material_display_name(material, name, parameters):
+    original = attachments.original_metadata(material, parameters)
+    filename = original['filename'] if original else material.filename
+    basename = attachments.filename_basename(filename)
+    # A dialog already open before the fix may still submit this material's old directory.
+    old_directory = filename.removesuffix(basename)
+    material.display_name = named_material_filename(name.removeprefix(old_directory), basename)
+
+
+def material_filename(material, filename):
+    """Apply the custom name with the suffix of the file being served."""
+    if not material.display_name:
+        return attachments.filename_basename(filename)
+    name = Path(material.display_name)
+    suffix = Path(filename).suffix
+    if name.suffix.lower() == suffix.lower():
+        return material.display_name
+    return name.stem[:255 - len(suffix)] + suffix
 
 
 @router.post('/courses',status_code=201)
@@ -114,14 +152,16 @@ def rename_course(cid:int,body:CourseInput,user:User=Depends(current_user),db:DB
     return dict(id=c.id,name=c.name,description=c.description)
 
 @router.post('/courses/{cid}/materials',status_code=202)
-async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool=Form(False),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool=Form(False),
+                          display_name:str=Form('',max_length=255),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     own_course(db,user,cid)
-    filename=Path((file.filename or '').replace('\\','/')).name
+    filename=attachments.filename_basename(file.filename or '')
     supported=attachments.EXTENSIONS if attachment_only else materials.EXTENSIONS
     if not attachments.valid_filename(filename) or Path(filename).suffix.lower() not in supported:
         await file.close()
         detail='仅保存附件支持 PDF、PPT、PPTX、DOC、DOCX、TXT、Markdown、CSV、XLSX 和常见图片' if attachment_only else '提取正文支持 PDF、PPTX、DOCX、TXT、Markdown'
         raise HTTPException(422,detail+'，文件名最长255字符')
+    name=display_name.strip()
     key=uuid.uuid4().hex
     path=attachments.managed_path(key)
     try:
@@ -129,11 +169,14 @@ async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool
         db.scalar(select(Course).where(Course.id==cid).with_for_update())
         old=db.scalar(select(Material).where(Material.course_id==cid,Material.checksum==checksum))
         if old:
-            previous=db.scalar(select(StudyTask).where(StudyTask.material_id==old.id,StudyTask.kind=='material').order_by(StudyTask.id.desc()))
-            if not attachment_only and previous and (previous.parameters or {}).get('attachment_only'):
+            previous=material_task(db,old.id)
+            parameters=(previous.parameters or {}) if previous else {}
+            if name:
+                set_material_display_name(old,name,parameters)
+            if not attachment_only and parameters.get('attachment_only'):
                 # A later extraction request upgrades an ordinary saved attachment,
                 # while retaining its material ID, original file and checksum.
-                cached=attachments.available_path(attachments.original_metadata(old,previous.parameters or {}))
+                cached=attachments.available_path(attachments.original_metadata(old,parameters))
                 if (Path(old.filename).suffix.lower() not in materials.EXTENSIONS
                         or cached is None or cached!=attachments.managed_path(old.storage_key)):
                     raise HTTPException(409,'该附件暂不能直接整理，请转换为可提取文字的 PDF、PPTX、DOCX 或文本文件后再上传')
@@ -141,7 +184,8 @@ async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool
             path.unlink(missing_ok=True)
             db.commit()
             return material_data(db,old)
-        m=Material(course_id=cid,filename=filename,storage_key=key,checksum=checksum,size=size)
+        m=Material(course_id=cid,filename=filename,storage_key=key,checksum=checksum,size=size,
+                   display_name=named_material_filename(name,filename) if name else None)
         db.add(m);db.flush()
         if attachment_only:
             metadata={'filename':filename,'storage_key':key,'sha256':checksum,'size':size}
@@ -180,6 +224,42 @@ def material_detail(mid:int,page:int=Query(1,ge=1),user:User=Depends(current_use
     result['total']=db.scalar(select(func.count()).select_from(MaterialChunk).where(MaterialChunk.material_id==mid))
     return result
 
+@router.patch('/materials/{mid}')
+def rename_material(mid:int,body:MaterialRename,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    m=own_material(db,user,mid,lock=True)
+    task=material_task(db,mid)
+    parameters=(task.parameters or {}) if task else {}
+    set_material_display_name(m,body.display_name,parameters)
+    db.commit()
+    return material_data(db,m)
+
+@router.delete('/materials/{mid}', status_code=204)
+def delete_material(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    # Upload, preset installation and material finalization take the same course lock first.
+    cid = db.scalar(select(Course.id).join(Material).where(Course.user_id == user.id, Material.id == mid)
+                    .with_for_update(of=Course))
+    if cid is None:
+        raise HTTPException(404, '资料不存在')
+    material = own_material(db, user, mid, lock=True)
+    tasks = db.execute(select(StudyTask.id, StudyTask.parameters)
+                       .where(StudyTask.material_id == mid, StudyTask.kind == 'material').with_for_update()).all()
+    task_ids = [task.id for task in tasks]
+    for _, parameters in tasks:
+        if parameters.get('builtin') and parameters.get('source_id'):
+            db.execute(insert(RemovedBuiltinMaterial).values(course_id=cid, source_id=parameters['source_id'])
+                       .on_conflict_do_nothing())
+    chunks = select(MaterialChunk.id).where(MaterialChunk.material_id == mid)
+    db.execute(delete(KnowledgeEvidence).where(or_(KnowledgeEvidence.chunk_id.in_(chunks),
+                                                   KnowledgeEvidence.task_id.in_(task_ids))))
+    db.execute(delete(StudyTask).where(StudyTask.id.in_(task_ids)))
+    # Keep past quizzes and their answers if a legacy task points directly to this material.
+    db.execute(update(StudyTask).where(StudyTask.material_id == mid).values(material_id=None))
+    db.delete(material)
+    db.flush()
+    with attachments.remove_owned_file(material.storage_key):
+        db.commit()
+    return Response(status_code=204)
+
 @router.get('/materials/{mid}/file')
 def material_file(mid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     m=own_material(db,user,mid)
@@ -189,11 +269,12 @@ def material_file(mid:int,user:User=Depends(current_user),db:DBSession=Depends(g
         metadata=attachments.original_metadata(m,parameters)
         path=attachments.available_path(metadata,builtin=parameters.get('builtin') is True)
         if path is None:raise HTTPException(404,'原文件不可用')
-        return FileResponse(path,filename=metadata['filename'],media_type=attachments.MIME_TYPES[Path(metadata['filename']).suffix.lower()])
+        return FileResponse(path,filename=material_filename(m,metadata['filename']),
+                            media_type=attachments.MIME_TYPES[Path(metadata['filename']).suffix.lower()])
     try:path=attachments.managed_path(m.storage_key)
     except (ValueError,OSError,RuntimeError):raise HTTPException(404,'原文件不可用')
     if not path.is_file():raise HTTPException(404,'原文件不可用')
-    return FileResponse(path,filename=m.filename,media_type='application/octet-stream')
+    return FileResponse(path,filename=material_filename(m,m.filename),media_type='application/octet-stream')
 
 @router.get('/materials/{mid}/original')
 def original_file(mid:int,inline:bool=Query(False),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
@@ -208,7 +289,7 @@ def original_file(mid:int,inline:bool=Query(False),user:User=Depends(current_use
         with path.open('rb') as source:
             if not attachments.valid_image_bytes(metadata['filename'], source.read(16)):
                 raise HTTPException(422,'图片内容与扩展名不符或文件已损坏')
-    return FileResponse(path,filename=metadata['filename'],media_type=attachments.MIME_TYPES[suffix],
+    return FileResponse(path,filename=material_filename(m,metadata['filename']),media_type=attachments.MIME_TYPES[suffix],
                         content_disposition_type='inline' if inline and suffix in attachments.INLINE_EXTENSIONS else 'attachment')
 
 @router.get('/materials/{mid}/preview', response_class=HTMLResponse)
@@ -219,34 +300,34 @@ def preview_material(mid: int, file: bool = Query(False), prepare: bool = Query(
     parameters = task.parameters or {} if task else {}
     metadata = attachments.original_metadata(material, parameters)
     path = attachments.available_path(metadata, builtin=parameters.get('builtin') is True)
+    filename = metadata['filename'] if metadata else material.filename
+    display_name = material_filename(material, filename)
     if path is None:
-        filename = metadata['filename'] if metadata else material.filename
-        return material_preview.preview_error(filename, '文件暂不可用。', status_code=404)
-    filename = metadata['filename']
+        return material_preview.preview_error(display_name, '文件暂不可用。', status_code=404)
     suffix = Path(filename).suffix.lower()
     download_url = f'/api/v1/materials/{mid}/original'
     if suffix in attachments.INLINE_EXTENSIONS:
         return RedirectResponse(download_url + '?inline=true')
     if suffix in material_table_preview.SHEET_EXTENSIONS:
-        return material_table_preview.render(path, filename, download_url)
+        return material_table_preview.render(path, display_name, download_url)
     if suffix in material_preview.TEXT_EXTENSIONS:
-        return material_preview.render_text(path, filename, download_url)
+        return material_preview.render_text(path, display_name, download_url)
     if suffix in material_office_preview.OFFICE_EXTENSIONS:
         try:
             if not file and not prepare and not material_office_preview.is_cached(filename, metadata['sha256']):
                 if not material_office_preview.available():
                     return material_preview.preview_error(
-                        filename, '本机尚未安装用于预览的 LibreOffice。', download_url, status_code=503)
+                        display_name, '本机尚未安装用于预览的 LibreOffice。', download_url, status_code=503)
                 file_url = f'/api/v1/materials/{mid}/preview?file=true'
-                return material_preview.preparing_office(filename, file_url, download_url)
+                return material_preview.preparing_office(display_name, file_url, download_url)
             pdf = material_office_preview.preview(path, filename, metadata['sha256'])
         except material_office_preview.PreviewError as exc:
-            return material_preview.preview_error(filename, str(exc), download_url, status_code=exc.status_code)
+            return material_preview.preview_error(display_name, str(exc), download_url, status_code=exc.status_code)
         if prepare:
             return Response(status_code=204, headers={'Cache-Control': 'private, no-store'})
-        return FileResponse(pdf, filename=Path(filename).stem + '.pdf', media_type='application/pdf',
+        return FileResponse(pdf, filename=Path(display_name).stem + '.pdf', media_type='application/pdf',
                             content_disposition_type='inline', headers={'Cache-Control': 'private, no-store'})
-    return material_preview.preview_error(filename, '该文件类型无法在线打开。', download_url, status_code=415)
+    return material_preview.preview_error(display_name, '该文件类型无法在线打开。', download_url, status_code=415)
 
 
 @router.get('/study-tasks/{tid}')
@@ -255,8 +336,7 @@ def get_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
 
 @router.post('/study-tasks/{tid}/retry',status_code=202)
 def retry_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
-    own_task(db,user,tid)
-    t=db.scalar(select(StudyTask).where(StudyTask.id==tid).with_for_update().execution_options(populate_existing=True))
+    t=own_task(db,user,tid,lock=True)
     if t.kind=='memory':raise HTTPException(410,study.RETIRED_MEMORY)
     if t.status=='running' and t.updated_at>now()-timedelta(seconds=study.LEASE):
         raise HTTPException(409,'任务仍在处理，请稍后刷新')
