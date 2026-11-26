@@ -181,7 +181,6 @@ def heartbeat(db, task_id, token, result, progress):
 def save_evidence(db, task, batches, source_map):
     if task.kind != 'material':
         raise ai.AIError(RETIRED_MEMORY)
-    db.scalar(select(Course).where(Course.id==task.course_id).with_for_update())
     catalog = db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == task.course_id)).all()
     fixed_catalog = any(p.catalog_number is not None for p in catalog)
     by_name = {name.casefold(): p for p in catalog for name in [p.name] + p.aliases}
@@ -299,7 +298,9 @@ def _process_task(db, task):
         if task.kind=='material':
             existing=db.scalar(select(MaterialChunk.id).where(MaterialChunk.material_id==task.material_id).limit(1))
             if not existing:
-                material=db.get(Material,task.material_id)
+                material=db.scalar(select(Material).where(Material.id==task.material_id).with_for_update())
+                if material is None:
+                    raise ai.AIError('资料已删除')
                 try:
                     chunks=materials.extract(material.filename,(FILES/material.storage_key).read_bytes())
                 except ValueError as exc:
@@ -337,8 +338,10 @@ def _process_task(db, task):
                 batches.append(extract_batch(group).model_dump())
                 result['batches']=batches
                 heartbeat(db,task_id,token,result,int(85*(i+1)/len(groups)))
+        if task.kind=='material':
+            db.scalar(select(Course.id).where(Course.id==task.course_id).with_for_update())
         task=db.scalar(select(StudyTask).where(StudyTask.id==task_id).with_for_update().execution_options(populate_existing=True))
-        if task.token!=token or task.status!='running':
+        if not task or task.token!=token or task.status!='running':
             raise ai.AIError('处理任务已被接管')
         if task.kind=='quiz':
             # Release row lock during the model call, then recheck lease before committing.

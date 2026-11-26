@@ -457,11 +457,61 @@ test('parsed material detail keeps source paging and ignores late detail request
   const late=h.run('materialDetail(7)');h.run("beginView('history')");const before=h.node('#modal-content').innerHTML;
   h.requests[1].resolve(materialWithOriginal());await late;assert.equal(h.node('#modal-content').innerHTML,before);
 });
+test('material upload stays open and a renamed preset remains in its category',async()=>{
+  const h=harness(),preset=materialWithOriginal('pdf',{display_name:'课堂 & 笔记.pdf'});
+  preset.original_file.filename='第 1 章.pdf';
+  h.run("beginView('materials');state.materialTab='slides'");
+  const loading=h.run("renderStudyView('materials')");
+  const workspace=h.node('#workspace').innerHTML;
+  assert.match(workspace,/<section class="material-upload"/);
+  assert.doesNotMatch(workspace,/<details class="material-upload"/);
+  assert.match(workspace,/文件名（可选，留空使用原文件名）<input type="text" name="display_name" maxlength="255">/);
+  h.requests[0].resolve({items:[preset],total:1});await loading;
+  assert.match(h.node('#materials-list').innerHTML,/查看文字<\/button>\s*<button class="btn quiet" data-action="material-rename" data-id="7">更名/);
+  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'material-rename',id:'7'}})}});
+  assert.match(h.node('#modal-content').innerHTML,/value="课堂 &amp; 笔记\.pdf"/);
+
+  const button={disabled:false},form={id:'material-rename-form',dataset:{id:'7'},elements:{display_name:{value:'  期中复习  '}},querySelector:()=>button};
+  const saving=h.dispatch('submit',{target:form,preventDefault(){}});
+  assert.equal(h.requests[1].url,'/materials/7');
+  assert.equal(h.requests[1].options.method,'PATCH');
+  assert.deepEqual(JSON.parse(h.requests[1].options.body),{display_name:'期中复习'});
+  h.requests[1].resolve({});await Promise.resolve();await Promise.resolve();
+  h.requests[2].resolve({items:[{...preset,display_name:'期中复习.pdf'}],total:1});await saving;
+
+  assert.match(h.node('#materials-list').innerHTML,/<h3>期中复习\.pdf<\/h3>/);
+  assert.equal(h.node('#modal').open,false);
+  assert.equal(h.node('#toast').textContent,'资料已更名');
+});
+test('material deletion asks for confirmation and refreshes the active category',async()=>{
+  const h=harness(),item=materialWithOriginal('pdf',{display_name:'课件 & 笔记.pdf'});
+  h.run("beginView('materials');state.materialTab='all'");
+  const loading=h.run('loadMaterials()');
+  h.requests[0].resolve({items:[item],total:1});await loading;
+  const card=h.node('#materials-list').innerHTML;
+  assert.match(card,/data-action="material-delete" data-id="7"/);
+  assert.doesNotMatch(card,/本地文字已收录/);
+  const click=action=>h.dispatch('click',{target:{closest:()=>({dataset:{action,id:'7'}})}});
+  await click('material-delete');
+  assert.match(h.node('#modal-content').innerHTML,/课件 &amp; 笔记\.pdf/);
+  assert.match(h.node('#modal-content').innerHTML,/取消/);
+  await click('close-modal');
+  assert.equal(h.requests.length,1);
+  await click('material-delete');
+  const removing=click('confirm-material-delete');
+  assert.equal(h.requests[1].url,'/materials/7');
+  assert.equal(h.requests[1].options.method,'DELETE');
+  h.requests[1].resolve(null);await new Promise(resolve=>setImmediate(resolve));
+  h.requests[2].resolve({items:[],total:0});await removing;
+  assert.equal(h.node('#modal').open,false);
+  assert.match(h.node('#materials-list').innerHTML,/该分类下还没有资料/);
+  assert.equal(h.node('#toast').textContent,'资料已删除');
+});
 function materialUploadForm(attachmentOnly,size){
   const button={disabled:false,textContent:''},help={textContent:''};
-  return {id:'material-form',dataset:{},elements:{attachment_only:{value:String(attachmentOnly)},file:{files:[{name:'课件.pdf',size}],accept:''}},querySelector:s=>s==='[data-material-help]'?help:button,reset(){this.elements.attachment_only.value='false';this.elements.file.files=[];},button,help};
+  return {id:'material-form',dataset:{},elements:{attachment_only:{value:String(attachmentOnly)},file:{files:[{name:'课件.pdf',size}],accept:''},display_name:{value:''}},querySelector:s=>s==='[data-material-help]'?help:button,reset(){this.elements.attachment_only.value='false';this.elements.file.files=[];this.elements.display_name.value='';},button,help};
 }
-function mockMaterialFormData(h){h.run('FormData=class extends Map{constructor(form){super();this.set("file",form.elements.file.files[0]);this.set("attachment_only",form.elements.attachment_only.value);}};');}
+function mockMaterialFormData(h){h.run('FormData=class extends Map{constructor(form){super();this.set("file",form.elements.file.files[0]);this.set("attachment_only",form.elements.attachment_only.value);this.set("display_name",form.elements.display_name.value);}};');}
 test('upload mode updates accepted files, scan guidance and the configured size limit',async()=>{
   const h=harness(),form=materialUploadForm(true,1);
   h.run('state.health.limits={material_bytes:20971520,material_attachment_bytes:262144000}');
@@ -472,11 +522,14 @@ test('upload mode updates accepted files, scan guidance and the configured size 
 });
 test('large attachment uploads send explicit mode without claiming AI parsing',async()=>{
   const h=harness(),form=materialUploadForm(true,230*1024*1024);mockMaterialFormData(h);h.run("beginView('materials')");
+  form.elements.display_name.value='复习讲义';
   const saving=h.dispatch('submit',{target:form,preventDefault(){}});
   assert.equal(h.requests[0].url,'/courses/1/materials');assert.equal(h.requests[0].options.body.get('attachment_only'),'true');assert.equal(form.button.disabled,true);
+  assert.equal(h.requests[0].options.body.get('display_name'),'复习讲义');
   h.requests[0].resolve({});await Promise.resolve();await Promise.resolve();assert.equal(h.requests[1].url,'/courses/1/materials?page=1');
   h.requests[1].resolve({items:[],total:0});await saving;
   assert.match(h.node('#toast').textContent,/^附件已保存$/);assert.equal(form.elements.attachment_only.value,'false');assert.equal(form.button.disabled,false);
+  assert.equal(form.elements.display_name.value,'');
 });
 test('automatic mode sends false and enforces its smaller limit while attachment mode respects server limits',async()=>{
   for(const [attachmentOnly,size,limit] of [[false,21*1024*1024,20],[true,251*1024*1024,250]]){

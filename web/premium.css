@@ -414,3 +414,48 @@ select:not([multiple]):is(:not([size]), [size="1"]) {
   .chat-history-close { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; }
   .chat-history-item { min-height: 44px; }
 }
+
+/* The file catalog keeps each title, file metadata, and its actions together. */
+.material-upload {
+  margin: 0 0 20px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-quiet);
+}
+.material-upload > h2 {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 14px;
+  color: var(--accent); font-size: calc(15px + var(--workspace-font-step, 0px)); font-weight: 600;
+}
+.material-upload > h2 .ui-icon { width: 17px; height: 17px; }
+.material-upload-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px 16px; max-width: 880px; }
+.material-upload-fields :is(input, select) { display: block; width: 100%; min-width: 0; height: 46px; padding-block: 8px; }
+.material-upload-fields input[type=file] { padding: 6px 10px; background: var(--white); }
+.material-upload form p { margin: 10px 0; }
+.catalog-entry {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 16px;
+  align-items: start; padding: 17px 4px; border-bottom: 1px solid var(--line);
+}
+.catalog-icon {
+  grid-row: span 2;
+  color: var(--muted);
+  padding-top: 3px;
+}
+.catalog-description h3 { font-weight: 600; font-size: 17px; overflow-wrap: anywhere; }
+.catalog-description p { font-size: 13px; color: var(--muted); }
+.catalog-entry .catalog-delete { justify-self: end; min-height: 32px; padding: 3px 10px; color: #a34332; }
+.catalog-entry .material-actions { grid-column: 2 / -1; gap: 4px 18px; }
+.catalog-entry .material-actions .btn { min-height: 30px; padding: 3px 0; border: 0; border-radius: 0; background: transparent; color: var(--accent); font-size: 13px; }
+.catalog-entry .material-actions .btn:hover {
+  text-decoration: underline;
+  background: transparent;
+  color: var(--ink);
+}
+
+@media (max-width: 720px) {
+  .material-upload-fields { grid-template-columns: minmax(0, 1fr); }
+  .catalog-entry { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; }
+  .catalog-icon { display: none; }
+  .catalog-entry .material-actions { grid-column: 1 / -1; }
+  .catalog-entry .material-actions .btn { min-height: 38px; }
+}

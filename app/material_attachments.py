@@ -1,8 +1,11 @@
 """Resolve uploaded attachments and original files from the built-in course."""
 import hashlib
 import json
+import logging
 import os
 import re
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -28,6 +31,11 @@ MIME_TYPES = {
 }
 
 
+def filename_basename(filename: str) -> str:
+    """Extract the filename regardless of the source system's path separator."""
+    return filename.replace('\\', '/').rsplit('/', 1)[-1]
+
+
 def valid_filename(filename):
     return (isinstance(filename, str) and 0 < len(filename) <= 255
             and '/' not in filename and '\\' not in filename
@@ -45,6 +53,32 @@ def managed_path(storage_key):
     if path.parent != root:
         raise ValueError('附件缓存路径不正确')
     return path
+
+
+@contextmanager
+def remove_owned_file(storage_key):
+    """Stage the private file until its material deletion commits."""
+    if storage_key.startswith('shared-attachment-'):
+        yield
+        return
+    path = managed_path(storage_key).with_name(storage_key)
+    staged = path.with_name('.removing-' + uuid.uuid4().hex)
+    try:
+        path.rename(staged)
+    except FileNotFoundError:
+        yield
+        return
+    except OSError as exc:
+        raise HTTPException(409, '文件暂时无法移除，请稍后重试') from exc
+    try:
+        yield
+    except BaseException:
+        staged.replace(path)
+        raise
+    try:
+        staged.unlink()
+    except OSError:
+        logging.getLogger(__name__).warning('Could not clean up removed material cache %s', staged.name)
 
 
 # Chat attachments live in their own directory and are kept apart from course materials.
