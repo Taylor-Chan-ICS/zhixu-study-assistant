@@ -13,7 +13,7 @@ from .models import KnowledgePoint
 MAX_BYTES = MAX_UPLOAD_BYTES
 PREVIEWS = RUNTIME / 'previews'
 PREVIEWS.mkdir(exist_ok=True)
-TYPES = {'single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer'}
+TYPES = {'single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'}
 
 def normalize_rows(db, course_id, rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_QUESTIONS:
@@ -54,6 +54,8 @@ def normalize_rows(db, course_id, rows):
             for key in ('answer', 'explanation'):
                 if row.get(key) is not None and (not isinstance(row[key], str) or len(row[key]) > 20000):
                     raise ValueError(key + ' 必须是文本且不超过 20000 字符')
+            if kind == 'code' and not (row.get('answer') or '').strip():
+                raise ValueError('代码题需要提供参考代码，供 AI 批改')
             items.append(dict(question_type=kind, stem=stem.strip(), options=options,
                               answer=row.get('answer') or None, explanation=row.get('explanation') or None,
                               knowledge_point_ids=sorted(set(tag_ids))))

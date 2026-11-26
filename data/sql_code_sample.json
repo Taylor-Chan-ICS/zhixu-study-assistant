@@ -1,0 +1,14 @@
+[
+  {
+    "question_type": "code",
+    "stem": "统计每位学生的选课数\n\nStudent(sid, name)：sid 是主键。\nEnrollment(sid, cid)：主键为 (sid, cid)。\n\n请用 SQL 返回 sid 和 course_count，保留没有选课的学生（记为 0），按 sid 升序排列。",
+    "answer": "SELECT s.sid, COUNT(e.cid) AS course_count\nFROM Student AS s\nLEFT JOIN Enrollment AS e ON e.sid = s.sid\nGROUP BY s.sid\nORDER BY s.sid;",
+    "explanation": "应保留所有学生，不能用 COUNT(*) 将未选课学生计为 1。等价的相关子查询也可以。"
+  },
+  {
+    "question_type": "code",
+    "stem": "找出从未被选修的课程\n\nCourse(cid, title)：cid 是主键。\nEnrollment(sid, cid)：两列均非空。\n\n请用 SQL 返回无人选修的课程编号和名称，按编号升序排列。",
+    "answer": "SELECT c.cid, c.title\nFROM Course AS c\nWHERE NOT EXISTS (\n  SELECT 1 FROM Enrollment AS e WHERE e.cid = c.cid\n)\nORDER BY c.cid;",
+    "explanation": "以课程表为起点，保留不存在对应选课记录的课程。正确的外连接写法也可得满分。"
+  }
+]

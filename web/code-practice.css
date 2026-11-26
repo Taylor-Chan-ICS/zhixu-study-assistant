@@ -1,0 +1,55 @@
+.code-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: 20px;
+}
+.code-brief, .code-history { padding: clamp(16px, 2.3vw, 30px); min-width: 0; }
+.code-brief h2 { margin: 15px 0 8px; }
+.code-brief p, .code-feedback p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-brief .btn { margin-top: 16px; }
+.code-console {
+  min-width: 0; display: block; padding: 0; margin: 0; overflow: hidden;
+  color: #eeeff1; background: #202125; border: 1px solid #44454a; border-radius: 20px;
+}
+.code-console:focus-within { outline: 2px solid #777b86; outline-offset: 2px; }
+.code-tab, .code-submit { display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: #303136; }
+.code-tab { border-bottom: 1px solid #4b4d54; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+.code-tab > span { color: #fbe1d1; }
+.code-tab small { margin-left: auto; letter-spacing: .1em; }
+.code-tab small, .code-submit small { color: #c7c8cd; font-size: 12px; }
+.code-buffer { position: relative; display: grid; grid-template-columns: 4ch minmax(0, 1fr); height: clamp(235px, 34vh, 400px); }
+.code-buffer .code-gutter, .code-buffer .sql-ink, .code-buffer textarea {
+  box-sizing: border-box; margin: 0; border: 0; border-radius: 0; height: 100%; min-height: 0;
+  font: 14px/24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-ligatures: none; letter-spacing: 0; tab-size: 4; white-space: pre;
+}
+.code-gutter { grid-area: 1 / 1; padding: 14px 5px 40px 0; text-align: right; color: #b4b5bd; background: #28292d; overflow: hidden; user-select: none; }
+.code-buffer .sql-ink, .code-buffer textarea {
+  grid-area: 1 / 2; width: 100%; min-width: 0; padding: 14px 12px 40px;
+  background: transparent; color: #f3f3f4; resize: none; text-transform: none;
+}
+.code-buffer .sql-ink { pointer-events: none; overflow: hidden; }
+.code-buffer textarea { position: relative; outline: 0; box-shadow: none; overflow: auto; }
+.code-buffer.is-sql textarea { color: transparent; caret-color: #ffffff; }
+.code-buffer textarea::placeholder { color: #b7b9c0; opacity: 1; }
+.code-buffer textarea::selection { background-color: #b6b9c455; }
+.code-buffer.is-sql { background: #1e1e1e; }
+.code-buffer .sql-ink { color: #d4d4d4; }
+.sql-ink .sql-keyword { color: #569cd6; }
+.sql-ink .sql-function { color: #dcdcaa; }
+.sql-ink .sql-type { color: #4ec9b0; }
+.sql-ink .sql-string { color: #ce9178; }
+.sql-ink .sql-number { color: #b5cea8; }
+.sql-ink .sql-comment { color: #6a9955; }
+.code-submit { border-top: 1px solid #4b4d54; justify-content: space-between; flex-wrap: wrap; }
+.code-submit .btn { background: #fbe1d1; border: 1px solid #fbe1d1; color: #5d2a1a; }
+.code-history { margin-top: 20px; }
+.code-history pre, .code-feedback pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-feedback summary { cursor: pointer; }
+.code-nav { margin-top: 16px; }
+@media (max-width: 850px) { .code-workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (forced-colors: active) {
+  .code-buffer .sql-ink { visibility: hidden; }
+  .code-buffer.is-sql textarea { color: CanvasText; caret-color: CanvasText; }
+}
