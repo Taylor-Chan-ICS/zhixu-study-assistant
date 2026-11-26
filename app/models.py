@@ -135,7 +135,13 @@ class Material(Base):
     checksum = Column(String(64), nullable=False)
     size = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    display_name = Column(String(255))
     __table_args__ = (UniqueConstraint('course_id', 'checksum'),)
+
+class RemovedBuiltinMaterial(Base):
+    __tablename__ = 'removed_builtin_materials'
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='CASCADE'), primary_key=True)
+    source_id = Column(Text, primary_key=True)
 
 class MaterialChunk(Base):
     __tablename__ = 'material_chunks'

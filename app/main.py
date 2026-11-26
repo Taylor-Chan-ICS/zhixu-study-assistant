@@ -515,14 +515,16 @@ def retry_message(mid: int, user: User = Depends(current_user), db: DBSession = 
 def search_history(course_id: Optional[int] = None, keyword: Optional[str] = Query(None, max_length=200),
                    start_time: Optional[datetime] = None, end_time: Optional[datetime] = None,
                    knowledge_point_ids: List[int] = Query(default=[]), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
-                   sort: Literal['auto', 'relevance', 'recent'] = 'auto', role: Optional[Literal['user', 'assistant']] = None,
+                   sort: Literal['auto', 'relevance', 'recent', 'oldest'] = 'auto', role: Optional[Literal['user', 'assistant']] = None,
                    user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     course_id = own_course(db, user, course_id).id
     try:
         args = SearchArgs(start_time=start_time, end_time=end_time, keyword=keyword, knowledge_point_ids=knowledge_point_ids)
     except ValueError:
         raise HTTPException(422, '时间必须包含时区，且筛选参数需合法')
-    order = 'relevance' if args.keyword and sort != 'recent' else 'recent'
+    order = sort
+    if sort in ('auto', 'relevance'):
+        order = 'relevance' if args.keyword else 'recent'
     groups, suggestion = history_keyword_plan(db, course_id, args.keyword)
     pattern = history_excerpt_pattern(groups)
     q = history_query(db, user.id, course_id, args, match_groups=groups, sort=order, role=role)
