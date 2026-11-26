@@ -187,7 +187,7 @@ async function renderGrowth(){
     workspace.innerHTML=`<div class="growth-board"><header class="growth-heading"><div><h1>成长中心</h1><p>全部课程的学习记录</p></div><time datetime="${data.today}">${icon('calendar')}${growthDateLabel(data.today,{year:'numeric',month:'long',day:'numeric',weekday:'long'})}</time></header>
       <section class="growth-metrics" id="growth-stats" aria-label="学习概览">${growthStats(data)}</section>
       <div class="growth-columns"><section class="growth-card"><header><span class="growth-heading-icon">${icon('calendar')}</span><h2>待办日历</h2></header><div id="growth-calendar"></div></section>
-      <section class="growth-card growth-plan-card"><header><span class="growth-heading-icon">${icon('spark')}</span><h2>AI 学习建议</h2></header><div id="growth-plan" aria-live="polite"></div></section></div></div>`;
+      <section class="growth-card growth-plan-card"><header><span class="growth-heading-icon">${icon('target')}</span><h2>AI 学习建议</h2></header><div id="growth-plan" aria-live="polite"></div></section></div></div>`;
     await Promise.all([loadGrowthMonth(page),loadGrowthPlan(page)]);
   }catch(e){if(growthCurrent(page))growthError('#workspace',e.message,'retry');}
 }
