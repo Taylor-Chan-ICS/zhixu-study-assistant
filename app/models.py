@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
+from sqlalchemy import Column, Integer, String, Text, Date, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
+from sqlalchemy import LargeBinary
+from sqlalchemy.orm import deferred
 from sqlalchemy.dialects.postgresql import JSONB
 from .db import Base
 
@@ -94,6 +96,8 @@ class QuestionBank(Base):
 
 class Question(Base):
     __tablename__ = 'questions'
+    practice_draft = Column(JSONB(none_as_null=True))
+    draft_file = deferred(Column(LargeBinary))
     id = Column(Integer, primary_key=True)
     bank_id = Column(Integer, ForeignKey('question_banks.id', ondelete='CASCADE'), nullable=False)
     question_type = Column(String(24), nullable=False)
@@ -180,6 +184,8 @@ class KnowledgeEvidence(Base):
 
 class AssessmentQuestion(Base):
     __tablename__ = 'assessment_questions'
+    practice_draft = Column(JSONB(none_as_null=True))
+    draft_file = deferred(Column(LargeBinary))
     id = Column(Integer, primary_key=True)
     task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='RESTRICT'), nullable=False, index=True)
     position = Column(Integer, nullable=False)
@@ -191,7 +197,7 @@ class AssessmentQuestion(Base):
     knowledge_points = Column(JSONB, nullable=False, default=list)
     sources = Column(JSONB, nullable=False, default=list)
     __table_args__ = (UniqueConstraint('task_id', 'position'),
-        CheckConstraint("question_type IN ('single_choice','true_false','short_answer','extended_answer','code')"),)
+        CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer','extended_answer','code')"),)
 
 class AssessmentAttempt(Base):
     __tablename__ = 'assessment_attempts'
@@ -220,3 +226,34 @@ class ChatAttachment(Base):
     size = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (CheckConstraint('size > 0', name='ck_chat_attachment_size'),)
+
+
+class GrowthInterval(Base):
+    __tablename__ = 'growth_intervals'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    ended_at = Column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (Index('ix_growth_interval_end', 'user_id', 'ended_at'),
+                      CheckConstraint('ended_at > started_at', name='ck_growth_interval_order'))
+
+
+class GrowthTodo(Base):
+    __tablename__ = 'growth_todos'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    day = Column(Date, nullable=False)
+    title = Column(String(140), nullable=False)
+    done = Column(Boolean, nullable=False, default=False)
+    request_id = Column(String(80), nullable=False)
+    __table_args__ = (Index('ix_growth_todo_day', 'user_id', 'day'),
+                      UniqueConstraint('user_id', 'request_id', name='uq_growth_todo_request'))
+
+
+class GrowthPlan(Base):
+    __tablename__ = 'growth_plans'
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    day = Column(Date, primary_key=True)
+    generated_at = Column(DateTime(timezone=True), nullable=False)
+    mode = Column(String(16), nullable=False)
+    items = Column(JSONB, nullable=False)

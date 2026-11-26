@@ -1,8 +1,8 @@
 --
--- PostgreSQL database schema for Alembic revision 009.
+-- PostgreSQL database schema for Alembic revision 019_integrate_practice_growth.
 -- For the application, prefer `alembic upgrade head` on an empty database.
--- If this SQL is used on an empty database, run `alembic stamp 009` afterward
--- to record that its schema is already at revision 009.
+-- If this SQL is used on an empty database, run
+-- `alembic stamp 019_integrate_practice_growth` afterward.
 --
 
 \restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
@@ -191,6 +191,8 @@ ALTER SEQUENCE public.assessment_attempts_id_seq OWNED BY public.assessment_atte
 --
 
 CREATE TABLE public.assessment_questions (
+    practice_draft jsonb,
+    draft_file bytea,
     id integer NOT NULL,
     task_id integer NOT NULL,
     "position" integer NOT NULL,
@@ -201,7 +203,7 @@ CREATE TABLE public.assessment_questions (
     explanation text NOT NULL,
     knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
-    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
+    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
 );
 
 
@@ -552,6 +554,8 @@ CREATE TABLE public.question_knowledge_points (
 --
 
 CREATE TABLE public.questions (
+    practice_draft jsonb,
+    draft_file bytea,
     id integer NOT NULL,
     bank_id integer NOT NULL,
     question_type character varying(24) NOT NULL,
@@ -1412,6 +1416,54 @@ CREATE TABLE public.removed_builtin_materials (
     source_id text NOT NULL,
     PRIMARY KEY (course_id, source_id)
 );
+
+CREATE TABLE public.chat_attachments (
+    id serial PRIMARY KEY,
+    conversation_id integer NOT NULL REFERENCES public.conversations(id) ON DELETE CASCADE,
+    message_id integer REFERENCES public.messages(id) ON DELETE CASCADE,
+    filename character varying(255) NOT NULL,
+    storage_key character varying(80) NOT NULL,
+    checksum character varying(64) NOT NULL,
+    size integer NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_chat_attachment_size CHECK (size > 0),
+    CONSTRAINT uq_chat_attachment_storage_key UNIQUE (storage_key)
+);
+
+CREATE INDEX ix_chat_attachments_conversation_id ON public.chat_attachments (conversation_id);
+CREATE INDEX ix_chat_attachments_message_id ON public.chat_attachments (message_id);
+
+CREATE TABLE public.growth_intervals (
+    id serial PRIMARY KEY,
+    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_growth_interval_order CHECK (ended_at > started_at)
+);
+
+CREATE INDEX ix_growth_interval_end ON public.growth_intervals (user_id, ended_at);
+
+CREATE TABLE public.growth_todos (
+    id serial PRIMARY KEY,
+    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    day date NOT NULL,
+    title character varying(140) NOT NULL,
+    done boolean NOT NULL,
+    request_id character varying(80) NOT NULL,
+    CONSTRAINT uq_growth_todo_request UNIQUE (user_id, request_id)
+);
+
+CREATE INDEX ix_growth_todo_day ON public.growth_todos (user_id, day);
+
+CREATE TABLE public.growth_plans (
+    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    day date NOT NULL,
+    generated_at timestamp with time zone NOT NULL,
+    mode character varying(16) NOT NULL,
+    items jsonb NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
+
 
 --
 -- PostgreSQL database dump complete
