@@ -4,7 +4,7 @@ const statuses={pending:'等待处理',running:'正在处理',success:'已完成
 function stopStudyPolling(){clearTimeout(studyPoll);}
 function pollStudy(callback){stopStudyPolling();const scope=viewScope();studyPoll=setTimeout(async()=>{if(!state.user||!sameView(scope))return;try{await callback();}catch(e){if(sameView(scope))toast(e.message);}},3000);}
 function renderNoCourse(){$('#workspace').innerHTML=heading('01','我的课程','')+'<section class="panel empty"><strong>暂无课程</strong><button class="btn" data-action="new-course">＋ 创建课程</button></section>';}
-async function switchCourse(id){
+async function switchCourse(id,view='chat'){
   if(state.busy){if($('#course-select'))$('#course-select').value=state.course?.id||'';toast('请等待当前回答完成');return;}
   saveChatDraft();stopStudyPolling();state.courseEpoch=(state.courseEpoch||0)+1;state.historyReturnCourse=null;
   if($('#modal').open)$('#modal').close();
@@ -20,7 +20,7 @@ async function switchCourse(id){
     }else state.courseLibrary=null;
     state.points=await api('/knowledge-points');await refreshConversations();
   }
-  await navigate('chat');
+  await navigate(view);
 }
 function courseWelcome(){
   const topic=state.points[0]?.name;

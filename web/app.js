@@ -6,7 +6,7 @@ const types = {single_choice:'单选题',multiple_choice:'多选题',true_false:
 const answerStyles={basic:{label:'基础讲解',description:'解释概念和条件，必要时举例。'},concise:{label:'简洁回答',description:'直接给出结论和关键说明。'},detailed:{label:'详细讲解',description:'展开定义、推导步骤和常见易错点。'},guided:{label:'逐步引导',description:'通过提示分步解题。'},review:{label:'考前复习',description:'整理核心结论、易混点和复习提纲。'}};
 function answerStyleInfo(value=state.user?.answer_style){return answerStyles[value]||answerStyles.basic;}
 function answerStyleOptions(){return Object.entries(answerStyles).map(([value,style])=>`<option value="${value}" ${state.user?.answer_style===value?'selected':''}>${style.label}</option>`).join('');}
-const iconPaths={chat:'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z',materials:'M4 4h6l2 3h8v13H4z',notebook:'M4 4h7a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4z M14 7a3 3 0 0 1 3-3h3v15h-2a4 4 0 0 0-4 2',history:'M3 11a9 9 0 1 1 2.7 7 M3 4v7h7 M12 7v5l3 2',assessments:'M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 12l2 2 5-5 M8 18h7',banks:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5',menu:'M4 6h16 M4 12h16 M4 18h16',plus:'M12 5v14 M5 12h14',arrow:'M5 12h14 M13 6l6 6-6 6',upload:'M12 16V4 M7 9l5-5 5 5 M4 16v4h16v-4',copy:'M9 9h12v12H9z M5 15H3V3h12v2',dialogue:'M14 13H9l-4 3v-3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2z M18.5 8H20a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v3l-4-3h-3a2 2 0 0 1-2-2v-1 M6.5 8.5h5',chevron:'M9 5l7 7-7 7',close:'M6 6l12 12 M6 18L18 6',check:'M5 12l4 4L19 6',search:'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',logout:'M9 4H4v16h5 M13 8l4 4-4 4 M8 12h13','practice-center':'M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 12l2 2 5-5 M8 18h7',paperclip:'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',file:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6',image:'M3 5h18v14H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 16l-5-5L5 21',sheet:'M4 4h16v16H4z M4 10h16 M4 15h16 M10 4v16'};
+const iconPaths={growth:'M4 19h16 M6 15l5-5 3 3 6-8 M15 5h5v5',calendar:'M3 6h18v15H3z M3 10h18 M7 3v5 M17 3v5',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 6v6l4 2',spark:'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',target:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0 M12 12h.01',chat:'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z',materials:'M4 4h6l2 3h8v13H4z',notebook:'M4 4h7a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4z M14 7a3 3 0 0 1 3-3h3v15h-2a4 4 0 0 0-4 2',history:'M3 11a9 9 0 1 1 2.7 7 M3 4v7h7 M12 7v5l3 2',assessments:'M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 12l2 2 5-5 M8 18h7',banks:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5',menu:'M4 6h16 M4 12h16 M4 18h16',plus:'M12 5v14 M5 12h14',arrow:'M5 12h14 M13 6l6 6-6 6',upload:'M12 16V4 M7 9l5-5 5 5 M4 16v4h16v-4',copy:'M9 9h12v12H9z M5 15H3V3h12v2',dialogue:'M14 13H9l-4 3v-3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2z M18.5 8H20a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v3l-4-3h-3a2 2 0 0 1-2-2v-1 M6.5 8.5h5',chevron:'M9 5l7 7-7 7',close:'M6 6l12 12 M6 18L18 6',check:'M5 12l4 4L19 6',search:'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',logout:'M9 4H4v16h5 M13 8l4 4-4 4 M8 12h13','practice-center':'M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 12l2 2 5-5 M8 18h7',paperclip:'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',file:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6',image:'M3 5h18v14H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 16l-5-5L5 21',sheet:'M4 4h16v16H4z M4 10h16 M4 15h16 M10 4v16'};
 function attachmentIcon(name){
   const n=(name||'').toLowerCase();
   if(/\.(png|jpg|jpeg|gif|webp)$/.test(n))return icon('image');
@@ -266,7 +266,7 @@ async function submitAuth(form){
   finally{state.authPending=false;form.setAttribute('aria-busy','false');form.querySelectorAll('button').forEach(b=>b.disabled=false);button.innerHTML=(register?'注册':'登录')+' '+icon('arrow');}
 }
 function shell(){
-  const pages=[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习']];
+  const pages=[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习'],['growth','成长中心']];
   const active=v=>state.view===v||(v==='practice-center'&&['assessments','banks','questions','practice','assessment'].includes(state.view));
   const courses=state.courses?.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join('');
   $('#root').innerHTML=`<div class="study-shell">
@@ -461,7 +461,13 @@ async function openChatDiscussion(cid,anchorId=null){
   }
 }
 
-async function navigate(view){if(view==='practice-center')view=state.practiceTab||'assessments';if(state.view==='chat')saveChatDraft();stopStudyPolling();const scope=beginView(view);state.page=1;state.historyReturnCourse=null;shell();if(!state.course){renderNoCourse();return;}$('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';try{if(['materials','notebook','assessments'].includes(view)){await renderStudyView(view);return;}if(view==='chat'){await loadMessages();if(sameView(scope))renderChat();}else if(view==='history')await renderHistory();else if(view==='banks')await renderBanks();}catch(e){if(sameView(scope))toast(e.message);}}
+async function navigate(view){if(view==='practice-center')view=state.practiceTab||'assessments';if(state.view==='chat')saveChatDraft();stopStudyPolling();const scope=beginView(view);state.page=1;state.historyReturnCourse=null;
+  if(globalThis.location && (view==='growth'||location.hash==='#growth')){
+    history.replaceState(null,'',location.pathname+location.search+(view==='growth'?'#growth':''));
+  }
+  shell();
+  if(view==='growth'){await renderGrowth();return;}
+  if(!state.course){renderNoCourse();return;}$('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';try{if(['materials','notebook','assessments'].includes(view)){await renderStudyView(view);return;}if(view==='chat'){await loadMessages();if(sameView(scope))renderChat();}else if(view==='history')await renderHistory();else if(view==='banks')await renderBanks();}catch(e){if(sameView(scope))toast(e.message);}}
 function historyPointCount(count,selected){
   return selected?`已选 ${selected} / ${count}`:`${count} 项`;
 }
@@ -859,7 +865,7 @@ document.addEventListener('click',async e=>{
     if(a==='ai-models')await loadAiModels();
     if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}await navigate(b.dataset.view);}
     if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
-    if(a==='logout'){stopStudyPolling();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;renderLogin();}
+    if(a==='logout'){stopStudyPolling();await globalThis.growthPresence?.stop();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;renderLogin();}
     if(a==='toggle-chat-history')setChatHistoryOpen(!$('#chat-history').hasAttribute('data-open'));
     if(a==='new-chat')await openChatDiscussion(null);
     if(a==='practice-tab'){const tab=b.dataset.tab;if(state.practiceTab===tab)return;state.practiceTab=tab;await navigate(tab);}
@@ -971,6 +977,6 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();$('#chat-form').requestSubmit();
   }
 });
-async function initialize(){state.health=await api('/health');state.courses=await api('/courses');let selected;try{selected=Number(sessionStorage.getItem('study:course:'+state.user.id));}catch{}await switchCourse(state.courses.some(c=>c.id===selected)?selected:(state.courses.find(c=>c.name==='数据库系统概论')||state.courses[0])?.id);}
+async function initialize(){globalThis.growthPresence?.start();state.health=await api('/health');state.courses=await api('/courses');let selected;try{selected=Number(sessionStorage.getItem('study:course:'+state.user.id));}catch{}await switchCourse(state.courses.some(c=>c.id===selected)?selected:(state.courses.find(c=>c.name==='数据库系统概论')||state.courses[0])?.id,globalThis.location?.hash==='#growth'?'growth':'chat');}
 document.addEventListener('DOMContentLoaded',async()=>{try{state.health=await api('/health');state.user=await api('/me');await initialize();}catch(e){if(state.user)toast(e.message);else renderLogin();}});
 

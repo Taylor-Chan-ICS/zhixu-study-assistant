@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
+from sqlalchemy import Column, Integer, String, Text, Date, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
 from sqlalchemy.dialects.postgresql import JSONB
 from .db import Base
 
@@ -214,3 +214,34 @@ class ChatAttachment(Base):
     size = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     __table_args__ = (CheckConstraint('size > 0', name='ck_chat_attachment_size'),)
+
+
+class GrowthInterval(Base):
+    __tablename__ = 'growth_intervals'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    ended_at = Column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (Index('ix_growth_interval_end', 'user_id', 'ended_at'),
+                      CheckConstraint('ended_at > started_at', name='ck_growth_interval_order'))
+
+
+class GrowthTodo(Base):
+    __tablename__ = 'growth_todos'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    day = Column(Date, nullable=False)
+    title = Column(String(140), nullable=False)
+    done = Column(Boolean, nullable=False, default=False)
+    request_id = Column(String(80), nullable=False)
+    __table_args__ = (Index('ix_growth_todo_day', 'user_id', 'day'),
+                      UniqueConstraint('user_id', 'request_id', name='uq_growth_todo_request'))
+
+
+class GrowthPlan(Base):
+    __tablename__ = 'growth_plans'
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    day = Column(Date, primary_key=True)
+    generated_at = Column(DateTime(timezone=True), nullable=False)
+    mode = Column(String(16), nullable=False)
+    items = Column(JSONB, nullable=False)
