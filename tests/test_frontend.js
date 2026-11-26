@@ -14,14 +14,14 @@ function harness(browser={}){
   return {run:s=>vm.runInContext(s,c),requests,node:s=>document.querySelector(s),dispatch:(type,e)=>Promise.all(handlers[type].map(fn=>fn(e)))};
 }
 
-function navigationHarness(){
+function navigationHarness(browser={}){
   const historyWrites=[];
   const history={
     state:null,
     replaceState(state){this.state=state;historyWrites.push('replace');},
     pushState(state){this.state=state;historyWrites.push('push');}
   };
-  const h=harness({history});
+  const h=harness({history,...browser});
   h.run("document.body={classList:{remove(){}}}");
   return {...h,history,historyWrites,
     click:dataset=>h.dispatch('click',{target:{closest:()=>({dataset})}}),
@@ -52,6 +52,33 @@ test('main navigation seeds history once and restores views without adding entri
   await h.pop(notebook);
   assert.equal(h.node('#workspace').innerHTML,'notebook');
   assert.equal(h.historyWrites.length,3);
+});
+
+test('growth opens without a course and participates in browser back and forward',async()=>{
+  const location={pathname:'/',search:'',hash:''};
+  const h=navigationHarness({location});
+  h.run(`state.course=null;state.courses=[];state.navigationReady=true;
+    globalThis.renderGrowth=async()=>$('#workspace').innerHTML='成长中心'`);
+  await h.run("navigate('chat',{},'replace')");
+  const home=h.history.state;
+  await h.click({action:'navigate',view:'growth'});
+  const growth=h.history.state;
+  assert.equal(growth.studyPage.view,'growth');
+  assert.equal(h.node('#workspace').innerHTML,'成长中心');
+  await h.pop(home);
+  assert.match(h.node('#workspace').innerHTML,/暂无课程/);
+  await h.pop(growth);
+  assert.equal(h.node('#workspace').innerHTML,'成长中心');
+  assert.deepEqual(h.historyWrites,['replace','push']);
+});
+
+test('SQL drafts take precedence over the previous submitted answer',()=>{
+  const h=harness();
+  h.run("state.course.name='数据库系统概论'");
+  const markup=h.run(`codeWorkspace({id:1,draft:{answer:'SELECT 2',revision:'draft-2'}},'assessment-answer','SELECT 1')`);
+  assert.match(markup,/data-draft-revision="draft-2"/);
+  assert.match(markup,/>SELECT 2<\/textarea>/);
+  assert.doesNotMatch(markup,/SELECT 1/);
 });
 
 test('history restores the selected assessment question and discards an obsolete response',async()=>{
