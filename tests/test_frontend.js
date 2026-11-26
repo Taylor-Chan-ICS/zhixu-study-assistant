@@ -181,6 +181,20 @@ test('other courses show their own subject and knowledge without database prompt
   assert.match(html,/数据结构/);assert.match(html,/了解二叉树/);
   assert.doesNotMatch(html,/第三范式|BCNF|JOIN|数据库系统概论/);
 });
+test('course management options keep the current course and respect an in-flight answer',async()=>{
+  const h=harness();
+  h.run("state.course={id:7};courseModal=rename=>state.management=rename?'rename':'new';switchCourse=()=>{throw new Error('unexpected switch');}");
+  for(const value of ['new','rename']){
+    const target={id:'course-select',value};
+    await h.dispatch('change',{target});
+    assert.equal(target.value,7);
+    assert.equal(h.run('state.management'),value);
+  }
+  h.run("state.management=null;state.busy=true");
+  await h.dispatch('change',{target:{id:'course-select',value:'new'}});
+  assert.equal(h.run('state.management'),null);
+  assert.match(h.node('#toast').textContent,/等待/);
+});
 test('switching to the database course installs teaching text before opening study records',async()=>{
   const h=harness();
   await h.run(`document.body={classList:{remove(){}}};state.courses=[{id:1,name:'数据库系统概论'}];state.cid=null;callLog=[];api=async url=>{callLog.push(url);return url.endsWith('/builtin-library')?{available:true,source_count:31}:[];};refreshConversations=async()=>{callLog.push('conversations');};navigate=async()=>{callLog.push('chat');};switchCourse(1)`);

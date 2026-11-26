@@ -1,0 +1,176 @@
+/* Four course examples share the same stage and floating note. */
+study-demo {
+  --demo-ease: cubic-bezier(.2, .75, .22, 1);
+  display: block;
+  min-width: 0;
+  container-type: inline-size;
+  color: var(--ink);
+}
+.entry-demo { grid-area: example; width: min(100%, 530px); }
+.entry-page { isolation: isolate; }
+.entry-cover { position: relative; }
+.entry-cover::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -12% -8% -110% -8%;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 54% 57%, #fbe1d1bb, #fcf1e666 43%, transparent 70%);
+}
+.demo-stage { position: relative; isolation: isolate; height: 206px; }
+.demo-layer { position: absolute; inset: 0; pointer-events: none; }
+.demo-layer[data-position="front"] { z-index: 3; }
+.demo-layer[data-position="next"] { z-index: 2; }
+.demo-layer[data-position="stored"] { visibility: hidden; }
+.demo-sheet {
+  position: absolute;
+  inset: 17px 12% 30px 4%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 15px 18px;
+  border: 1px solid #17191c18;
+  border-radius: 18px;
+  background: var(--white);
+  box-shadow: 0 16px 35px -20px #30281e50, 0 3px 9px -6px #17191c28;
+  transform-origin: 55% 85%;
+}
+.demo-layer[data-position="next"] .demo-sheet { transform: translate(5%, -5px) rotate(3deg) scale(.96); background: #fff4ed; }
+.demo-layer[data-position="back"] .demo-sheet { transform: translate(-4%, 3px) rotate(-4deg) scale(.95); background: #f0eff0; }
+.demo-layer:not([data-position="front"]) .demo-sheet > * { opacity: 0; }
+.demo-sheet > header { display: flex; gap: 7px; align-items: center; }
+.demo-sheet > header .ui-icon { width: 16px; height: 16px; }
+.demo-sheet > header strong { font-size: 14px; font-weight: 550; white-space: nowrap; }
+.demo-note {
+  position: absolute;
+  right: 0;
+  bottom: 7px;
+  width: max-content;
+  max-width: 80%;
+  padding: 11px 16px;
+  border: 1px solid #eed5c6;
+  border-radius: 14px;
+  background: #fff1e7;
+  color: var(--peach-ink);
+  box-shadow: 0 7px 15px -10px #5d2a1a48;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.demo-layer:not([data-position="front"]) .demo-note { visibility: hidden; }
+.demo-example {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 10px;
+  padding-bottom: 10px;
+}
+.demo-example p { margin: 0; }
+.demo-prompt { font: 400 clamp(14px, 3.8cqw, 18px)/1.45 var(--display-font); }
+.demo-example .ui-icon { width: 15px; height: 15px; flex: none; }
+.demo-diagram { display: flex; align-items: center; justify-content: center; color: var(--peach-ink); }
+.demo-diagram > span, .demo-diagram b { display: grid; place-items: center; font: 400 15px/1 var(--display-font); }
+.demo-diagram > span { width: clamp(36px, 12cqw, 59px); height: 32px; border: 1px solid; background: #fffcf9; }
+.demo-diagram i { width: clamp(17px, 6cqw, 33px); height: 1px; background: currentColor; position: relative; font: italic 13px/1 Georgia, serif; display: flex; justify-content: center; align-items: flex-end; transform-origin: left; }
+.demo-diagram b { position: relative; width: clamp(48px, 14cqw, 68px); height: 43px; }
+.demo-diagram b::before { content: ""; position: absolute; width: 29px; height: 29px; border: 1px solid; transform: scale(1.15, .82) rotate(45deg); }
+.demo-diagram em { position: relative; font-style: normal; }
+.demo-file, .demo-search, .demo-result, .demo-answers, .demo-answers span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.demo-file { font-size: 14px; font-weight: 500; }
+.demo-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0 0 0 7px;
+  padding: 5px 0 2px 13px;
+  border-left: 1px solid var(--border-strong);
+  list-style: none;
+}
+.demo-topics li, .demo-answers span {
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.demo-search {
+  width: fit-content;
+  min-width: 53%;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 13px;
+}
+.demo-search span { display: inline-block; }
+.demo-result { align-items: baseline; font-size: 14px; line-height: 1.5; }
+.demo-result .ui-icon { align-self: flex-start; margin-top: 3px; color: var(--muted); }
+.demo-result mark { padding: 0 2px; color: var(--peach-ink); background: var(--peach); }
+.demo-result i { font-family: Georgia, serif; }
+.demo-answers .demo-selected { color: var(--peach-ink); background: var(--peach); }
+.demo-picker { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .demo-picker { display: block; width: auto; max-width: 100%; margin-top: 8px; }
+}
+.course-cover:has(.course-demo) { display: grid; grid-template-columns: minmax(0, .82fr) minmax(240px, 1.18fr); gap: 14px; padding: clamp(16px, 2.3vw, 30px); background: radial-gradient(ellipse at 80% 34%, #fbd8c3, transparent 70%), #fcf0e7; }
+.course-cover:has(.course-demo) .course-title h2 { font-size: clamp(26px, 2.4vw, 34px); text-wrap: balance; }
+.course-title .schema-prompt { display: flex; margin-top: 10px; padding: 0 13px; min-height: 34px; border: 1px solid #5d2a1a50; border-radius: 999px; }
+.course-demo .demo-sheet { inset-inline: 3% 9%; }
+@container (max-width: 440px) {
+  .demo-stage { min-height: 244px; }
+  .demo-sheet { bottom: 44px; }
+}
+@container (max-width: 355px) {
+  .demo-sheet { padding: 12px; }
+  .demo-note { padding: 7px 10px; font-size: 12px; }
+}
+@media (max-width: 720px) {
+  .entry-page { grid-template-areas: "brand" "title" "example" "access"; }
+  .entry-cover::before { inset: -50% -3% -500%; }
+  .course-cover:has(.course-demo) { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .course-title:has(.schema-prompt) { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
+  .course-cover:has(.course-demo) .course-title h2 { flex-basis: 100%; }
+  .course-title .schema-prompt { margin-top: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .demo-sheet { transition: transform .65s var(--demo-ease), background-color .55s; }
+  .demo-layer[data-position="front"] .demo-sheet > header { animation: demo-rise .45s var(--demo-ease) both; }
+  .demo-layer[data-position="front"] .demo-note { animation: demo-note-in .65s 1.45s var(--demo-ease) both, demo-drift 3.9s 2.1s ease-in-out infinite; }
+  .demo-layer[data-position="front"] .demo-search span { animation: demo-typing .65s steps(4, end) both; }
+  .demo-layer[data-position="front"] .demo-diagram > * { animation: demo-rise .45s var(--draw-delay, 0s) var(--demo-ease) both; }
+  .demo-layer[data-position="front"] .demo-diagram i { animation-name: demo-connect; }
+  .demo-diagram > :nth-child(2) { --draw-delay: .2s; }
+  .demo-diagram > :nth-child(3) { --draw-delay: .45s; }
+  .demo-diagram > :nth-child(4) { --draw-delay: .7s; }
+  .demo-diagram > :nth-child(5) { --draw-delay: .95s; }
+  .demo-layer[data-position="front"] :is(.demo-topics li, .demo-result, .demo-selected .ui-icon) {
+    animation: demo-rise .45s var(--appear-after, .6s) var(--demo-ease) both;
+  }
+  .demo-topics li:nth-child(2), .demo-result { --appear-after: .95s; }
+  .demo-layer[data-position="front"] .demo-selected { animation: demo-grade .45s .6s both; }
+  study-demo:not([data-playing]) .demo-layer * { animation-play-state: paused !important; }
+  .entry-cover h1, .page-heading h1 { animation: heading-in .42s var(--demo-ease, ease-out) both; }
+  .question-link, .course-title .schema-prompt { transition: transform .2s ease, background-color .2s ease; }
+  @media (hover: hover) {
+    .question-link:hover, .course-title .schema-prompt:hover { transform: translateY(-2px); }
+  }
+  @supports (animation-timeline: view()) {
+    .entry-demo .demo-stage {
+      animation: demo-scroll linear both;
+      animation-timeline: view();
+      animation-range: exit 0% exit 100%;
+    }
+  }
+}
+@keyframes heading-in { from { opacity: .7; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+@keyframes demo-scroll { from { transform: none; } to { transform: translateY(14px) scale(.96); } }
+@keyframes demo-grade { from { color: var(--ink); background: var(--soft); } to { color: var(--peach-ink); background: var(--peach); } }
+@keyframes demo-typing { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes demo-rise { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes demo-note-in { from { opacity: 0; transform: translate(14px, 9px) rotate(2deg); } to { opacity: 1; transform: none; } }
+@keyframes demo-connect { from { opacity: 0; transform: scaleX(0); } to { opacity: 1; transform: scaleX(1); } }
+@keyframes demo-drift { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }

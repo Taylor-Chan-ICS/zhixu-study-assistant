@@ -47,7 +47,22 @@ function courseWelcome(){
     [topic?'了解'+topic:'制定学习计划','',topic?'什么是'+topic+'？请用一个具体例子解释。':'请帮我规划这门课程的学习方法。'],
     ['举个例子','','请结合这门课程的实际例子，解释一个核心概念，并指出常见误区。']
   ];
-  return `<div class="welcome"><div class="welcome-symbol">${icon('dialogue')}</div><span class="welcome-kicker">${esc(state.course?.name||'课程')}</span><h2>开始提问</h2><div class="prompt-grid">${prompts.map(([title,hint,text])=>`<button class="prompt" data-action="prompt" data-text="${esc(text)}"><span class="prompt-icon">${icon('chat')}</span><span><strong>${esc(title)}</strong>${hint?`<small>${esc(hint)}</small>`:''}</span>${icon('chevron')}</button>`).join('')}<button class="prompt" data-action="navigate" data-view="history"><span class="prompt-icon">${icon('history')}</span><span><strong>搜索历史问答</strong></span>${icon('chevron')}</button><button class="prompt" data-action="navigate" data-view="notebook"><span class="prompt-icon">${icon('notebook')}</span><span><strong>查看课程知识点</strong></span>${icon('chevron')}</button></div></div>`;
+  const chapterCount=new Set(state.points.map(p=>p.chapter).filter(Boolean)).size;
+  const contents=[chapterCount?`${chapterCount} 章`:'',`${state.points.length} 个知识点`].filter(Boolean).join(' · ');
+  return `<div class="course-opening">
+    <div class="course-cover">
+      <div class="course-title"><h2>${esc(state.course?.name||'课程')}</h2>
+        <button data-action="navigate" data-view="notebook" aria-label="查看课程知识点，${contents}">${contents} ${icon('arrow')}</button>
+        ${database?`<button class="schema-prompt" data-action="prompt" data-text="请用学生选课的例子解释多对多联系，以及如何把它转换成关系表。">问学生选课关系 ${icon('arrow')}</button>`:''}
+      </div>
+      <study-demo class="course-demo" role="region" aria-label="学习助手跨课程功能演示"></study-demo>
+    </div>
+    <div class="question-index">
+      <h3>开始提问</h3>
+      ${prompts.map(([title,hint,text])=>`<button class="question-link" data-action="prompt" data-text="${esc(text)}"><strong>${esc(title)}</strong>${hint?`<small>${esc(hint)}</small>`:''}${icon('arrow')}</button>`).join('')}
+      <button class="memory-link" data-action="navigate" data-view="history">${icon('history')}搜索历史问答 ${icon('arrow')}</button>
+    </div>
+  </div>`;
 }
 function courseModal(rename=false){modal(rename?'重命名课程':'新增课程',`<form id="course-form" data-rename="${rename?'yes':''}"><label>课程名称<input name="name" value="${rename?esc(state.course.name):''}" maxlength="160" placeholder="例如：数据结构" required></label><label>课程说明（可选）<textarea name="description" maxlength="3000">${rename?esc(state.course.description):''}</textarea></label><button class="btn" type="submit">${rename?'保存名称':'创建课程'}</button></form>`);}
 function materialFileUrl(value,id){
@@ -305,7 +320,6 @@ async function renderNotebook(){
   const [n,points]=await Promise.all([api(`/courses/${state.course.id}/notebook`),api('/knowledge-points')]);
   if(!currentRequest(scope)||state.view!=='notebook')return;
   state.notebook=n;state.points=points;
-  const counter=$('.course-card>.small');if(counter)counter.textContent=state.points.length+' 个知识点';
   const preset=n.points.some(p=>p.catalog_number!=null);
   const title=preset?'课程知识点':'知识整理';
   const intro='';
@@ -567,4 +581,17 @@ document.addEventListener('click',async e=>{
     if(a==='material-list-page'){state.materialPage=Number(b.dataset.page);renderMaterials();}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
-document.addEventListener('change',async e=>{if(e.target.name==='attachment_only'&&e.target.closest('#material-form'))updateMaterialUploadMode(e.target.closest('#material-form'));if(e.target.name==='basis'&&e.target.form?.id==='quiz-form')syncQuizBasis(e.target.form);if(e.target.id==='course-select'){try{await switchCourse(Number(e.target.value));}catch(err){toast(err.message);}}});
+document.addEventListener('change',async e=>{
+  const control=e.target;
+  if(control.name==='attachment_only'&&control.closest('#material-form'))updateMaterialUploadMode(control.closest('#material-form'));
+  if(control.name==='basis'&&control.form?.id==='quiz-form')syncQuizBasis(control.form);
+  if(control.id!=='course-select')return;
+  const value=control.value;
+  if(value==='new'||value==='rename'){
+    control.value=state.course?.id||'';
+    if(state.busy){toast('请等待当前回答完成');return;}
+    courseModal(value==='rename');
+    return;
+  }
+  try{await switchCourse(Number(value));}catch(err){toast(err.message);}
+});

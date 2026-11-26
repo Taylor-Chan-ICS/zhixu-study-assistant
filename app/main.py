@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from . import config, ai, imports, study, material_attachments, chen, question_topics, grading
+from .growth import router as growth_router
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
 from .drafts import clear_submitted_draft, router as draft_router
@@ -43,6 +44,7 @@ async def lifespan(app):
 app = FastAPI(title='知序 · 个人学习助手', version='0.2.0', description='自建课程、课件知识整理、学习记忆与历史考察。', lifespan=lifespan)
 API = '/api/v1'
 app.include_router(draft_router)
+app.include_router(growth_router)
 app.include_router(study_router)
 app.include_router(ai_status_router)
 
