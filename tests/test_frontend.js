@@ -744,21 +744,20 @@ test('subjective attempt labels keep a partial score separate from objective cor
 test('materials-based assessments omit history-only inputs even if they contain old values',async()=>{
   const h=harness();
   h.run('FormData=class{constructor(form){return form.fields;}}');
-  const form=h.node('#quiz-form'),details={hidden:false};
-  const fields=basis=>[['basis',basis],['count','3'],['difficulty','适中'],['question_type','single_choice'],['start','2026-11-08T22:10'],['end','2026-11-08T22:11'],['knowledge_point_ids','2']];
-  Object.assign(form,{id:'quiz-form',fields:fields('materials'),elements:{basis:{name:'basis',value:'materials',form},start:{},end:{},knowledge_point_ids:{}},querySelector:()=>details});
+  const form=h.node('#quiz-form'),historyGroups=[{hidden:false,disabled:false},{hidden:false,disabled:false}];
+  const fields=basis=>[['basis',basis],['count','3'],['difficulty','适中'],['question_type','single_choice'],['start','2026-11-08T22:10'],['end','2026-11-08T22:11'],['knowledge_point_ids','2'],['knowledge_point_ids','7']];
+  Object.assign(form,{id:'quiz-form',fields:fields('materials'),elements:{basis:{name:'basis',value:'materials',form}},querySelectorAll:()=>historyGroups});
   await h.dispatch('change',{target:form.elements.basis});
-  assert.equal(details.hidden,true);
-  for(const input of ['start','end','knowledge_point_ids'])assert.equal(form.elements[input].disabled,true);
+  assert.ok(historyGroups.every(group=>group.hidden&&group.disabled));
   const payload=JSON.parse(h.run("JSON.stringify(quizPayload(document.querySelector('#quiz-form')))"));
   assert.deepEqual(payload,{basis:'materials',count:3,difficulty:'适中',question_type:'single_choice'});
   form.elements.basis.value='history';form.fields=fields('history');
   await h.dispatch('change',{target:form.elements.basis});
-  assert.equal(details.hidden,false);
-  for(const input of ['start','end','knowledge_point_ids'])assert.equal(form.elements[input].disabled,false);
+  assert.ok(historyGroups.every(group=>!group.hidden&&!group.disabled));
   const history=JSON.parse(h.run("JSON.stringify(quizPayload(document.querySelector('#quiz-form')))"));
+  assert.equal(history.start_time,'2026-11-08T22:10:00+08:00');
   assert.equal(history.end_time,'2026-11-08T22:12:00+08:00');
-  assert.deepEqual(history.knowledge_point_ids,[2]);
+  assert.deepEqual(history.knowledge_point_ids,[2,7]);
 });
 test('ranked history escapes highlighted excerpts and keeps the original answer available',async()=>{
   const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams({keyword:'3NF'});");
