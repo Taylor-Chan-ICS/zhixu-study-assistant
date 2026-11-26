@@ -457,7 +457,6 @@ function historyFilters(params=new URLSearchParams()){
         <span id="history-keyword-hint" class="small muted">如需输入多个词，用空格分开。</span>
       </div>
       <label class="history-select">问答类型<select name="role"><option value="">全部问答</option><option value="user"${role==='user'?' selected':''}>仅提问</option><option value="assistant"${role==='assistant'?' selected':''}>仅回答</option></select></label>
-      <label class="history-select">排序方式<select name="sort"><option value="auto">优先最相关</option><option value="recent"${params.get('sort')==='recent'?' selected':''}>优先最新</option></select></label>
     </div>
     <label>开始时间<input name="start" type="datetime-local" value="${esc(start)}"${start?' data-filled':''}></label>
     <label>结束时间<input name="end" type="datetime-local" value="${esc(end)}"${end?' data-filled':''}></label>
@@ -468,7 +467,16 @@ function historyFilters(params=new URLSearchParams()){
 function renderHistory(){
   const params=new URLSearchParams(state.historySearches.get(historySearchKey()));
   state.page=Number(params.get('page'))||1;
-  $('#workspace').innerHTML=heading('02','学习记忆','')+historyFilters(params)+'<div id="history-results"></div>';
+  $('#workspace').innerHTML=heading('02','学习记忆','')+historyFilters(params)+`
+    <p id="history-summary" class="small muted filter-summary" hidden></p>
+    <div class="results-head history-results-head">
+      <span id="history-count" aria-live="polite"></span>
+      <select id="history-sort" aria-label="按时间排序">
+        <option value="recent">从近到远</option>
+        <option value="oldest"${params.get('sort')==='oldest'?' selected':''}>从远到近</option>
+      </select>
+    </div>
+    <div id="history-results"></div>`;
   return loadHistory({keepFilters:true});
 }
 function syncDateTimeField(input){
@@ -516,10 +524,11 @@ function historyItem(message){
     <div class="message-footer">${tags(message.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${message.id}">编辑知识点</button></div>
   </article>`;
 }
-async function loadHistory({keepFilters=false}={}){
+async function loadHistory({keepFilters=false,sort}={}){
   const request=viewRequest('history-search');
-  const key=historySearchKey(),saved=state.historySearches.get(key);
-  const params=keepFilters?new URLSearchParams(saved):filterParams($('#history-form'));
+  const key=historySearchKey(),saved=new URLSearchParams(state.historySearches.get(key));
+  const params=keepFilters?saved:filterParams($('#history-form'));
+  params.set('sort',(sort??saved.get('sort'))==='oldest'?'oldest':'recent');
   params.set('page',state.page);
   state.historySearches.set(key,params.toString());
   const results=$('#history-results');
@@ -529,6 +538,8 @@ async function loadHistory({keepFilters=false}={}){
     [r,points]=await Promise.all([api('/history?'+params),api('/knowledge-points')]);
   }catch(error){
     if(currentRequest(request)){
+      $('#history-summary').hidden=true;
+      $('#history-count').textContent='';
       results.innerHTML=`<div class="panel empty"><strong>暂时无法加载搜索结果</strong><p role="alert">${esc(error.message)}</p><div class="row wrap"><button class="btn secondary" data-action="retry-history">重试搜索</button><button class="btn quiet" data-action="clear-history">清空所有条件</button></div></div>`;
     }
     return;
@@ -553,13 +564,14 @@ async function loadHistory({keepFilters=false}={}){
   }else if(ids.length||f.start_time||f.end_time||f.role){
     reason='试试减少筛选条件。';
   }
-  const sortLabel=r.sort==='relevance'?'按相关性排列':'按时间从近到远';
   const roleLabel=f.role==='user'?' · 仅提问':f.role==='assistant'?' · 仅回答':'';
   const suggestion=r.suggested_keyword?`<button class="btn secondary" data-action="history-suggestion" data-word="${esc(r.suggested_keyword)}">试搜「${esc(r.suggested_keyword)}」</button>`:'';
   const items=r.items.length?r.items.map(historyItem).join(''):`<div class="panel empty"><strong>未找到记录</strong>${reason?`<p>${esc(reason)}</p>`:''}<div class="row wrap">${suggestion}<button class="btn quiet" data-action="clear-history">清空所有条件</button></div></div>`;
-  $('#history-results').innerHTML=`${f.start_time||f.end_time||f.keyword||names.length||f.role?`<p class="small muted filter-summary">${esc(range)} · ${f.keyword?'正文关键词：'+esc(f.keyword):'不限关键词'} · ${names.length?'任一知识点：'+esc(names.join('、')):'不限知识点'}${roleLabel}</p>`:''}
-    <div class="results-head"><span>检索结果 <strong>${r.total}</strong></span><span class="muted">${sortLabel} · 北京时间</span></div>
-    ${items}${pagination(r.total,state.page,r.page_size||20)}`;
+  const summary=$('#history-summary');
+  summary.hidden=!(f.start_time||f.end_time||f.keyword||names.length||f.role);
+  summary.textContent=`${range} · ${f.keyword?'正文关键词：'+f.keyword:'不限关键词'} · ${names.length?'任一知识点：'+names.join('、'):'不限知识点'}${roleLabel}`;
+  $('#history-count').innerHTML=`检索结果 <strong>${r.total}</strong>`;
+  results.innerHTML=items+pagination(r.total,state.page,r.page_size||20);
 }
 function isSqlCourse(){
   return /数据库|\bsql\b|database/i.test(state.course?.name||'');
@@ -862,6 +874,10 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('change',e=>{
   const control=e.target;
+  if(control.id==='history-sort'){
+    state.page=1;
+    return loadHistory({keepFilters:true,sort:control.value});
+  }
   if(control.type==='datetime-local')syncDateTimeField(control);
   if(control.type==='checkbox'&&control.name==='knowledge_point_ids'){
     const chapter=control.closest('.chapter-point-picker > details');
