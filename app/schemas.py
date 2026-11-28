@@ -2,7 +2,7 @@ from datetime import datetime
 import re
 from typing import Annotated, Optional, List, Literal
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints, field_validator, model_validator
-from .chen import ChenDiagram
+from .diagrams import MessageDiagram
 
 class Input(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -130,4 +130,4 @@ class AIAnswer(Input):
     knowledge_point_ids: List[int] = Field(default_factory=list, max_length=40)
     reference_ids: List[int] = Field(default_factory=list, max_length=40)
     material_reference_ids: List[int] = Field(default_factory=list, max_length=20)
-    diagram: Optional[ChenDiagram] = None
+    diagram: Optional[MessageDiagram] = None

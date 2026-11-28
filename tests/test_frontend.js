@@ -282,6 +282,75 @@ test('course notebook ends at the chapter tree even when background jobs have re
   assert.doesNotMatch(html,/整理任务与覆盖范围|预置资料|来源编号|后台收录记录|c99/);
   assert.ok(html.endsWith('</details></div>'));
 });
+test('custom notebook groups chapter spacing variants without showing the material job panel',async()=>{
+  const h=harness();
+  h.run("beginView('notebook')");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const loading=h.run('renderNotebook()');
+  const points=[
+    {id:1,chapter:'第一章  宏观经济学的科学',name:'模型'},
+    {id:2,chapter:'第一章 宏观经济学的科学',name:'变量'}
+  ];
+  h.requests[0].resolve({points,keywords:[],tasks:[
+    {id:42,kind:'material',status:'failed',mode:'openai',material_name:'macro_ch_2.pptx',error:'OpenAI 连接失败或超时'}
+  ]});
+  h.requests[1].resolve(points);
+  await loading;
+  const html=h.node('#workspace').innerHTML;
+  assert.equal((html.match(/data-chapter="第一章 宏观经济学的科学"/g)||[]).length,1);
+  assert.match(html,/2 个知识点/);
+  assert.doesNotMatch(html,/资料整理进度|macro_ch_2\.pptx|OpenAI 连接失败或超时/);
+});
+test('macroeconomics notebook omits the introduction and previews the selected textbook section',async()=>{
+  const h=harness();
+  h.run("state.course.name='中级宏观经济学';beginView('notebook')");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const loading=h.run('renderNotebook()');
+  const points=[{id:1,chapter:'第一章  宏观经济学的科学',name:'已隐藏的知识点'}];
+  h.requests[0].resolve({points,keywords:[{name:'已隐藏的关键词',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
+    material_id:53,title:'宏观经济学',status:'success',original_url:'/api/v1/materials/53/original?inline=true',
+    entries:[
+      {title:'第1章 宏观经济学科学',page:21,children:[{title:'1.1 宏观经济学家研究什么',page:22,children:[]}]},
+      {title:'第2章 宏观经济学的数据',page:34,children:[
+        {title:'2.1 国内生产总值',page:35,printed_page:18,children:[]},
+        {title:'2.2 消费者价格指数',page:39,children:[]}
+      ]}
+    ]
+  }});
+  h.requests[1].resolve(points);
+  await loading;
+  const html=h.node('#workspace').innerHTML;
+  assert.doesNotMatch(html,/宏观经济学(?:的)?科学|已隐藏的知识点|已隐藏的关键词|宏观经济学家研究什么/);
+  assert.match(html,/data-action="outline-textbook" data-outline-path="0\.0"[^>]+><span>2\.1 国内生产总值<\/span><small>教材原文 ↗<\/small>/);
+  h.node('[data-textbook-image]').addEventListener=()=>{};
+  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'0.0'}})}});
+  assert.equal(h.node('#modal').open,true);
+  const preview=h.node('#modal-content').innerHTML;
+  assert.match(preview,/2\.1 国内生产总值[\s\S]+印刷第 18 页起/);
+  assert.match(preview,/data-start="35" data-end="39" data-page="35"/);
+  assert.match(preview,/src="\/api\/v1\/materials\/53\/textbook-outline\/page\?page=35"/);
+  assert.match(preview,/href="\/api\/v1\/materials\/53\/original\?inline=true#page=35"/);
+});
+test('textbook preview keeps its image and PDF jump in sync when turning pages',()=>{
+  const h=harness();
+  h.run(`const viewer={dataset:{start:'35',end:'39',page:'35',pagePath:'/api/v1/materials/53/textbook-outline/page',pdf:'true'},querySelector:$};
+    $('[data-textbook-original]').hash='#page=35';
+    turnTextbookPage({closest:()=>viewer,dataset:{step:'1'}})`);
+  assert.equal(h.node('[data-textbook-image]').src,'/api/v1/materials/53/textbook-outline/page?page=36');
+  assert.equal(h.node('[data-textbook-original]').hash,'page=36');
+  assert.equal(h.node('[data-textbook-page]').textContent,'PDF 第 36 页');
+});
+test('textbook outline preview is available in any course and labels unresolved locations',()=>{
+  const h=harness();
+  h.run(`state.course.name='国际金融学';beginView('notebook');
+    state.notebook={textbook_outline:{material_id:12,title:'国际金融教材',original_url:'/api/v1/materials/12/original?inline=true',
+      entries:[{title:'第一章 汇率',page:12,children:[{title:'1.1 汇率制度',page:null,source_page:7,children:[]}]}]}}`);
+  h.node('[data-textbook-image]').addEventListener=()=>{};
+  assert.match(h.run('notebookTextbookOutline(state.notebook.textbook_outline)'),/目录原页 ↗/);
+  h.run("openOutlineTextbook('0.0')");
+  assert.match(h.node('#modal-content').innerHTML,/目录原页 · PDF 第 7 页/);
+  assert.match(h.node('#modal-content').innerHTML,/src="\/api\/v1\/materials\/12\/textbook-outline\/page\?page=7"/);
+});
 test('chat directory independently folds chapters and sections and prompts with the leaf name',()=>{
   const h=harness();
   h.run("state.points=[{name:'基本表的定义、删除与修改',chapter:'第3章 SQL',description:'基础 · 数据定义',catalog_number:39},{name:'SQL 安全',chapter:'第4章 安全',description:'基础 · 数据定义',catalog_number:71},{name:'队列',chapter:'结构',description:'用户笔记 · 不属于小节'}]");
@@ -598,12 +667,14 @@ test('parsed material detail keeps source paging and ignores late detail request
 test('material upload stays open and a renamed preset remains in its category',async()=>{
   const h=harness(),preset=materialWithOriginal('pdf',{display_name:'课堂 & 笔记.pdf'});
   preset.original_file.filename='第 1 章.pdf';
+  preset.category='slides';
   h.run("beginView('materials');state.materialTab='slides'");
   const loading=h.run("renderStudyView('materials')");
   const workspace=h.node('#workspace').innerHTML;
   assert.match(workspace,/<section class="material-upload"/);
   assert.doesNotMatch(workspace,/<details class="material-upload"/);
-  assert.match(workspace,/文件名（可选，留空使用原文件名）<input type="text" name="display_name" maxlength="255">/);
+  assert.match(workspace,/name="file"[^>]+\bmultiple\b/);
+  assert.match(workspace,/文件名（可选）<input type="text" name="display_name" maxlength="255">/);
   h.requests[0].resolve({items:[preset],total:1});await loading;
   assert.match(h.node('#materials-list').innerHTML,/查看文字<\/button>\s*<button class="btn quiet" data-action="material-rename" data-id="7">更名/);
   await h.dispatch('click',{target:{closest:()=>({dataset:{action:'material-rename',id:'7'}})}});
@@ -645,49 +716,107 @@ test('material deletion asks for confirmation and refreshes the active category'
   assert.match(h.node('#materials-list').innerHTML,/该分类下还没有资料/);
   assert.equal(h.node('#toast').textContent,'资料已删除');
 });
-function materialUploadForm(attachmentOnly,size){
-  const button={disabled:false,textContent:''},help={textContent:''};
-  return {id:'material-form',dataset:{},elements:{attachment_only:{value:String(attachmentOnly)},file:{files:[{name:'课件.pdf',size}],accept:''},display_name:{value:''}},querySelector:s=>s==='[data-material-help]'?help:button,reset(){this.elements.attachment_only.value='false';this.elements.file.files=[];this.elements.display_name.value='';},button,help};
+function materialUploadForm(files, options={}){
+  const nodes=new Map();
+  const get=selector=>{if(!nodes.has(selector))nodes.set(selector,{});return nodes.get(selector);};
+  const form={id:'material-form',dataset:{},elements:{
+    attachment_only:{value:String(options.attachmentOnly??false)},file:{files},
+    category:{value:options.category||'auto'},display_name:{value:''}},querySelector:get};
+  return {form,get};
 }
-function mockMaterialFormData(h){h.run('FormData=class extends Map{constructor(form){super();this.set("file",form.elements.file.files[0]);this.set("attachment_only",form.elements.attachment_only.value);this.set("display_name",form.elements.display_name.value);}};');}
-test('upload mode updates accepted files, scan guidance and the configured size limit',async()=>{
-  const h=harness(),form=materialUploadForm(true,1);
-  h.run('state.health.limits={material_bytes:20971520,material_attachment_bytes:262144000}');
-  await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
-  assert.match(form.elements.file.accept,/\.ppt,/);assert.match(form.elements.file.accept,/\.doc,/);assert.match(form.elements.file.accept,/\.csv,\.xlsx,\.png,/);assert.match(form.help.textContent,/250 MB/);assert.match(form.help.textContent,/支持扫描件/);assert.equal(form.button.textContent,'保存附件 ↗');
-  form.elements.attachment_only.value='false';await h.dispatch('change',{target:{name:'attachment_only',closest:()=>form}});
-  assert.equal(form.elements.file.accept,'.pdf,.pptx,.docx,.txt,.md');assert.match(form.help.textContent,/20 MB/);assert.match(form.help.textContent,/扫描件.*仅保存附件/);assert.equal(form.button.textContent,'上传并自动整理 ↗');
+const materialTick=()=>new Promise(resolve=>setImmediate(resolve));
+async function chooseMaterialFiles(h, form){
+  h.run('FormData=class extends Map{}');
+  await h.dispatch('change',{target:{name:'file',form,files:form.elements.file.files}});
+}
+const submitMaterialForm=(h,form)=>h.dispatch('submit',{target:form,preventDefault(){}});
+test('mixed material uploads run up to three at a time and retry only failed files',async()=>{
+  const h=harness();
+  h.run("beginView('materials')");
+  const {form,get}=materialUploadForm([
+    {name:'IS-LM讲义.pdf',size:1024},{name:'练习 <1>.csv',size:1024},
+    {name:'教材.pdf',size:310*1024*1024},{name:'课堂笔记.txt',size:1024}
+  ]);
+  await chooseMaterialFiles(h,form);
+  assert.equal(get('[data-material-name]').hidden,true);
+  assert.match(get('[data-material-files]').innerHTML,/练习 &lt;1&gt;\.csv/);
+  const saving=submitMaterialForm(h,form);
+  assert.equal(h.requests.length,3);
+  assert.equal(get('[type=submit]').disabled,true);
+  assert.deepEqual(h.requests.map(r=>r.options.body.get('attachment_only')),['false','true','true']);
+  assert.ok(h.requests.every(r=>r.url==='/courses/1/materials'&&r.options.body.get('category')==='auto'));
+  h.requests[0].resolve({attachment_only:false});
+  await materialTick();
+  assert.equal(h.requests.length,4);
+  h.requests[1].reject(new Error('<连接失败>'));
+  h.requests[2].resolve({attachment_only:true});
+  h.requests[3].resolve({attachment_only:false});
+  await materialTick();
+  assert.equal(h.requests[4].url,'/courses/1/materials?page=1');
+  h.requests[4].resolve({items:[],total:0});
+  await saving;
+  assert.match(get('[data-material-files]').innerHTML,/&lt;连接失败&gt;/);
+  assert.match(get('[data-material-progress]').textContent,/已上传 3 · 失败 1/);
+  const retried=submitMaterialForm(h,form);
+  assert.equal(h.requests[5].options.body.get('file').name,'练习 <1>.csv');
+  h.requests[5].resolve({attachment_only:true});
+  await materialTick();
+  h.requests[6].resolve({items:[],total:0});
+  await retried;
+  assert.equal(get('[type=submit]').disabled,true);
+  assert.match(get('[data-material-progress]').textContent,/已上传 4/);
 });
-test('large attachment uploads send explicit mode without claiming AI parsing',async()=>{
-  const h=harness(),form=materialUploadForm(true,230*1024*1024);mockMaterialFormData(h);h.run("beginView('materials')");
+test('single upload keeps custom naming and manual classification on navigation',async()=>{
+  const h=harness(),{form,get}=materialUploadForm([{name:'讲义.pdf',size:200*1024*1024}],{attachmentOnly:true,category:'textbook'});
+  h.run("beginView('materials')");
+  await chooseMaterialFiles(h,form);
+  assert.equal(get('[data-material-name]').hidden,false);
   form.elements.display_name.value='复习讲义';
-  const saving=h.dispatch('submit',{target:form,preventDefault(){}});
-  assert.equal(h.requests[0].url,'/courses/1/materials');assert.equal(h.requests[0].options.body.get('attachment_only'),'true');assert.equal(form.button.disabled,true);
+  await h.dispatch('change',{target:{name:'attachment_only',form}});
+  assert.match(get('[data-material-help]').textContent,/1 GB.*参考文件名/);
+  const saving=submitMaterialForm(h,form);
   assert.equal(h.requests[0].options.body.get('display_name'),'复习讲义');
-  h.requests[0].resolve({});await Promise.resolve();await Promise.resolve();assert.equal(h.requests[1].url,'/courses/1/materials?page=1');
-  h.requests[1].resolve({items:[],total:0});await saving;
-  assert.match(h.node('#toast').textContent,/^附件已保存$/);assert.equal(form.elements.attachment_only.value,'false');assert.equal(form.button.disabled,false);
-  assert.equal(form.elements.display_name.value,'');
+  assert.equal(h.requests[0].options.body.get('category'),'textbook');
+  h.run("state.course={id:2};beginView('history')");
+  h.requests[0].resolve({attachment_only:true});
+  await saving;
+  assert.equal(h.requests.length,1);
 });
-test('automatic mode sends false and enforces its smaller limit while attachment mode respects server limits',async()=>{
-  for(const [attachmentOnly,size,limit] of [[false,21*1024*1024,20],[true,251*1024*1024,250]]){
-    const h=harness(),form=materialUploadForm(attachmentOnly,size);mockMaterialFormData(h);
-    await h.dispatch('submit',{target:form,preventDefault(){}});assert.equal(h.requests.length,0);assert.match(h.node('#toast').textContent,new RegExp(`大小限制（${limit} MB）`));assert.equal(form.button.disabled,false);
-  }
-  const h=harness(),form=materialUploadForm(false,1024);mockMaterialFormData(h);h.run("beginView('materials')");
-  const saving=h.dispatch('submit',{target:form,preventDefault(){}});assert.equal(h.requests[0].options.body.get('attachment_only'),'false');
-  h.run("beginView('history')");h.requests[0].resolve({});await saving;assert.equal(h.requests.length,1);assert.equal(form.elements.file.files.length,1);
-  assert.equal(h.run("state.health.limits={material_attachment_bytes:4194304};materialUploadLimit(true)"),4194304);
+test('batch reports oversized and unsupported files without sending requests',async()=>{
+  const h=harness(),{form,get}=materialUploadForm([{name:'教材.pdf',size:1024**3+1},{name:'readme.exe',size:2}]);
+  h.run("beginView('materials')");
+  await chooseMaterialFiles(h,form);
+  await submitMaterialForm(h,form);
+  assert.equal(h.requests.length,0);
+  assert.match(get('[data-material-files]').innerHTML,/超过 1 GB/);
+  assert.match(get('[data-material-files]').innerHTML,/暂不支持此文件格式/);
 });
-test('duplicate material upload messages reflect the existing material processing state',async()=>{
-  const h=harness(),form=materialUploadForm(false,1024);mockMaterialFormData(h);h.run("beginView('materials')");
-  const saving=h.dispatch('submit',{target:form,preventDefault(){}});
-  h.requests[0].resolve({attachment_only:true,task:{status:'success',parameters:{attachment_only:true}}});await Promise.resolve();await Promise.resolve();
-  h.requests[1].resolve({items:[],total:0});await saving;
-  assert.match(h.node('#toast').textContent,/^附件已保存$/);
+test('course material category can move to other regardless of the filename',async()=>{
+  const h=harness(),item=materialWithOriginal('pdf',{filename:'第 1 章.pdf',category:'slides'});
+  h.run("beginView('materials');state.materialTab='slides'");
+  const loading=h.run('loadMaterials()');
+  h.requests[0].resolve({items:[item],total:1});
+  await loading;
+  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'material-category',id:'7'}})}});
+  assert.match(h.node('#modal-content').innerHTML,/option value="slides" selected/);
+  const button={disabled:false},form={id:'material-category-form',dataset:{id:'7'},elements:{category:{value:'other'}},querySelector:()=>button};
+  const saving=submitMaterialForm(h,form);
+  assert.equal(h.requests[1].url,'/materials/7/category');
+  assert.equal(h.requests[1].options.method,'PATCH');
+  assert.deepEqual(JSON.parse(h.requests[1].options.body),{category:'other'});
+  h.requests[1].resolve({...item,category:'other'});
+  await materialTick();
+  h.requests[2].resolve({items:[{...item,category:'other'}],total:1});
+  await saving;
+  assert.match(h.node('#materials-list').innerHTML,/该分类下还没有资料/);
+  h.run("state.materialTab='other';renderMaterials()");
+  assert.match(h.node('#materials-list').innerHTML,/其他 · PDF/);
 });
 
 const diagramMessage=(extra={})=>({id:42,conversation_id:8,role:'assistant',status:'success',content:'**学生选课示例**',knowledge_points:[],diagram:{kind:'chen_er',title:'学生与课程',svg_url:'/api/v1/messages/42/diagram.svg',download_url:'/api/v1/messages/42/diagram.svg?download=true'},...extra});
+const economicsMessage=()=>diagramMessage({content:'**产品市场与货币市场的共同均衡**',diagram:{
+  ...diagramMessage().diagram,kind:'economics',title:'蒙代尔–弗莱明模型'
+}});
 test('successful assistant diagrams display a real image with SVG and PNG exports while old and user messages stay text',()=>{
   const h=harness(),html=h.run(`messageHTML(${JSON.stringify(diagramMessage())})`);
   assert.match(html,/<strong>学生选课示例<\/strong>/);assert.match(html,/<img class="chen-diagram-image" src="\/api\/v1\/messages\/42\/diagram\.svg"/);
@@ -695,16 +824,46 @@ test('successful assistant diagrams display a real image with SVG and PNG export
   assert.match(html,/href="\/api\/v1\/messages\/42\/diagram\.svg\?download=true" download>下载 SVG/);assert.match(html,/data-action="download-diagram-png"/);
   for(const extra of [{role:'user'},{status:'failed'},{diagram:null}])assert.doesNotMatch(h.run(`messageHTML(${JSON.stringify(diagramMessage(extra))})`),/chen-diagram-image|下载 PNG/);
 });
+test('economics charts use the shared image and export panel with their own labels',()=>{
+  const h=harness(),html=h.run(`messageHTML(${JSON.stringify(economicsMessage())})`);
+  assert.match(html,/<strong>蒙代尔–弗莱明模型<\/strong><span>经济模型图<\/span>/);
+  assert.match(html,/<img class="chen-diagram-image" src="\/api\/v1\/messages\/42\/diagram\.svg" alt="蒙代尔–弗莱明模型"/);
+  assert.match(html,/data-action="download-diagram-png"[^>]+data-kind="economics"/);
+  assert.doesNotMatch(html,/陈氏 ER 图|菱形|复制代码/);
+});
+test('coordinate and concept diagrams in custom courses render, enlarge and export as images',async()=>{
+  for(const [kind,title,label,course] of [
+    ['coordinate_plot','速度–时间图','坐标图','大学物理'],
+    ['concept_graph','人物关系','关系图','中国文学'],
+  ]){
+    const h=harness(),message=diagramMessage({content:'示意图如下。',diagram:{...diagramMessage().diagram,kind,title}});
+    h.run(`state.course={id:2,name:${JSON.stringify(course)}}`);
+    const html=h.run(`messageHTML(${JSON.stringify(message)})`);
+    assert.ok(html.includes(`<strong>${title}</strong><span>${label}</span>`));
+    assert.ok(html.includes(`<img class="chen-diagram-image" src="/api/v1/messages/42/diagram.svg" alt="${title}"`));
+    assert.match(html,/data-action="view-diagram" data-id="42"/);
+    assert.match(html,/href="\/api\/v1\/messages\/42\/diagram\.svg\?download=true" download>下载 SVG/);
+    assert.ok(html.includes(`data-kind="${kind}"`));
+    assert.doesNotMatch(html,/陈氏 ER 图|经济模型图|矩形：实体/);
+    const opening=h.run('openMessageDiagram(42)');
+    h.requests[0].resolve(message);
+    await opening;
+    assert.match(h.node('#modal-content').innerHTML,/chen-diagram-expanded/);
+    mockDiagramPNG(h);
+    await h.run(`downloadDiagramPNG(42,'/api/v1/messages/42/diagram.svg',{dataset:{kind:${JSON.stringify(kind)}}})`);
+    assert.equal(h.run('diagramSaved[0].name'),`${label}-42.png`);
+  }
+});
 test('diagram cards reject external and cross-message addresses and escape model labels',()=>{
   const h=harness();
   for(const url of ['javascript:alert(1)','data:image/svg+xml,<svg/>','https://example.com/image.svg','//example.com/x','/api/v1/messages/43/diagram.svg','/api/v1/messages/42/diagram.svg?x=1','/api/v1/messages/42/diagram.svg/../file']){
-    assert.equal(h.run(`chenDiagramUrl(${JSON.stringify(url)},42)`),'');
-    const diagram={...diagramMessage().diagram,svg_url:url};assert.equal(h.run(`chenDiagramHTML(${JSON.stringify(diagramMessage({diagram}))})`),'');
+    assert.equal(h.run(`diagramUrl(${JSON.stringify(url)},42)`),'');
+    const diagram={...diagramMessage().diagram,svg_url:url};assert.equal(h.run(`diagramHTML(${JSON.stringify(diagramMessage({diagram}))})`),'');
   }
   const diagram={...diagramMessage().diagram,title:'<script>alert("x")</script>'};
-  const html=h.run(`chenDiagramHTML(${JSON.stringify(diagramMessage({diagram}))})`);
+  const html=h.run(`diagramHTML(${JSON.stringify(diagramMessage({diagram}))})`);
   assert.match(html,/&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>|onerror=/);
-  assert.equal(h.run("chenDiagramUrl('/api/v1/messages/42/diagram.svg',-1)"),'');
+  assert.equal(h.run("diagramUrl('/api/v1/messages/42/diagram.svg',-1)"),'');
 });
 test('history picker folds chapters and preserves cross-chapter checkbox selections',()=>{
   const h=harness();
@@ -893,17 +1052,17 @@ test('history escapes highlighted excerpts and keeps the original answer availab
 });
 test('history results and cited-message modal preserve diagram images',async()=>{
   const h=harness();h.run("beginView('history');filterParams=()=>new URLSearchParams();");
-  const loading=h.run('loadHistory()');h.requests[0].resolve({items:[diagramMessage()],total:1,filters:{}});h.requests[1].resolve([]);await loading;
+  const loading=h.run('loadHistory()');h.requests[0].resolve({items:[economicsMessage()],total:1,filters:{}});h.requests[1].resolve([]);await loading;
   assert.match(h.node('#history-results').innerHTML,/chen-diagram-image/);assert.match(h.node('#history-results').innerHTML,/定位原消息/);
   const button={dataset:{action:'reference',id:'42'},disabled:false},opening=h.dispatch('click',{target:{closest:()=>button}});
-  h.requests[2].resolve(diagramMessage());await opening;
-  assert.match(h.node('#modal-content').innerHTML,/chen-diagram-image/);assert.match(h.node('#modal-content').innerHTML,/打开原讨论/);
+  h.requests[2].resolve(economicsMessage());await opening;
+  assert.match(h.node('#modal-content').innerHTML,/经济模型图/);assert.match(h.node('#modal-content').innerHTML,/打开原讨论/);
 });
 test('large diagram view uses the owned message and ignores a stale response',async()=>{
-  const h=harness(),opening=h.run('openChenDiagram(42)');assert.equal(h.requests[0].url,'/messages/42');h.requests[0].resolve(diagramMessage());await opening;
+  const h=harness(),opening=h.run('openMessageDiagram(42)');assert.equal(h.requests[0].url,'/messages/42');h.requests[0].resolve(diagramMessage());await opening;
   assert.match(h.node('#modal-content').innerHTML,/chen-diagram-expanded/);assert.match(h.node('#modal-content').innerHTML,/可横向滚动查看完整图示/);
   assert.doesNotMatch(h.node('#modal-content').innerHTML,/data-action="view-diagram"/);
-  const late=h.run('openChenDiagram(42)');h.run("beginView('materials')");const before=h.node('#modal-content').innerHTML;h.requests[1].resolve(diagramMessage());await late;
+  const late=h.run('openMessageDiagram(42)');h.run("beginView('materials')");const before=h.node('#modal-content').innerHTML;h.requests[1].resolve(diagramMessage());await late;
   assert.equal(h.node('#modal-content').innerHTML,before);
 });
 test('diagram image failures show an explicit retry and a recovered image clears the fallback',async()=>{
@@ -927,19 +1086,21 @@ function mockDiagramPNG(h,options={}){
 }
 test('PNG export rasterizes only the authenticated owned SVG with a white background and releases resources',async()=>{
   const h=harness();mockDiagramPNG(h);h.run('pngButton={disabled:false}');
-  await h.run("downloadChenPNG(42,'/api/v1/messages/42/diagram.svg',pngButton)");
+  await h.run("downloadDiagramPNG(42,'/api/v1/messages/42/diagram.svg',pngButton)");
   assert.equal(h.run('diagramFetches[0].url'),'/api/v1/messages/42/diagram.svg');assert.equal(h.run('diagramFetches[0].options.credentials'),'same-origin');
   assert.equal(h.run('diagramCanvas.width'),2400);assert.equal(h.run('diagramCanvas.height'),1200);assert.equal(h.run('diagramCanvas.fill.join()'),'0,0,2400,1200');
   assert.equal(h.run('diagramSaved[0].name'),'陈氏ER图-42.png');assert.equal(h.run('diagramReleased[0]'),'blob:local-chen');assert.equal(h.run('pngButton.disabled'),false);
+  await h.run("pngButton.dataset={kind:'economics'};downloadDiagramPNG(42,'/api/v1/messages/42/diagram.svg',pngButton)");
+  assert.equal(h.run('diagramSaved[1].name'),'经济模型图-42.png');
 });
 test('PNG failures leave the export button usable and never fetch untrusted URLs',async()=>{
   for(const options of [{ok:false,status:401},{type:'text/html'},{imageFailure:true}]){
     const h=harness();mockDiagramPNG(h,options);h.run('pngButton={disabled:false}');
-    await assert.rejects(h.run("downloadChenPNG(42,'/api/v1/messages/42/diagram.svg',pngButton)"));assert.equal(h.run('pngButton.disabled'),false);assert.equal(h.run('diagramSaved.length'),0);
+    await assert.rejects(h.run("downloadDiagramPNG(42,'/api/v1/messages/42/diagram.svg',pngButton)"));assert.equal(h.run('pngButton.disabled'),false);assert.equal(h.run('diagramSaved.length'),0);
     if(options.imageFailure)assert.equal(h.run('diagramReleased[0]'),'blob:local-chen');
   }
   const h=harness();mockDiagramPNG(h);
-  await assert.rejects(h.run("downloadChenPNG(42,'https://example.com/diagram.svg')"));assert.equal(h.run('diagramFetches.length'),0);
+  await assert.rejects(h.run("downloadDiagramPNG(42,'https://example.com/diagram.svg')"));assert.equal(h.run('diagramFetches.length'),0);
 });
 
 function recommendationSummary(extra={}){return {window_days:14,status:'ready',scored_question_count:5,ungraded_question_count:2,notice:'根据近14天作答安排复习。',scoring_rule:'每题最近一次作答；未评分题不计入正确率。',recommendations:[{topic_key:'er',topic:'陈氏 ER 图',question_count:5,correct_count:2,incorrect_count:3,yesterday:{question_count:5,correct_count:2,incorrect_count:3},accuracy:.4,confidence:'sufficient',category:'weakness',reason:'近14天答对2/5题；昨天5题中错3题，建议复习联系基数。',evidence:[{question_id:9,task_id:7,stem:'选修的成绩属于哪个对象？',answered_at:'2026-11-18T04:00:00Z',is_correct:false}]}],...extra};}

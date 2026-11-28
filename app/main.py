@@ -15,7 +15,7 @@ from sqlalchemy import Integer, select, func, delete, update, or_, and_, literal
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
-from . import config, ai, imports, study, material_attachments, chen, question_topics, grading, question_pdf
+from . import config, ai, imports, study, material_attachments, diagrams, question_topics, grading, question_pdf
 from .growth import router as growth_router
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
@@ -131,7 +131,7 @@ def message_data(db, m):
     material_refs = [r for t in (m.tool_trace or []) if t.get('tool') == 'course_materials' for r in t.get('records', [])]
     assessment = next((t['task_id'] for t in (m.tool_trace or []) if t.get('tool') == 'assessment'), None)
     recommendation = next((t.get('recommendation') for t in (m.tool_trace or []) if t.get('tool') == 'learning_recommendation'), None)
-    return dict(material_references=material_refs, assessment_task_id=assessment, recommendation=recommendation, diagram=chen.diagram_descriptor(m), id=m.id, conversation_id=m.conversation_id, role=m.role, content=m.content, status=m.status, retry_after_seconds=retry_after,
+    return dict(material_references=material_refs, assessment_task_id=assessment, recommendation=recommendation, diagram=diagrams.diagram_descriptor(m), id=m.id, conversation_id=m.conversation_id, role=m.role, content=m.content, status=m.status, retry_after_seconds=retry_after,
                 reply_to_id=m.reply_to_id, created_at=m.created_at, error=m.error, mode=m.mode,
                 knowledge_points=[dict(id=p.id, name=p.name) for p in tags], reference_ids=list(refs),
                 attachments=[attachment_data(a) for a in attachments], tool_trace=m.tool_trace or [])
@@ -287,15 +287,13 @@ def message_detail(mid: int, user: User = Depends(current_user), db: DBSession =
 @app.get(API + '/messages/{mid}/diagram.svg')
 def message_diagram(mid: int, download: bool = Query(False), user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     message = own_message(db, user, mid)
-    descriptor = chen.diagram_descriptor(message)
-    if descriptor is None:
-        raise HTTPException(404, '这条消息没有可显示的陈氏 ER 图')
-    diagram = chen.diagram_from_trace(message.tool_trace or [])
+    diagram = diagrams.message_diagram(message)
     if diagram is None:
-        raise HTTPException(404, '这条消息没有可显示的陈氏 ER 图')
+        raise HTTPException(404, '这条消息没有可显示的图')
     disposition = 'attachment' if download else 'inline'
-    return Response(content=chen.render_svg(diagram), media_type='image/svg+xml', headers={
-        'Content-Disposition': f'{disposition}; filename="chen-er-{message.id}.svg"',
+    filename = diagram.kind.replace('_', '-')
+    return Response(content=diagrams.render_svg(diagram), media_type='image/svg+xml', headers={
+        'Content-Disposition': f'{disposition}; filename="{filename}-{message.id}.svg"',
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
     })
@@ -364,10 +362,9 @@ def do_generate(db, user, c, q):
             raise ai.AIError('引用源已失效，请重新检索')
         # The model supplies bounded semantic data, never executable SVG/HTML.
         # Reuse the durable JSONB trace, so old conversations need no migration.
-        trace = [entry for entry in trace if entry.get('tool') != 'chen_diagram']
+        trace = [entry for entry in trace if entry.get('tool') not in diagrams.DIAGRAM_TOOLS]
         if answer.diagram is not None:
-            diagram = chen.ChenDiagram.model_validate(answer.diagram.model_dump(mode='json'))
-            trace.append({'tool': 'chen_diagram', 'diagram': diagram.model_dump(mode='json')})
+            trace.append(diagrams.diagram_record(answer.diagram))
         a = Message(conversation_id=c.id, role='assistant', content=answer.content, status='success', reply_to_id=q.id,
                     mode=config.MODE, tool_trace=trace)
         db.add(a)

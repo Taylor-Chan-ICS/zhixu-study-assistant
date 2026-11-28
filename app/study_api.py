@@ -19,6 +19,7 @@ from .course_defaults import DEFAULT_COURSE_NAME
 from .courses import add_preset_points, own_course
 from .history import valid_tags
 from .model_catalog import effective_model
+from .material_categories import CategoryChoice, infer_category
 from .schemas import Input, Attempt, SearchArgs
 from .models import (User, Course, Conversation, Message, Material, MaterialChunk, RemovedBuiltinMaterial, StudyTask, KnowledgePoint,
     KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, AssessmentQuestion, AssessmentAttempt, now)
@@ -31,6 +32,9 @@ class CourseInput(Input):
 
 class MaterialRename(Input):
     display_name: str = Field(min_length=1, max_length=255)
+
+class MaterialCategoryChange(Input):
+    category: CategoryChoice
 
 class QuizInput(SearchArgs):
     request_id: str=Field(min_length=8,max_length=80)
@@ -78,18 +82,83 @@ def material_task(db, mid):
                      .order_by(StudyTask.id.desc()).limit(1))
 
 
+def book_outline_request_id(mid):
+    return f'book-outline-{mid}'
+
+
+def book_outline_task(db, cid, mid):
+    return db.scalar(select(StudyTask).where(
+        StudyTask.course_id == cid, StudyTask.material_id == mid,
+        StudyTask.kind == 'book_outline', StudyTask.request_id == book_outline_request_id(mid)))
+
+
+def course_textbook(db, cid, mid=None):
+    latest = select(StudyTask.id).where(StudyTask.material_id == Material.id, StudyTask.kind == 'material')
+    latest = latest.order_by(StudyTask.id.desc()).limit(1).correlate(Material).scalar_subquery()
+    query = (select(Material, StudyTask.parameters).outerjoin(StudyTask, StudyTask.id == latest)
+             .where(Material.course_id == cid).order_by(Material.id.desc()))
+    if mid is not None:
+        query = query.where(Material.id == mid)
+    for material, parameters in db.execute(query):
+        parameters = parameters or {}
+        original = attachments.original_metadata(material, parameters)
+        filename = original['filename'] if original else material.filename
+        if (Path(filename).suffix.lower() in {'.pdf', '.docx'}
+                and effective_material_category(material, filename, parameters)[0] == 'textbook'):
+            path = attachments.available_path(original, builtin=parameters.get('builtin') is True)
+            if path is not None:
+                return material, filename, path
+    return None
+
+
+def notebook_textbook_outline(db, cid):
+    available = course_textbook(db, cid)
+    if available is None:
+        return None
+    material, filename, path = available
+    task = book_outline_task(db, cid, material.id)
+    is_pdf = Path(filename).suffix.lower() == '.pdf'
+    last_page = None
+    if is_pdf and task and task.status == 'success':
+        try:
+            last_page = textbook.pdf_page_count(path, path.stat().st_mtime_ns)
+        except (OSError, ValueError, KeyError, TypeError, PdfReadError, RecursionError):
+            pass
+    return {
+        'material_id': material.id, 'title': material_filename(material, filename),
+        'status': task.status if task else 'ready',
+        'error': task.error if task else None,
+        'entries': (task.result or {}).get('entries', []) if task and task.status == 'success' else [],
+        'original_url': f'/api/v1/materials/{material.id}/original?inline=true' if is_pdf else None,
+        'last_page': last_page,
+        'task_id': task.id if task else None,
+    }
+
+
+def effective_material_category(m, filename, parameters):
+    if m.category_source == 'manual':
+        return m.category, 'manual', False
+    fallback = infer_category(filename, parameters.get('source_kind'), m.display_name)
+    if fallback == 'textbook':
+        return fallback, m.category_source if m.category == fallback else 'rule', False
+    return m.category or fallback, m.category_source, bool(m.classification_request_id)
+
+
 def material_data(db,m):
     from .builtin_library import extraction_warnings
     t=material_task(db,m.id)
     parameters=(t.parameters or {}) if t else {}
     original=attachments.original_descriptor(m,parameters)
     attachment_only=bool(parameters.get('attachment_only'))
-    display_name=material_filename(m,original['filename'] if original else m.filename)
+    original_name=original['filename'] if original else m.filename
+    display_name=material_filename(m,original_name)
+    category, category_source, classification_pending = effective_material_category(m,original_name,parameters)
     preview_url=None
     if original and original['available']:
         preview_url=original['preview_url'] or f'/api/v1/materials/{m.id}/preview'
     return dict(id=m.id,filename=attachments.filename_basename(m.filename),course_id=m.course_id,size=m.size,created_at=m.created_at,task=task_data(t) if t else None,
                 display_name=display_name,original_file=original,attachment_only=attachment_only,preview_url=preview_url,
+                category=category,category_source=category_source,classification_pending=classification_pending,
                 text_file_url=f'/api/v1/materials/{m.id}/file' if parameters.get('builtin') and not attachment_only else None,
                 extraction_warnings=extraction_warnings(m.filename) if t and t.mode=='local' else [])
 
@@ -99,6 +168,31 @@ def own_material(db,user,mid,*,lock=False):
     row=db.scalar(query.with_for_update(of=Material) if lock else query)
     if not row:raise HTTPException(404,'资料不存在')
     return row
+
+
+def lock_material_course(db, user, mid):
+    cid = db.scalar(select(Course.id).join(Material).where(Course.user_id == user.id, Material.id == mid)
+                    .with_for_update(of=Course))
+    if cid is None:
+        raise HTTPException(404, '资料不存在')
+    return cid
+
+
+def assign_material_category(db, material, category, parameters):
+    original = attachments.original_metadata(material, parameters)
+    filename = attachments.filename_basename(original['filename'] if original else material.filename)
+    material.classification_request_id = None
+    if category not in (None, 'auto'):
+        material.category, material.category_source = category, 'manual'
+        return
+    fallback = infer_category(filename, parameters.get('source_kind'), material.display_name)
+    material.category, material.category_source = fallback, 'rule'
+    if category == 'auto' and fallback != 'textbook' and config.MODE == 'openai':
+        request_id = 'classify-' + uuid.uuid4().hex
+        study.create_task(db, material.course_id, 'classify', request_id,
+                          {'filename': filename, 'attachment_only': bool(parameters.get('attachment_only'))},
+                          material_id=material.id)
+        material.classification_request_id = request_id
 
 
 def named_material_filename(name: str, original_filename: str) -> str:
@@ -154,7 +248,8 @@ def rename_course(cid:int,body:CourseInput,user:User=Depends(current_user),db:DB
 
 @router.post('/courses/{cid}/materials',status_code=202)
 async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool=Form(False),
-                          display_name:str=Form('',max_length=255),user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+                          display_name:str=Form('',max_length=255),category:Optional[CategoryChoice]=Form(None),
+                          user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     own_course(db,user,cid)
     filename=attachments.filename_basename(file.filename or '')
     supported=attachments.EXTENSIONS if attachment_only else materials.EXTENSIONS
@@ -182,6 +277,10 @@ async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool
                         or cached is None or cached!=attachments.managed_path(old.storage_key)):
                     raise HTTPException(409,'该附件暂不能直接整理，请转换为可提取文字的 PDF、PPTX、DOCX 或文本文件后再上传')
                 study.create_task(db,cid,'material','material-'+key,material_id=old.id)
+                parameters = {**parameters, 'attachment_only': False}
+            if (category is not None and old.category_source != 'manual'
+                    and (category != 'auto' or (old.category_source != 'ai' and not old.classification_request_id))):
+                assign_material_category(db,old,category,parameters)
             path.unlink(missing_ok=True)
             db.commit()
             return material_data(db,old)
@@ -197,6 +296,7 @@ async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool
                                      'notice':attachments.ATTACHMENT_NOTICE}))
         else:
             study.create_task(db,cid,'material','material-'+key,material_id=m.id)
+        assign_material_category(db,m,category,{'attachment_only':attachment_only})
         db.commit()
     except BaseException:
         db.rollback();path.unlink(missing_ok=True);raise
@@ -234,16 +334,66 @@ def rename_material(mid:int,body:MaterialRename,user:User=Depends(current_user),
     db.commit()
     return material_data(db,m)
 
+@router.patch('/materials/{mid}/category')
+def change_material_category(mid:int,body:MaterialCategoryChange,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    lock_material_course(db,user,mid)
+    m=own_material(db,user,mid,lock=True)
+    if body.category != 'auto' or not m.classification_request_id:
+        task=material_task(db,mid)
+        assign_material_category(db,m,body.category,(task.parameters or {}) if task else {})
+        db.commit()
+    return material_data(db,m)
+
+
+@router.post('/materials/{mid}/textbook-outline', status_code=202)
+def request_textbook_outline(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    cid = lock_material_course(db, user, mid)
+    preset = db.scalar(select(KnowledgePoint.id).where(
+        KnowledgePoint.course_id == cid, KnowledgePoint.catalog_number.is_not(None)).limit(1))
+    if preset is not None or course_textbook(db, cid, mid) is None:
+        raise HTTPException(409, '请选择有可用 PDF 或 DOCX 原件的自建课程教材')
+    request_id = book_outline_request_id(mid)
+    task = db.scalar(select(StudyTask).where(StudyTask.course_id == cid, StudyTask.request_id == request_id)
+                     .with_for_update())
+    if task is None:
+        task = study.create_task(db, cid, 'book_outline', request_id, material_id=mid)
+    elif task.status == 'failed':
+        task.mode, task.status, task.progress, task.error, task.result = config.MODE, 'pending', 0, None, {}
+        task.parameters = {'ai_model': effective_model(user.ai_model)}
+        task.updated_at = now()
+    db.commit()
+    return task_data(task)
+
+
+@router.get('/materials/{mid}/textbook-outline/page')
+def textbook_outline_page(mid: int, page: int = Query(ge=1), user: User = Depends(current_user),
+                          db: DBSession = Depends(get_db)):
+    material = own_material(db, user, mid)
+    task = book_outline_task(db, material.course_id, mid)
+    if task is None or task.status != 'success':
+        raise HTTPException(404, '教材原页不可用')
+    available = course_textbook(db, material.course_id, mid)
+    if available is None or Path(available[1]).suffix.lower() != '.pdf':
+        raise HTTPException(404, '教材原页不可用')
+    path = available[2]
+    try:
+        modified_ns = path.stat().st_mtime_ns
+        if page > textbook.pdf_page_count(path, modified_ns):
+            raise HTTPException(404, '教材页码超出范围')
+        image = textbook.outline_page_image(path, modified_ns, page)
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, PdfReadError,
+            RecursionError) as exc:
+        raise HTTPException(422, '无法显示教材原页，请打开教材 PDF') from exc
+    return Response(image, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
+
+
 @router.delete('/materials/{mid}', status_code=204)
 def delete_material(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     # Upload, preset installation and material finalization take the same course lock first.
-    cid = db.scalar(select(Course.id).join(Material).where(Course.user_id == user.id, Material.id == mid)
-                    .with_for_update(of=Course))
-    if cid is None:
-        raise HTTPException(404, '资料不存在')
+    cid = lock_material_course(db, user, mid)
     material = own_material(db, user, mid, lock=True)
     tasks = db.execute(select(StudyTask.id, StudyTask.parameters)
-                       .where(StudyTask.material_id == mid, StudyTask.kind == 'material').with_for_update()).all()
+                       .where(StudyTask.material_id == mid, StudyTask.kind.in_(('material','classify','book_outline'))).with_for_update()).all()
     task_ids = [task.id for task in tasks]
     for _, parameters in tasks:
         if parameters.get('builtin') and parameters.get('source_id'):
@@ -339,6 +489,8 @@ def get_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
 def retry_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
     t=own_task(db,user,tid,lock=True)
     if t.kind=='memory':raise HTTPException(410,study.RETIRED_MEMORY)
+    if t.kind=='classify':raise HTTPException(409,'请从资料分类操作重新归档')
+    if t.kind=='book_outline':raise HTTPException(409,'请在教材目录中重新读取')
     if t.status=='running' and t.updated_at>now()-timedelta(seconds=study.LEASE):
         raise HTTPException(409,'任务仍在处理，请稍后刷新')
     if t.status=='success':return task_data(t)
@@ -405,10 +557,15 @@ def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
     for e in evidence:
         for word in e.keywords:
             keywords.setdefault(word,set()).add(e.knowledge_point_id)
+    tasks=db.execute(select(StudyTask,Material.display_name,Material.filename).outerjoin(Material)
+                     .where(StudyTask.course_id==cid,StudyTask.kind=='material')
+                     .order_by(StudyTask.id.desc()).limit(40)).all()
     return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,catalog_number=p.catalog_number,manually_edited=p.manually_edited,
                     evidence_count=sum(e.knowledge_point_id==p.id for e in evidence)) for p in points],
         keywords=[dict(name=k,knowledge_point_ids=sorted(v)) for k,v in keywords.items()],
-        tasks=[task_data(t) for t in db.scalars(select(StudyTask).where(StudyTask.course_id==cid,StudyTask.kind=='material').order_by(StudyTask.id.desc()).limit(40))])
+        textbook_outline=None if any(p.catalog_number is not None for p in points) else notebook_textbook_outline(db,cid),
+        tasks=[dict(task_data(t),material_name=display_name or attachments.filename_basename(filename or ''))
+               for t,display_name,filename in tasks])
 
 @router.post('/courses/{cid}/knowledge-points',status_code=201)
 def add_point(cid:int,body:PointInput,user:User=Depends(current_user),db:DBSession=Depends(get_db)):

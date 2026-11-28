@@ -739,10 +739,16 @@ select:not([multiple]):is(:not([size]), [size="1"]) {
   color: var(--accent); font-size: calc(15px + var(--workspace-font-step, 0px)); font-weight: 600;
 }
 .material-upload > h2 .ui-icon { width: 17px; height: 17px; }
-.material-upload-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px 16px; max-width: 880px; }
+.material-upload-fields { display: grid; grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px 16px; max-width: 880px; margin: 0; padding: 0; border: 0; }
 .material-upload-fields :is(input, select) { display: block; width: 100%; min-width: 0; height: 46px; padding-block: 8px; }
 .material-upload-fields input[type=file] { padding: 6px 10px; background: var(--white); }
+.material-upload-fields [data-material-name][hidden], .material-batch:empty, [data-material-progress]:empty { display: none; }
 .material-upload form p { margin: 10px 0; }
+.material-batch { max-width: 880px; max-height: 220px; overflow: auto; padding: 0; margin: 0 0 12px; list-style: none; border-block: 1px solid var(--line); }
+.material-batch li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; padding: 7px 0; }
+.material-batch li + li { border-top: 1px solid var(--line); }
+.material-batch-name { font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.material-batch li .error { padding: 0; background: none; }
 .catalog-entry {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 16px;
   align-items: start; padding: 17px 4px; border-bottom: 1px solid var(--line);

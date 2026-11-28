@@ -44,39 +44,43 @@ function markdown(value){
   }
   return out.join('');
 }
-function chenDiagramUrl(value,id,download=false){
+const diagramLabels=new Map([['chen_er','陈氏 ER 图'],['economics','经济模型图'],['coordinate_plot','坐标图'],['concept_graph','关系图']]);
+function diagramUrl(value,id,download=false){
   const number=Number(id);
   if(typeof value!=='string'||!Number.isSafeInteger(number)||number<1)return '';
   const expected=`/api/v1/messages/${number}/diagram.svg${download?'?download=true':''}`;
   return value===expected?value:'';
 }
-function chenDiagramInfo(message){
-  const diagram=message.diagram;
-  if(message.role!=='assistant'||message.status!=='success'||diagram?.kind!=='chen_er')return null;
-  const svg=chenDiagramUrl(diagram.svg_url,message.id),download=chenDiagramUrl(diagram.download_url,message.id,true);
+function diagramInfo(message){
+  const diagram=message.diagram,label=diagramLabels.get(diagram?.kind);
+  if(message.role!=='assistant'||message.status!=='success'||!label)return null;
+  const svg=diagramUrl(diagram.svg_url,message.id),download=diagramUrl(diagram.download_url,message.id,true);
   if(!svg||!download)return null;
-  return {id:Number(message.id),title:String(diagram.title||'陈氏 ER 图').slice(0,160),svg,download};
+  return {id:Number(message.id),kind:diagram.kind,label,title:String(diagram.title||label).slice(0,160),svg,download};
 }
-function chenDiagramHTML(message,expanded=false){
-  const diagram=chenDiagramInfo(message);
+function diagramHTML(message,expanded=false){
+  const diagram=diagramInfo(message);
   if(!diagram)return '';
-  return `<figure class="chen-diagram${expanded?' chen-diagram-expanded':''}"><figcaption><strong>${esc(diagram.title)}</strong><span>陈氏 ER 图</span></figcaption><div class="chen-diagram-viewport" tabindex="0" aria-label="${expanded?'可横向滚动查看完整图示':'陈氏 ER 图示'}"><img class="chen-diagram-image" src="${diagram.svg}" alt="${esc(diagram.title)}，矩形实体、菱形联系、椭圆属性的陈氏 ER 图" loading="${expanded?'eager':'lazy'}"><div class="chen-diagram-error" hidden role="status"><p>图示暂未加载，请重试；登录失效时请重新登录后查看。</p><button type="button" class="btn quiet" data-action="retry-diagram" data-id="${diagram.id}" data-url="${diagram.svg}">重新加载图片</button></div></div><p class="chen-diagram-legend">矩形：实体 · 菱形：联系 · 椭圆：属性 · 下划线：主键 · 1 / M / N：基数</p><div class="row wrap chen-diagram-actions">${expanded?'':`<button type="button" class="btn secondary" data-action="view-diagram" data-id="${diagram.id}">查看大图 ↗</button>`}<a class="btn quiet" href="${diagram.download}" download>下载 SVG ↓</a><button type="button" class="btn quiet" data-action="download-diagram-png" data-id="${diagram.id}" data-url="${diagram.svg}">下载 PNG ↓</button></div></figure>`;
+  const chen=diagram.kind==='chen_er';
+  const alt=chen?`${diagram.title}，矩形实体、菱形联系、椭圆属性的陈氏 ER 图`:diagram.title;
+  const legend=chen?'<p class="chen-diagram-legend">矩形：实体 · 菱形：联系 · 椭圆：属性 · 下划线：主键 · 1 / M / N：基数</p>':'';
+  return `<figure class="chen-diagram${expanded?' chen-diagram-expanded':''}"><figcaption><strong>${esc(diagram.title)}</strong><span>${diagram.label}</span></figcaption><div class="chen-diagram-viewport" tabindex="0" aria-label="${expanded?'可横向滚动查看完整图示':diagram.label}"><img class="chen-diagram-image" src="${diagram.svg}" alt="${esc(alt)}" loading="${expanded?'eager':'lazy'}"><div class="chen-diagram-error" hidden role="status"><p>图示暂未加载，请重试；登录失效时请重新登录后查看。</p><button type="button" class="btn quiet" data-action="retry-diagram" data-id="${diagram.id}" data-url="${diagram.svg}">重新加载图片</button></div></div>${legend}<div class="row wrap chen-diagram-actions">${expanded?'':`<button type="button" class="btn secondary" data-action="view-diagram" data-id="${diagram.id}">查看大图 ↗</button>`}<a class="btn quiet" href="${diagram.download}" download>下载 SVG ↓</a><button type="button" class="btn quiet" data-action="download-diagram-png" data-id="${diagram.id}" data-url="${diagram.svg}" data-kind="${diagram.kind}">下载 PNG ↓</button></div></figure>`;
 }
-async function openChenDiagram(id){
+async function openMessageDiagram(id){
   if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw new Error('图示编号不正确');
   const request=viewRequest('source-modal'),message=await api('/messages/'+Number(id));
   if(!currentRequest(request))return;
-  const diagram=chenDiagramInfo(message);
-  if(!diagram)throw new Error('这条回答尚无可查看的陈氏 ER 图');
-  modal(diagram.title,chenDiagramHTML(message,true));
+  const diagram=diagramInfo(message);
+  if(!diagram)throw new Error('这条回答没有可查看的图示');
+  modal(diagram.title,diagramHTML(message,true));
 }
 function saveDiagramBlob(blob,filename){
   const url=URL.createObjectURL(blob),link=document.createElement('a');
   try{link.href=url;link.download=filename;document.body.append(link);link.click();}
   finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 }
-async function downloadChenPNG(id,value,button){
-  const url=chenDiagramUrl(value,id);
+async function downloadDiagramPNG(id,value,button){
+  const url=diagramUrl(value,id);
   if(!url)throw new Error('图示下载地址不正确');
   const scope=viewScope();
   if(button)button.disabled=true;
@@ -98,7 +102,10 @@ async function downloadChenPNG(id,value,button){
     if(!context)throw new Error('当前浏览器无法导出 PNG，请下载 SVG');
     context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(image,0,0,canvas.width,canvas.height);
     const png=await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('PNG 导出失败，可下载 SVG 查看')),'image/png'));
-    if(sameView(scope)){saveDiagramBlob(png,`陈氏ER图-${Number(id)}.png`);toast('PNG 图片已生成');}
+    if(sameView(scope)){
+      const name=(diagramLabels.get(button?.dataset?.kind)||diagramLabels.get('chen_er')).replaceAll(' ','');
+      saveDiagramBlob(png,`${name}-${Number(id)}.png`);toast('PNG 图片已生成');
+    }
   }finally{if(objectUrl)URL.revokeObjectURL(objectUrl);if(button)button.disabled=false;}
 }
 async function copyText(text){if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);else{const field=document.createElement('textarea');field.value=text;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw new Error('复制失败，请选择文字手动复制');}}
@@ -360,7 +367,7 @@ async function removeAttachment(id){
   if(state.cid){await api(`/conversations/${state.cid}/attachments/${aid}`,{method:'DELETE'});}
   state.pendingAttachments=state.pendingAttachments.filter(a=>a.id!==aid);
 }
-function messageHTML(m){const local=m.status==='sending';return `<article class="message ${m.role} ${local?'optimistic':''}" id="message-${m.id}"><div class="avatar">${m.role==='assistant'?icon('dialogue'):'我'}</div><div class="message-body"><div class="message-name"><strong>${m.role==='assistant'?'知无不言':'你'}</strong><time>${local?'正在发送':fmt(m.created_at)}</time>${m.mode==='mock'&&m.role==='assistant'?'<span class="pill mock">离线示例</span>':''}${m.role==='assistant'?`<button class="message-copy" data-action="copy-message" data-id="${m.id}" title="复制回答" aria-label="复制回答">${icon('copy')}</button>`:''}</div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div>${messageAttachmentsHTML(m)}${m.status==='failed'?`<div class="error" role="alert"><strong>这次回答未能完成</strong><br>${esc(m.error)} <button class="btn quiet" data-action="retry" data-id="${m.id}">重新尝试</button></div>`:''}${m.status==='pending'?`<div class="pending-notice">${icon('history')}问题已保存，回答正在生成或上次请求中断。<button class="btn quiet" data-action="retry" data-id="${m.id}">刷新 / 恢复</button></div>`:''}${!local?`<div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div>`:''}${(m.reference_ids?.length||m.material_references?.length)?`<div class="source-list"><span class="source-label">回答依据</span>${(m.reference_ids||[]).map(id=>`<button class="reference" data-action="reference" data-id="${id}">${icon('history')}历史消息 #${id}</button>`).join('')}${(m.material_references||[]).map(r=>`<button class="reference" data-action="material-detail" data-id="${r.material_id}">${icon('materials')}${esc(r.filename)}<span>${esc(r.location)}</span></button>`).join('')}</div>`:''}${m.assessment_task_id?`<button class="btn secondary assessment-entry" data-action="open-assessment" data-id="${m.assessment_task_id}">${icon('assessments')}打开本次考察 ${icon('arrow')}</button>`:''}${m.tool_trace?.some(t=>t.tool==='search_history')?`<details class="retrieval-detail"><summary>查看本次历史检索范围</summary>${m.tool_trace.filter(t=>t.tool==='search_history').map(t=>`<p>${esc(JSON.stringify(t.arguments||t.error))}</p>`).join('')}</details>`:''}</div></article>`;}
+function messageHTML(m){const local=m.status==='sending';return `<article class="message ${m.role} ${local?'optimistic':''}" id="message-${m.id}"><div class="avatar">${m.role==='assistant'?icon('dialogue'):'我'}</div><div class="message-body"><div class="message-name"><strong>${m.role==='assistant'?'知无不言':'你'}</strong><time>${local?'正在发送':fmt(m.created_at)}</time>${m.mode==='mock'&&m.role==='assistant'?'<span class="pill mock">离线示例</span>':''}${m.role==='assistant'?`<button class="message-copy" data-action="copy-message" data-id="${m.id}" title="复制回答" aria-label="复制回答">${icon('copy')}</button>`:''}</div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+diagramHTML(m):esc(m.content)}</div>${messageAttachmentsHTML(m)}${m.status==='failed'?`<div class="error" role="alert"><strong>这次回答未能完成</strong><br>${esc(m.error)} <button class="btn quiet" data-action="retry" data-id="${m.id}">重新尝试</button></div>`:''}${m.status==='pending'?`<div class="pending-notice">${icon('history')}问题已保存，回答正在生成或上次请求中断。<button class="btn quiet" data-action="retry" data-id="${m.id}">刷新 / 恢复</button></div>`:''}${!local?`<div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div>`:''}${(m.reference_ids?.length||m.material_references?.length)?`<div class="source-list"><span class="source-label">回答依据</span>${(m.reference_ids||[]).map(id=>`<button class="reference" data-action="reference" data-id="${id}">${icon('history')}历史消息 #${id}</button>`).join('')}${(m.material_references||[]).map(r=>`<button class="reference" data-action="material-detail" data-id="${r.material_id}">${icon('materials')}${esc(r.filename)}<span>${esc(r.location)}</span></button>`).join('')}</div>`:''}${m.assessment_task_id?`<button class="btn secondary assessment-entry" data-action="open-assessment" data-id="${m.assessment_task_id}">${icon('assessments')}打开本次考察 ${icon('arrow')}</button>`:''}${m.tool_trace?.some(t=>t.tool==='search_history')?`<details class="retrieval-detail"><summary>查看本次历史检索范围</summary>${m.tool_trace.filter(t=>t.tool==='search_history').map(t=>`<p>${esc(JSON.stringify(t.arguments||t.error))}</p>`).join('')}</details>`:''}</div></article>`;}
 function chatHistory(open){
   const conversations=state.conversations.map(c=>`<li><button type="button" class="chat-history-item" data-action="open-conversation" data-id="${c.id}" title="${esc(c.title)}"${c.id===state.cid?' aria-current="true"':''}${state.busy?' disabled':''}>${esc(c.title)}</button></li>`).join('');
   return `<aside class="chat-history" id="chat-history" aria-labelledby="chat-history-title" data-course="${state.course.id}"${open?' data-open':''}>
@@ -682,7 +689,7 @@ function lastWeekInputs(now=new Date()){
 }
 function historyItem(message){
   const isAnswer=message.role==='assistant';
-  const full=`<div class="message-content ${isAnswer?'markdown':''}">${isAnswer?markdown(message.content)+chenDiagramHTML(message):esc(message.content)}</div>`;
+  const full=`<div class="message-content ${isAnswer?'markdown':''}">${isAnswer?markdown(message.content)+diagramHTML(message):esc(message.content)}</div>`;
   let body=full;
   if(Array.isArray(message.search_excerpt)&&message.search_excerpt.length){
     const excerpt=message.search_excerpt.map(part=>part.match===true?`<mark>${esc(part.text)}</mark>`:esc(part.text)).join('');
@@ -1074,10 +1081,10 @@ document.addEventListener('click',async e=>{
     if(a==='toggle-auth-password')toggleAuthPassword(b);
     if(a==='copy-message'){const m=state.messages.find(m=>String(m.id)===b.dataset.id);if(m){await copyText(m.content);toast('回答已复制');}}
     if(a==='copy-code'){await copyText(decodeURIComponent(b.dataset.copy));toast('代码已复制');}
-    if(a==='view-diagram')await openChenDiagram(b.dataset.id);
-    if(a==='download-diagram-png')await downloadChenPNG(b.dataset.id,b.dataset.url,b);
+    if(a==='view-diagram')await openMessageDiagram(b.dataset.id);
+    if(a==='download-diagram-png')await downloadDiagramPNG(b.dataset.id,b.dataset.url,b);
     if(a==='retry-diagram'){
-      const url=chenDiagramUrl(b.dataset.url,b.dataset.id),figure=b.closest('.chen-diagram');
+      const url=diagramUrl(b.dataset.url,b.dataset.id),figure=b.closest('.chen-diagram');
       if(!url||!figure)throw new Error('图示地址不正确，请刷新后重试');
       const image=figure.querySelector('.chen-diagram-image');
       figure.querySelector('.chen-diagram-error').hidden=true;image.hidden=false;image.src=url+'?reload='+Date.now();
@@ -1099,7 +1106,7 @@ document.addEventListener('click',async e=>{
     if(a==='delete-chat')modal('删除这次讨论？','<p>将删除讨论和其中的消息。</p><br><button class="btn danger" data-action="confirm-delete-chat">确认删除</button>');
     if(a==='confirm-delete-chat'){await api('/conversations/'+state.cid,{method:'DELETE'});if(!sameView(scope))return;state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;updateChatHistory();await refreshConversations();if(sameView(scope)){$('#modal').close();renderChat();}}
     if(a==='retry'){state.busy=true;b.disabled=true;saveChatDraft();try{const m=await api('/messages/'+b.dataset.id);if(m.status==='pending'&&m.retry_after_seconds>0){toast('回答仍在生成。');}else{await post(`/messages/${b.dataset.id}/retry`);}await loadMessages(false);}finally{state.busy=false;if(state.user&&state.view==='chat')renderChat();await resumePageNavigation();}}
-    if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'助手回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
+    if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'助手回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+diagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
     if(a==='open-conversation'){
       const anchorId=Number(b.dataset.messageId)||null;
       const mode=state.view==='chat'&&!anchorId?'replace':'push';

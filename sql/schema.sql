@@ -1,8 +1,8 @@
 --
--- PostgreSQL database schema for Alembic revision 019_integrate_practice_growth.
+-- PostgreSQL database schema for Alembic revision 021_textbook_outline_tasks.
 -- For the application, prefer `alembic upgrade head` on an empty database.
 -- If this SQL is used on an empty database, run
--- `alembic stamp 019_integrate_practice_growth` afterward.
+-- `alembic stamp 021_textbook_outline_tasks` afterward.
 --
 
 \restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
@@ -410,7 +410,12 @@ CREATE TABLE public.materials (
     checksum character varying(64) NOT NULL,
     size integer NOT NULL,
     created_at timestamp with time zone NOT NULL,
-    display_name character varying(255)
+    display_name character varying(255),
+    category character varying(16),
+    category_source character varying(16) DEFAULT 'rule' NOT NULL,
+    classification_request_id character varying(80),
+    CONSTRAINT materials_category_check CHECK (category IN ('slides','classwork','lab','textbook','other')),
+    CONSTRAINT materials_category_source_check CHECK (category_source IN ('rule','ai','manual') AND (category_source = 'rule' OR category IS NOT NULL))
 );
 
 
@@ -614,7 +619,7 @@ CREATE TABLE public.study_tasks (
     mode character varying(16) NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT study_tasks_kind_check CHECK (((kind)::text = ANY ((ARRAY['material'::character varying, 'memory'::character varying, 'quiz'::character varying])::text[]))),
+    CONSTRAINT study_tasks_kind_check CHECK (kind IN ('material','memory','quiz','classify','book_outline') AND (kind NOT IN ('classify','book_outline') OR material_id IS NOT NULL)),
     CONSTRAINT study_tasks_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying, 'success'::character varying, 'failed'::character varying])::text[])))
 );
 
