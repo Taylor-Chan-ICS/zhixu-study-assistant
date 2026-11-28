@@ -111,14 +111,14 @@ function beginView(view){state.view=view;state.viewEpoch=(state.viewEpoch||0)+1;
 function viewRequest(name){state.viewRequests??={};const request=(state.viewRequests[name]||0)+1;state.viewRequests[name]=request;return {...viewScope(),name,request};}
 function currentRequest(scope){return sameView(scope)&&state.viewRequests?.[scope.name]===scope.request;}
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),4500);}
-async function api(path, options={}){
+async function api(path, {responseType, ...options}={}){
   const epoch=state.courseEpoch||0;
   if(state.course&&(/^\/(knowledge-points|conversations|history|my-questions|question-banks|questions)(?:\?|$)/.test(path)||path.startsWith('/question-banks/preview'))) {
     path+=(path.includes('?')?'&':'?')+'course_id='+state.course.id;
   }
   const headers={'X-Requested-With':'StudyAssistant',...(options.body instanceof FormData?{}:{'Content-Type':'application/json'})};
   const res=await fetch('/api/v1'+path,{credentials:'same-origin',...options,headers:{...headers,...options.headers}});
-  let data;if(res.status===204){data=null;}else{try{data=await res.json();}catch{throw new Error('服务暂时不可用，请稍后重试。');}}
+  let data;if(res.status===204){data=null;}else if(res.ok&&responseType==='blob'){data=await res.blob();}else{try{data=await res.json();}catch{throw new Error('服务暂时不可用，请稍后重试。');}}
   if(!res.ok){if(res.status===401 && !/^\/auth\/(login|register)$/.test(path)){state.user=null;renderLogin();}throw new Error(data.error?.message || '请求失败');}
   if(epoch!==(state.courseEpoch||0) && !/^\/(health|me|auth)/.test(path))throw new Error('课程已切换。');
   return data;
@@ -946,6 +946,7 @@ async function fillQuestionTopics(items, scope){
 async function renderBanks(){
   const scope=viewRequest('banks');
   const params=new URLSearchParams(state.myQuestionFilterCourse===state.course.id?state.myQuestionFilters:undefined);
+  const hasFilters=params.size>0;
   params.set('page',state.page);
   const filters=Object.fromEntries(params);
   const r=await api('/my-questions?'+params);
@@ -970,7 +971,7 @@ async function renderBanks(){
   const table=rows?`<div class="panel bank-table-scroll" role="region" aria-label="我的题库" tabindex="0"><table class="bank-table">
     <thead><tr><th scope="col">题目</th><th scope="col">知识点</th><th scope="col">题型</th><th scope="col">来源</th><th scope="col">作答状态</th><th scope="col">得分</th><th scope="col">操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`:'<div class="empty">没有符合条件的题目。</div>';
-  $('#workspace').innerHTML=heading('03','题库练习','','<button class="btn" data-action="upload">＋ 导入题库</button><button class="btn secondary" data-action="uploaded-banks">管理上传题库</button>')+practiceTabs('banks')+
+    $('#workspace').innerHTML=heading('03','题库练习','','<button class="btn secondary" data-export-context="library-all">导出题库</button><button class="btn" data-action="upload">＋ 导入题库</button><button class="btn secondary" data-action="uploaded-banks">管理上传题库</button>')+practiceTabs('banks')+
     `<section class="panel filter-panel"><form id="my-question-filter"><div class="filter-grid">
       <label>题型<span class="quiz-select"><select name="question_type"><option value="">全部</option>${choices('question_type',types)}</select>${icon('chevron')}</span></label>
       <label>来源<span class="quiz-select"><select name="source"><option value="">全部</option>${choices('source',{upload:'用户上传',system:'系统出题'})}</select>${icon('chevron')}</span></label>
@@ -981,8 +982,9 @@ async function renderBanks(){
         <span aria-hidden="true">—</span>
         <input aria-label="得分上界" name="max_score" type="number" min="0" max="100" step="1" placeholder="最高分" value="${esc(filters.max_score)}" ${scoreDisabled}>
       </div></fieldset>
-      </div><button class="btn" type="submit">筛选</button></form></section><p class="small muted">共 ${r.total} 道题</p>`+
-    table+pagination(r.total,state.page,r.page_size);
+      </div><button class="btn" type="submit">筛选</button></form></section>`+
+      `<div class="question-export-results"><p class="small muted">共 ${r.total} 道题</p>${hasFilters?'<button class="btn secondary" data-export-context="library-filtered">导出筛选结果</button>':''}</div>`+
+      table+pagination(r.total,state.page,r.page_size);
   void fillQuestionTopics(r.items,scope);
 }
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
@@ -990,7 +992,7 @@ function openBank(id){return navigate('questions',{id});}
 async function renderBank(id){
   const scope=viewRequest('bank'),bank=await api('/question-banks/'+id);
   if(!currentRequest(scope))return;
-  state.bank=bank;$('#workspace').innerHTML=heading('03',esc(state.bank.name),'','<button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>')+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
+  state.bank=bank;$('#workspace').innerHTML=heading('03',esc(state.bank.name),'',`<button class="btn secondary" data-export-context="bank" data-export-id="${bank.id}">导出本题库</button><button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>`)+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
 async function loadQuestions(){const scope=viewRequest('questions');const p=filterParams($('#question-filter'));p.set('bank_id',state.bank.id);p.set('page',state.page);const r=await api('/questions?'+p);if(!currentRequest(scope))return;$('#question-results').innerHTML=`<div class="results-head"><span>找到 ${r.total} 道题</span></div><div class="question-list">${r.items.map(q=>`<article class="panel question-card"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">#${q.id}</span></div><h3>${esc(q.stem)}</h3><div class="row wrap">${tags(q.knowledge_points)}<div class="spacer"></div><button class="btn secondary" data-action="practice" data-id="${q.id}">开始作答 ↗</button></div></article>`).join('')||'<div class="empty">未找到题目，请调整条件。</div>'}</div>${pagination(r.total,state.page,12)}`;}
 function practice(id){
   return navigate('practice',{id,bankId:state.view==='questions'?state.bank?.id??null:null});

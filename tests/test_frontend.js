@@ -8,7 +8,7 @@ function harness(browser={}){
   const nodes=new Map(),requests=[],handlers={};
   const document={addEventListener(type,fn){(handlers[type]??=[]).push(fn);},querySelector(s){if(!nodes.has(s))nodes.set(s,{innerHTML:'',textContent:'',value:'',open:false,showModal(){this.open=true;},close(){this.open=false;},classList:{add(){},remove(){}}});return nodes.get(s);}};
   const c=vm.createContext({document,console,Intl,URLSearchParams,FormData,crypto:require('node:crypto').webcrypto,setTimeout(){return 1;},clearTimeout(){},addEventListener:document.addEventListener,...browser});
-  for(const file of ['app.js','courses.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),c);
+  for(const file of ['app.js','courses.js','question-export.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),c);
   c.pending=requests;
   vm.runInContext(`const realAPI=api;api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));shell=()=>{};saveChatDraft=()=>{};heading=(n,title,subtitle,extra='')=>title+extra;Object.assign(state,{user:{id:1},course:{id:1},courses:[{id:1}],health:{limits:{}},points:[]});`,c);
   return {run:s=>vm.runInContext(s,c),requests,node:s=>document.querySelector(s),dispatch:(type,e)=>Promise.all(handlers[type].map(fn=>fn(e)))};
@@ -1030,4 +1030,78 @@ test('question bank fills missing course topics automatically without a labeling
   h.requests[1].resolve({knowledge_points:['外连接']});
   await h.run("questionTopicRequests.get('1/1/upload/21')");
   assert.equal(h.node('[data-bank-topics="upload-21"]').textContent,'外连接');
+});
+
+test('question export opens with all candidate questions selected and offers reversible bulk selection',()=>{
+  const h=harness();
+  h.run("questionExport={context:{kind:'library-all'},scope:viewScope(),candidates:[{source:'upload',id:11,question_type:'single_choice',stem:'第一题',knowledge_points:['范式']},{source:'system',id:12,question_type:'short_answer',stem:'第二题',knowledge_points:[]}],selected:new Set(['upload:11','system:12']),page:1,layout:'exercise',format:'pdf',busy:false};renderQuestionExport()");
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/已选 <strong>2<\/strong> \/ 2 题/);
+  assert.match(html,/取消全选/);
+  assert.match(html,/练习卷\＋答案解析/);
+  h.run("questionExport.selected.clear();updateExportSelectionSummary()");
+  assert.match(h.node('.question-export-selection-summary').innerHTML,/全选全部 2 题/);
+});
+
+test('question export Markdown layouts place answer keys after the question list',()=>{
+  const h=harness();
+  const markdown=h.run("questionExport={context:{kind:'library-all'},details:[{question_type:'single_choice',stem:'选择正确项',options:{A:'关系键',B:'普通属性'},answer:'A',explanation:'主键唯一标识元组。',knowledge_points:['主键']},{question_type:'short_answer',stem:'解释候选键',answer:'最小超键。',explanation:'同时满足唯一性和最小性。',knowledge_points:[]}],layout:'answer-key'};exportMarkdownDocument()");
+  assert.match(markdown,/## 答案与解析/);
+  assert.ok(markdown.indexOf('## 答案与解析')>markdown.indexOf('### 2. 简答题'));
+  assert.match(markdown,/\*\*参考答案\*\*\n\nA/);
+  assert.match(markdown,/- \*\*A\.\*\* 关系键/);
+});
+
+test('question export sends only selected questions and requests answers for solution layouts',async()=>{
+  const h=harness();
+  const page=h.run("questionExport={context:{kind:'library-all'},scope:viewScope(),candidates:[{source:'upload',id:11,question_type:'single_choice',stem:'选择题',options:{A:'正确'},knowledge_points:[]},{source:'system',id:12,question_type:'short_answer',stem:'简答题',knowledge_points:[]}],selected:new Set(['upload:11']),page:1,layout:'answer-key',format:'markdown',preview:false,busy:false};prepareQuestionExport()");
+  assert.equal(h.requests[0].url,'/question-export');
+  assert.deepEqual(JSON.parse(h.requests[0].options.body),{
+    course_id:1,
+    questions:[{source:'upload',id:11}],
+    include_answers:true
+  });
+  h.requests[0].resolve({items:[{
+    source:'upload',id:11,question_type:'single_choice',stem:'选择题',options:{A:'正确'},
+    answer:'A',explanation:'理由',knowledge_points:[]
+  }]});
+  await page;
+  assert.equal(h.run('questionExport.details.length'),1);
+  assert.equal(h.run('questionExport.details[0].answer'),'A');
+  assert.equal(h.run('questionExport.preview'),true);
+});
+
+test('printing includes every preview sheet in order from any current preview page',()=>{
+  let printed;
+  const h=harness({window:{addEventListener(){},print(){printed=h.run('document.body.job');}}});
+  h.node('.question-export-print').remove=()=>{};
+  const workspace=h.run(`
+    questionExport = {
+      destination:'print', paperPage:2, pdfOptions:{...defaultPdfOptions,paper:'a3'},
+      pdfDocument:{pages:[[],[],[]]}
+    };
+    document.createElement=()=>({pages:[],append(page){this.pages.push(page);},remove(){}});
+    document.body={append(job){this.job=job;}};
+    pdfSheet=(data,index)=>index+1;
+    printQuestionExport();
+    renderPdfWorkspace()
+  `);
+  assert.match(workspace,/value="a3" selected>A3/);
+  assert.doesNotMatch(workspace,/打印范围|奇数页|偶数页/);
+  assert.equal(printed.className,'question-export-print print-a3-portrait');
+  assert.equal([...printed.pages].join(','),'1,2,3');
+});
+
+test('filtered export loads matches across all pages and selects them by default',async()=>{
+  const h=harness();
+  h.run("state.myQuestionFilterCourse=1;state.myQuestionFilters='question_type=true_false&knowledge_point_id=4&knowledge_point_id=9'");
+  const started=h.run("startQuestionExport('library-filtered')");
+  const filter='/my-questions?question_type=true_false&knowledge_point_id=4&knowledge_point_id=9';
+  assert.equal(h.requests[0].url,filter+'&page=1');
+  h.requests[0].resolve({items:[{source:'upload',id:1,question_type:'true_false',stem:'甲'}],total:2,page_size:1});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.requests[1].url,filter+'&page=2');
+  h.requests[1].resolve({items:[{source:'system',id:1,question_type:'true_false',stem:'乙'}],total:2,page_size:1});
+  await started;
+  assert.equal(h.run("Array.from(questionExport.selected).join(',')"),'upload:1,system:1');
 });
