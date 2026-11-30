@@ -224,7 +224,7 @@ async function savePreference(field,value,control){
 function pagination(total,page,size,action='page'){const max=Math.max(1,Math.ceil(total/size));return `<div class="pagination"><button class="btn secondary" data-action="${action}" data-page="${page-1}" ${page<=1?'disabled':''}>← 上一页</button><span>${page} / ${max} 页 · ${total} 条</span><button class="btn secondary" data-action="${action}" data-page="${page+1}" ${page>=max?'disabled':''}>下一页 →</button></div>`;}
 function renderLogin(mode='login',loginName=''){
   const register=mode==='register';state.authMode=register?'register':'login';
-  $('#root').innerHTML=`<main class="entry-page">
+  $('#root').innerHTML=`<main class="entry-page" data-entry-design="lamp">
     <header class="entry-brand">
       <img src="/static/book-mark.svg" width="32" height="34" alt="">
       <strong>知无不言</strong><span>个人学习助手</span>
@@ -232,7 +232,9 @@ function renderLogin(mode='login',loginName=''){
     <section class="entry-cover" aria-labelledby="entry-title">
       <h1 id="entry-title">以问求解，<br>以练求证。</h1>
     </section>
-    <study-demo class="entry-demo" role="region" aria-label="学习助手跨课程功能演示"></study-demo>
+    <div class="entry-scene" aria-label="学习场景示意">
+      <div class="lamp-scene"><div class="lamp-glow" aria-hidden="true"></div><div class="lamp-art" aria-hidden="true"><div class="lamp-shade"></div><div class="lamp-neck"></div><div class="lamp-arm"></div><div class="lamp-base"></div></div><div class="lamp-caption"><span>LIGHT FOR THOUGHT</span><strong>让每一个问题，都遇见光亮。</strong></div><study-demo class="lamp-demo" role="region" aria-label="学习助手跨课程功能演示"></study-demo><div class="desk-line" aria-hidden="true"></div></div>
+    </div>
     <section class="entry-access">
       <form class="login-form ${register?'registration-form':''}" id="${register?'register-form':'login-form'}">
         <h2>${register?'创建账号':'登录账号'}</h2>
@@ -244,6 +246,20 @@ function renderLogin(mode='login',loginName=''){
       </form>
     </section>
   </main>`;
+}
+async function enterStudySpace(){
+  if(!globalThis.matchMedia || !document.createElement || globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches){await initialize(true);return;}
+  const overlay=document.createElement('div');
+  overlay.className='entry-transition entry-transition-lamp';overlay.setAttribute('role','status');overlay.setAttribute('aria-live','polite');
+  overlay.innerHTML='<div class="transition-lamp-light" aria-hidden="true"><div class="transition-lamp-shade"></div><div class="transition-lamp-stem"></div><div class="transition-lamp-base"></div></div><p>正在点亮你的学习空间</p>';
+  document.body.appendChild(overlay);
+  try{
+    const started=performance.now();
+    await initialize(true);
+    await new Promise(resolve=>setTimeout(resolve,Math.max(0,1450-(performance.now()-started))));
+    overlay.classList.add('is-leaving');
+    await new Promise(resolve=>setTimeout(resolve,350));
+  }finally{overlay.remove();}
 }
 function switchAuthMode(mode){
   if(state.authPending)return;
@@ -269,18 +285,17 @@ async function submitAuth(form){
     state.authPending=true;form.setAttribute('aria-busy','true');form.querySelectorAll('button').forEach(b=>b.disabled=true);button.innerHTML=(register?'正在创建账号…':'正在登录…');
     state.user=await post(register?'/auth/register':'/auth/login',{login_name,password});
     form.querySelectorAll('input[name=password],input[name=confirm_password]').forEach(input=>input.value='');
-    await initialize();
+    await enterStudySpace();
   }catch(err){error.innerHTML=`<div class="error">${esc(err.message)}</div>`;}
   finally{state.authPending=false;form.setAttribute('aria-busy','false');form.querySelectorAll('button').forEach(b=>b.disabled=false);button.innerHTML=(register?'注册':'登录')+' '+icon('arrow');}
 }
 function shell(){
-  const pages=[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习'],['growth','成长中心']];
-  const active=v=>state.view===v||(v==='practice-center'&&['assessments','banks','questions','practice','assessment'].includes(state.view));
   const courses=state.courses?.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join('');
-  $('#root').innerHTML=`<div class="study-shell">
+  $('#root').innerHTML=`<div class="study-shell${state.view==='room'?' is-room-home':''}">
     <header class="study-header">
       <div class="masthead topbar">
-        <a class="masthead-brand" href="/" aria-label="知无不言首页"><img src="/static/book-mark.svg" width="32" height="34" alt=""><strong>知无不言</strong></a>
+        <button type="button" class="masthead-brand" data-action="navigate" data-view="room" aria-label="返回学习书房"><img src="/static/book-mark.svg" width="32" height="34" alt=""><strong>知无不言</strong></button>
+        ${state.view==='room'?'':'<button type="button" class="room-return" data-action="navigate" data-view="room">← 返回书房</button>'}
         <div class="masthead-course">
           <select id="course-select" aria-label="选择或管理课程">
             ${courses||'<option value="">我的课程</option>'}
@@ -294,7 +309,6 @@ function shell(){
         </div>
         <div class="masthead-account"><span>${esc(state.user.login_name)}</span><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div>
       </div>
-      <nav class="study-nav" aria-label="主导航">${pages.map(([v,n])=>`<button data-action="navigate" data-view="${v}" ${active(v)?'aria-current="page"':''} ${state.courseLoading?'disabled':''}>${icon(v)}<span>${n}</span></button>`).join('')}</nav>
     </header>
     <main class="study-main"><div class="workspace" id="workspace"></div></main>
   </div>`;
@@ -513,6 +527,7 @@ async function navigate(view,params={},mode='push'){
   try{
     if(view==='growth')return await renderGrowth();
     if(!state.course)return renderNoCourse();
+    if(view==='room')return renderRoomHome();
     $('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';
     if(['materials','notebook','assessments'].includes(view))return await renderStudyView(view);
     if(view==='history')await renderHistory();
@@ -1092,7 +1107,7 @@ document.addEventListener('click',async e=>{
     if(a==='ai-info')await openAiInfo();
     if(a==='ai-check')await checkAiConnection();
     if(a==='ai-models')await loadAiModels();
-    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}await navigate(b.dataset.view);}
+    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}if(b.classList?.contains('room-hotspot')){await enterRoomObject(b);return;}await navigate(b.dataset.view);}
     if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
     if(a==='logout'){stopStudyPolling();await globalThis.growthPresence?.stop();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;renderLogin();}
     if(a==='toggle-chat-history')setChatHistoryOpen(!$('#chat-history').hasAttribute('data-open'));
@@ -1240,10 +1255,10 @@ function defaultCourseId(){
 async function restorePage(entry,mode='none'){
   if(!state.user||!state.navigationReady)return;
   const saved=entry?.studyPage;
-  const views=['chat','materials','notebook','history','assessments','banks','uploaded-banks','questions','practice','assessment','growth'];
+  const views=['room','chat','materials','notebook','history','assessments','banks','uploaded-banks','questions','practice','assessment','growth'];
   const valid=saved?.userId===state.user.id&&views.includes(saved.view)&&
     (saved.courseId===null||state.courses.some(c=>c.id===saved.courseId));
-  const page=valid?saved:{courseId:defaultCourseId(),view:globalThis.location?.hash==='#growth'?'growth':'chat',params:{}};
+  const page=valid?saved:{courseId:defaultCourseId(),view:globalThis.location?.hash==='#growth'?'growth':'room',params:{}};
   const historyMode=valid?mode:'replace';
   if(mode==='replace'||state.courseLoading||page.courseId!==(state.course?.id??null)){
     await switchCourse(page.courseId,page.view,page.params,historyMode);
@@ -1265,13 +1280,14 @@ globalThis.addEventListener?.('popstate',async event=>{
   }
   await restorePage(event.state);
 });
-async function initialize(){
+async function initialize(landing=false){
   state.navigationReady=false;
   state.health=await api('/health');
   state.courses=await api('/courses');
   state.navigationReady=true;
   globalThis.growthPresence?.start();
-  await restorePage(globalThis.history?.state,'replace');
+  if(landing)await switchCourse(defaultCourseId(),'room',{},'replace');
+  else await restorePage(globalThis.history?.state,'replace');
 }
 document.addEventListener('DOMContentLoaded',async()=>{try{state.health=await api('/health');state.user=await api('/me');await initialize();}catch(e){if(state.user)toast(e.message);else renderLogin();}});
 

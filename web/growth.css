@@ -59,6 +59,24 @@
 #growth-todo-form button { gap: 4px; justify-content: center; padding: 5px 11px; border-radius: 7px; border: none; color: white; background: var(--growth-teal); font-size: 13px; }
 #growth-todo-form button .ui-icon, .growth-plan-actions .ui-icon { width: 14px; height: 14px; }
 .growth-plan-card { margin-top: var(--growth-gap); }
+.growth-board .growth-card { border-radius: 8px 0 0 0; box-shadow: none; }
+.growth-ring-metric { text-align:center; }
+.growth-ring-metric .growth-metric-label { text-align:left; }
+.growth-ring { width:76px; height:76px; margin:10px auto 5px; border-radius:50%; display:grid; place-items:center; background:conic-gradient(var(--growth-teal) var(--percent), #e1ebe6 0); }
+.growth-ring span { display:grid; place-items:center; width:62px; height:62px; border-radius:50%; background:#fafbfa; font-size:16px; color:var(--deep); font-variant-numeric:tabular-nums; }
+.growth-ring-metric > small { color:var(--muted); font-size:11px; }
+.growth-trend-card { margin-top:var(--growth-gap); padding:24px; }
+.growth-trend-card > header { justify-content:space-between; }
+.growth-trend-card > header > span, .growth-trend-summary > span, .growth-chart-note { color:var(--muted); font-size:12px; }
+.growth-trend-summary { display:flex; align-items:end; justify-content:space-between; gap:12px; border-top:1px solid var(--line); padding-top:18px; }
+.growth-trend-summary div { display:grid; gap:5px; font-size:13px; color:var(--muted); }
+.growth-trend-summary strong { color:var(--deep); font-size:28px; font-weight:500; }
+.growth-trend-summary strong small { font-size:12px; margin:0 4px; }
+.growth-chart { display:block; width:100%; height:180px; margin-top:12px; border-bottom:1px solid var(--line); background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(25% - 1px),#edf1ee calc(25% - 1px),#edf1ee 25%); }
+.growth-axis, .growth-slider-label { display:flex; justify-content:space-between; gap:10px; color:var(--muted); font-size:12px; margin-top:8px; }
+.growth-slider-label { margin-top:20px; color:var(--deep); }
+#growth-trend-range { width:100%; accent-color:var(--growth-teal); margin:10px 0 0; }
+.growth-chart-note { margin:4px 0 0; }
 .growth-suggestion { overflow-wrap: anywhere; }
 .growth-suggestion h3 { font-weight: 600; font-size: 17px; line-height: 1.5; }
 .growth-suggestion p { color: #4a5958; margin-top: 4px; font-size: 14px; line-height: 1.65; }
@@ -93,3 +111,46 @@
 @media(max-width:380px){
   .growth-metric-label { font-size: 11px; }
 }
+
+.growth-board { --growth-teal:#bd6b40; --growth-light:#fbf1e9; display:flex; flex-direction:column; }
+.growth-board > .page-heading { order:0; }
+.growth-trend-card { order:1; margin:0 0 var(--growth-gap); }
+.growth-columns { order:2; grid-template-columns:minmax(0,1.35fr) minmax(0,.85fr) minmax(0,.9fr); }
+.growth-plan-card { order:3; }
+.growth-card { background:#fffdfa; border-color:#eadfd4; }
+.growth-card h2 { font-weight:500; }
+.growth-plot { display:flex; gap:10px; align-items:stretch; }
+.growth-yaxis { display:flex; flex-direction:column; justify-content:space-between; padding:12px 0 18px; color:#9d8e80; font-size:11px; white-space:nowrap; }
+.growth-chart { min-width:0; background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(25% - 1px),#f1e7de calc(25% - 1px),#f1e7de 25%); }
+.growth-chart circle { cursor:crosshair; }
+.growth-chart circle:focus { outline:none; stroke:#713b22; stroke-width:1; }
+.growth-axis { padding-left:38px; }
+.growth-range-form, #growth-score-form { display:flex; align-items:end; flex-wrap:wrap; gap:9px; margin-top:14px; }
+.growth-range-form label, #growth-score-form label { display:grid; gap:4px; color:#8b786a; font-size:12px; }
+.growth-range-form input, #growth-score-form input { min-height:34px; border:1px solid #e4d5c8; border-radius:4px; background:#fff; padding:4px 7px; color:#493c33; }
+.growth-range-form button, #growth-score-form button { min-height:34px; padding:0 12px; color:#a9542d; border:1px solid #dfc3ae; border-radius:4px; background:#fff9f4; }
+.growth-distribution-layout { display:flex; align-items:center; justify-content:space-around; gap:20px; padding-top:16px; border-top:1px solid #eadfd4; }
+.growth-donut { flex:none; width:140px; height:140px; border-radius:50%; display:grid; place-items:center; }
+.growth-donut > div { width:112px; height:112px; border-radius:50%; background:#fffdfa; display:flex; flex-direction:column; justify-content:center; align-items:center; }
+.growth-donut strong { font-size:22px; font-weight:550; color:#493c33; }
+.growth-donut span { font-size:11px; color:#9d8e80; }
+.growth-legend { flex:1; min-width:0; }
+.growth-legend > button { display:flex; align-items:center; gap:7px; width:100%; padding:5px 3px; border:0; background:transparent; text-align:left; color:#615247; font-size:12px; }
+.growth-legend > button[aria-pressed=true] { color:#a9542d; font-weight:700; }
+.growth-legend > button i { width:8px; height:8px; border-radius:50%; flex:none; }
+.growth-legend > button b { margin-left:auto; font-variant-numeric:tabular-nums; }
+.growth-custom-dot { border:1px solid #bd6b40; }
+#growth-score-form input { width:62px; }
+.growth-day.is-today { color:#a9542d; box-shadow:inset 0 0 0 1px #d7a78a; }
+@media (max-width:1100px) { .growth-columns { grid-template-columns:repeat(2,minmax(0,1fr)); } .growth-distribution-card { grid-column:1 / -1; } }
+@media (max-width:650px) { .growth-columns { grid-template-columns:1fr; } .growth-distribution-card { grid-column:auto; } .growth-distribution-layout { flex-wrap:wrap; } .growth-legend { min-width:180px; } }
+
+.growth-overview { order:1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--growth-gap); align-items:stretch; margin-bottom:var(--growth-gap); }
+.growth-overview .growth-trend-card { margin:0; }
+.growth-overview .growth-distribution-card { grid-column:auto; }
+.growth-columns { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.growth-donut { position:relative; background:none; }
+.growth-donut svg { position:absolute; inset:0; width:100%; height:100%; transform:rotate(-90deg); }
+.growth-donut > div { position:relative; background:transparent; }
+@media (max-width:850px) { .growth-overview { grid-template-columns:1fr; } }
+@media (max-width:620px) { .growth-columns { grid-template-columns:1fr; } }

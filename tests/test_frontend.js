@@ -48,7 +48,8 @@ test('main navigation seeds history once and restores views without adding entri
   await h.pop(materials);
   assert.equal(h.node('#workspace').innerHTML,'materials');
   await h.pop(home);
-  assert.equal(h.node('#workspace').innerHTML,'学习问答');
+  assert.equal(home.studyPage.view,'room');
+  assert.match(h.node('#workspace').innerHTML,/书房互动场景/);
   await h.pop(notebook);
   assert.equal(h.node('#workspace').innerHTML,'notebook');
   assert.equal(h.historyWrites.length,3);
@@ -201,6 +202,48 @@ test('database welcome offers course questions and history without a course-crea
   assert.match(html,/第三范式与 BCNF/);assert.match(html,/练习 SQL 查询/);
   assert.match(html,/data-view="history"/);assert.match(html,/搜索历史问答/);
   assert.doesNotMatch(html,/data-action="new-course"|根据这门课的历史聊天考考我/);
+});
+test('study room offers accessible entry points mapped to the existing views',()=>{
+  const h=harness();h.run("state.course={id:1,name:'数据库系统概论'};renderRoomHome()");
+  const html=h.node('#workspace').innerHTML;
+  for(const view of ['chat','materials','practice-center','history','notebook','growth'])assert.match(html,new RegExp(`data-view="${view}"`));
+  assert.match(html,/study-room-illustration\.png/);
+  assert.match(html,/走近镜子：学习记忆/);
+  assert.match(html,/hotspot-notebook[^>]*data-view="notebook"/);
+  assert.match(html,/hotspot-growth[^>]*data-view="growth"/);
+  assert.match(html,/打开窗户：学习问答/);
+  assert.match(html,/room-window-left/);
+  assert.doesNotMatch(html,/room-window-depth/);
+  assert.match(html,/room-window-right/);
+  assert.match(html,/room-open-background/);
+  assert.match(html,/room-growth-ink/);
+  assert.doesNotMatch(html,/room-growth\.png|<small>/);
+  assert.doesNotMatch(html,/书房的其他角落/);
+});
+test('room links open an existing view and return to the room',async()=>{
+  const h=navigationHarness();
+  h.run("state.navigationReady=true;renderStudyView=async view=>$('#workspace').innerHTML=view");
+  await h.run("navigate('room',{},'replace')");
+  await h.click({action:'navigate',view:'materials'});
+  assert.equal(h.node('#workspace').innerHTML,'materials');
+  await h.click({action:'navigate',view:'room'});
+  assert.match(h.node('#workspace').innerHTML,/书房互动场景/);
+});
+test('room entrance respects reduced motion and opens the selected destination',async()=>{
+  const h=harness({matchMedia:()=>({matches:true})});
+  h.run("navigate=async view=>{state.opened=view}; state.view='room'");
+  await h.run("enterRoomObject({dataset:{view:'history'},closest:()=>({dataset:{}})})");
+  assert.equal(h.run('state.opened'),'history');
+});
+test('room entrance aims at the chosen object before opening its destination',async()=>{
+  const h=harness({matchMedia:()=>({matches:false}),setTimeout:fn=>{fn();return 1;}});
+  h.run(`navigate=async view=>{state.opened=view};state.view='room';
+    globalThis.testWorld={dataset:{},isConnected:true,style:{setProperty(k,v){this[k]=v}},setAttribute(){},getBoundingClientRect(){return {left:0,top:0,width:1000,height:500}}};
+    globalThis.testButton={dataset:{view:'materials'},closest:()=>testWorld,getBoundingClientRect(){return {left:100,top:100,width:200,height:100}}}`);
+  await h.run('enterRoomObject(testButton)');
+  assert.equal(h.run('testWorld.style["--room-origin-x"]'),'20%');
+  assert.equal(h.run('testWorld.style["--room-origin-y"]'),'30%');
+  assert.equal(h.run('state.opened'),'materials');
 });
 test('other courses show their own subject and knowledge without database prompts',()=>{
   const h=harness();h.run("state.course={id:2,name:'数据结构'};state.points=[{name:'二叉树'}]");

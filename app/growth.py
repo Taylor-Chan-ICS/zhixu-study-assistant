@@ -4,14 +4,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from itsdangerous import BadSignature, URLSafeSerializer
 from pydantic import Field
-from sqlalchemy import func, select, union_all
+from sqlalchemy import Integer, case, func, literal, select, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from . import ai, config, study
+from . import ai, config, grading, study
 from .db import get_db
 from .history import TZ
 from .models import (AnswerAttempt, AssessmentAttempt, AssessmentQuestion, Conversation, Course,
@@ -141,6 +141,48 @@ def daily_summary(day: Optional[date] = None, user: User = Depends(current_user)
     counts = db.execute(practice_stats(queries)).mappings().one()
     online = activity_by_day(db, user.id, [start])[0]['seconds']
     return {**counts, 'online_seconds': online, 'day': day, 'today': today}
+
+
+@router.get('/activity-range')
+def activity_range(start: date, end: date, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if end < start or (end - start).days > 365:
+        raise HTTPException(422, '请选择不超过 366 天的有效日期范围')
+    starts = [datetime.combine(start + timedelta(days=i), time.min, TZ) for i in range((end - start).days + 1)]
+    return {'daily': activity_by_day(db, user.id, starts)}
+
+
+@router.get('/question-distribution')
+def question_distribution(min_score: int = Query(1, ge=0, le=100), max_score: int = Query(99, ge=0, le=100),
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if min_score > max_score:
+        raise HTTPException(422, '得分下界不能高于上界')
+    uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type).join(
+        QuestionBank).join(Course).where(QuestionBank.user_id == user.id, Course.user_id == user.id)
+    generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'), AssessmentQuestion.question_type).join(
+        StudyTask).join(Course).where(Course.user_id == user.id, StudyTask.status == 'success')
+    questions = union_all(uploaded, generated).subquery()
+    upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct, AnswerAttempt.grading).where(
+        AnswerAttempt.question_id == questions.c.id, AnswerAttempt.user_id == user.id,
+        questions.c.source == 'upload').order_by(AnswerAttempt.answered_at.desc(), AnswerAttempt.id.desc()).limit(1).lateral()
+    system_last = select(AssessmentAttempt.id, AssessmentAttempt.is_correct, AssessmentAttempt.grading).where(
+        AssessmentAttempt.question_id == questions.c.id, questions.c.source == 'system').order_by(
+        AssessmentAttempt.answered_at.desc(), AssessmentAttempt.id.desc()).limit(1).lateral()
+    attempted = func.coalesce(upload_last.c.id, system_last.c.id)
+    correct = func.coalesce(upload_last.c.is_correct, system_last.c.is_correct)
+    stored = func.coalesce(upload_last.c.grading['score'], system_last.c.grading['score'])
+    objective = questions.c.question_type.in_((*grading.CHOICE_TYPES, 'true_false'))
+    score = case((func.jsonb_typeof(stored) == 'number', stored.cast(Integer)),
+                 (objective & correct.is_(True), 100), (objective & correct.is_(False), 0))
+    rows = select(attempted.label('attempted'), score.label('score')).select_from(questions).outerjoin(
+        upload_last, literal(True)).outerjoin(system_last, literal(True)).subquery()
+    result = db.execute(select(func.count().label('total'),
+        func.count().filter(rows.c.score == 100).label('full'),
+        func.count().filter(rows.c.score == 0).label('zero'),
+        func.count().filter(rows.c.attempted.is_(None)).label('unanswered'),
+        func.count().filter(rows.c.attempted.is_not(None), rows.c.score.is_(None)).label('ungraded'),
+        func.count().filter(rows.c.score > 0, rows.c.score < 100).label('other'),
+        func.count().filter(rows.c.score >= min_score, rows.c.score <= max_score).label('custom'))).mappings().one()
+    return dict(result)
 
 
 def todo_data(row):

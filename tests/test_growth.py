@@ -72,6 +72,36 @@ def test_confirmed_online_intervals_overlap_gap_and_midnight(db, client, monkeyp
     assert [d['seconds'] for d in data['daily'][-2:]] == [25, 20]
     assert client.get(API + '/daily-summary').json()['online_seconds'] == 20
     assert client.get(API + '/daily-summary', params={'day': '2026-11-25'}).json()['online_seconds'] == 25
+    daily = client.get(API + '/activity-range', params={'start': '2026-11-25', 'end': '2026-11-26'}).json()['daily']
+    assert [day['seconds'] for day in daily] == [25, 20]
+    assert client.get(API + '/activity-range', params={'start': '2026-11-26', 'end': '2026-11-25'}).status_code == 422
+    assert client.get(API + '/activity-range', params={'start': '2025-01-01', 'end': '2026-11-26'}).status_code == 422
+
+
+def test_question_distribution_uses_latest_owned_score_and_custom_range(db, client):
+    uid = db.scalar(select(User.id).where(User.login_name == 'demo_a'))
+    bank = db.scalar(select(QuestionBank).where(QuestionBank.user_id == uid))
+    before = client.get(API + '/question-distribution?min_score=50&max_score=80').json()
+    objective = Question(bank_id=bank.id, question_type='true_false', stem='成长统计客观题', answer='正确')
+    subjective = Question(bank_id=bank.id, question_type='short_answer', stem='成长统计主观题', answer='解释')
+    untouched = Question(bank_id=bank.id, question_type='true_false', stem='成长统计未做题', answer='正确')
+    db.add_all([objective, subjective, untouched]); db.flush()
+    stamp = datetime(2026, 11, 26, tzinfo=timezone.utc)
+    db.add_all([
+        AnswerAttempt(user_id=uid, question_id=objective.id, is_correct=False, answered_at=stamp,
+                      request_id='dist-old', submitted_answer='错误'),
+        AnswerAttempt(user_id=uid, question_id=objective.id, is_correct=True, answered_at=stamp+timedelta(seconds=1),
+                      request_id='dist-new', submitted_answer='正确'),
+        AnswerAttempt(user_id=uid, question_id=subjective.id, is_correct=None, grading={'score': 65}, answered_at=stamp,
+                      request_id='dist-score', submitted_answer='解释'),
+    ]); db.flush()
+    result = client.get(API + '/question-distribution?min_score=50&max_score=80').json()
+    assert result['total'] - before['total'] == 3
+    assert result['full'] - before['full'] == 1
+    assert result['zero'] - before['zero'] == 0
+    assert result['unanswered'] - before['unanswered'] == 1
+    assert result['custom'] - before['custom'] == 1
+    assert client.get(API + '/question-distribution?min_score=80&max_score=50').status_code == 422
 
 
 def test_todos_are_private_persistent_and_scoped_by_month(db, client):
