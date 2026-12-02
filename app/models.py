@@ -177,8 +177,8 @@ class StudyTask(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
     __table_args__ = (UniqueConstraint('course_id', 'request_id'),
-        CheckConstraint("kind IN ('material','memory','quiz','classify','book_outline','book_notes') "
-                        "AND (kind NOT IN ('classify','book_outline','book_notes') OR material_id IS NOT NULL)",
+        CheckConstraint("kind IN ('material','memory','quiz','classify','book_outline') "
+                        "AND (kind NOT IN ('classify','book_outline') OR material_id IS NOT NULL)",
                         name='study_tasks_kind_check'),
         CheckConstraint("status IN ('pending','running','success','failed')"),)
 
@@ -240,6 +240,7 @@ class ChatAttachment(Base):
 
 class GrowthInterval(Base):
     __tablename__ = 'growth_intervals'
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='CASCADE'), nullable=True)
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     started_at = Column(DateTime(timezone=True), nullable=False)
@@ -261,7 +262,8 @@ class GrowthTodo(Base):
 
 
 class GrowthPlan(Base):
-    __tablename__ = 'growth_plans'
+    __tablename__ = 'growth_course_plans'
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='CASCADE'), primary_key=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
     day = Column(Date, primary_key=True)
     generated_at = Column(DateTime(timezone=True), nullable=False)
