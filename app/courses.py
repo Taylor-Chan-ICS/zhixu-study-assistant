@@ -6,6 +6,13 @@ from .course_defaults import (
 )
 
 
+def uses_preset_catalog(db, course_id):
+    # Numbered rows identify the built-in course even after the user renames it.
+    numbered = select(KnowledgePoint.id).where(
+        KnowledgePoint.course_id == course_id, KnowledgePoint.catalog_number.is_not(None))
+    return db.scalar(select(numbered.exists()))
+
+
 def add_preset_points(db, course):
     points = [KnowledgePoint(course_id=course.id, **entry.fields()) for entry in DEFAULT_KNOWLEDGE_POINTS]
     db.add_all(points)

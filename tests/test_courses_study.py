@@ -483,13 +483,16 @@ def test_database_syllabus_only_attaches_evidence_to_existing_items(client, db, 
     original = client.get(f'{A}/courses/{cid}/notebook').json()['points']
     assert len(original) == 254
     third_nf = original[109]
-    def extract(group):
+    def extract(group, *, preset):
+        assert preset
         return study.MaterialExtraction(summary='本轮整理', points=[
             study.Point(name=name, chapter='临时分组', description='临时描述', source_ids=[group[0]['id']])
             for name in ('第三范式', '这是一条流程提示')])
     monkeypatch.setattr(study, 'extract_batch', extract)
     task = upload(client, cid, '第三范式如何判断？').json()['task']
-    assert run(db, task['id']).status == 'success'
+    finished = run(db, task['id'])
+    assert finished.status == 'success'
+    assert [p['name'] for p in finished.result['batches'][0]['points']] == [third_nf['name']]
     points = client.get(f'{A}/courses/{cid}/notebook').json()['points']
     assert points[109] == {**third_nf, 'evidence_count': 1}
     assert [p['name'] for p in points] == [p['name'] for p in original]

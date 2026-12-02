@@ -455,6 +455,7 @@ async function renderNotebook(){
   }
   const openOutline=previousTextbook?.dataset?.materialId===String(textbook?.material_id)
     ? new Set(Array.from(previousTextbook.querySelectorAll('details[open]'),el=>el.dataset.outlinePath)) : new Set();
+  if(preset && textbook) textbook={...textbook,chapter_notes_enabled:false,chapters:[]};
   const outline=textbook?notebookTextbookOutline(textbook,openOutline):'';
   const notes=outline&&n.points.length?`<h2 class="knowledge-part">${preset?'预置知识点':'补充知识点'}</h2>`:'';
   const pointsHTML=outline&&!n.points.length?'':notebookPoints(visible,openChapters);

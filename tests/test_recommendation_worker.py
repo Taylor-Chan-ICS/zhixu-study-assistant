@@ -36,7 +36,7 @@ def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monke
     monkeypatch.setattr(config,'MODE','openai')
     recommendation={'topic':'陈氏 ER 图','reason':'3题错2题','question_count':3,'incorrect_count':2}
     monkeypatch.setattr(study.question_topics, 'catalog', lambda db, course_id: [
-        NS(id=1, name=catalog_name, chapter='概念设计', aliases=[]),
+        NS(id=1, name=catalog_name, catalog_number=None, chapter='概念设计', aliases=[]),
     ] if catalog_name else [])
     task=NS(id=1,course_id=1,parameters={'basis':'recommendation','count':2,'recommendation':recommendation,'recommendation_prior_stems':['矩形表示什么？']})
     sources=[{'id':'c1','content':'矩形实体、菱形联系、椭圆属性。'}]
@@ -58,11 +58,12 @@ def test_focus_and_prior_stems_reach_quiz_model_with_only_selected_sources(monke
 @pytest.mark.parametrize('stem,topic,reason', [
     ('矩形表示什么？','陈氏 ER 图','重复'),
     ('SQL GROUP BY 的作用是什么？','SQL','主题'),
+    ('菱形表示什么？','陈氏 ER 图','主题'),
 ])
 def test_repeated_or_unfocused_generated_questions_are_not_saved(monkeypatch,stem,topic,reason):
     monkeypatch.setattr(config,'MODE','openai')
     monkeypatch.setattr(study.question_topics, 'catalog', lambda db, course_id: [
-        NS(id=1, name='陈氏 ER 图', chapter='概念设计', aliases=[]),
+        NS(id=1, name='E-R 图', catalog_number=138, chapter='概念设计', aliases=[]),
     ])
     task=NS(id=1,course_id=1,parameters={'basis':'recommendation','count':2,'recommendation':{'topic':'陈氏 ER 图'},'recommendation_prior_stems':['矩形表示什么？']})
     monkeypatch.setattr(study,'json_model',lambda *args:generated(stem,topic=topic))
