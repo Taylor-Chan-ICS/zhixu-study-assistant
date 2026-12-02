@@ -136,7 +136,15 @@ class Material(Base):
     size = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     display_name = Column(String(255))
-    __table_args__ = (UniqueConstraint('course_id', 'checksum'),)
+    category = Column(String(16))
+    category_source = Column(String(16), nullable=False, server_default='rule')
+    classification_request_id = Column(String(80))
+    __table_args__ = (
+        UniqueConstraint('course_id', 'checksum'),
+        CheckConstraint("category IN ('slides','classwork','lab','textbook','other')", name='materials_category_check'),
+        CheckConstraint("category_source IN ('rule','ai','manual') AND (category_source = 'rule' OR category IS NOT NULL)",
+                        name='materials_category_source_check'),
+    )
 
 class RemovedBuiltinMaterial(Base):
     __tablename__ = 'removed_builtin_materials'
@@ -169,7 +177,9 @@ class StudyTask(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
     __table_args__ = (UniqueConstraint('course_id', 'request_id'),
-        CheckConstraint("kind IN ('material','memory','quiz')"),
+        CheckConstraint("kind IN ('material','memory','quiz','classify','book_outline') "
+                        "AND (kind NOT IN ('classify','book_outline') OR material_id IS NOT NULL)",
+                        name='study_tasks_kind_check'),
         CheckConstraint("status IN ('pending','running','success','failed')"),)
 
 class KnowledgeEvidence(Base):

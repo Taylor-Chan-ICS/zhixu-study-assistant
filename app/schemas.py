@@ -2,7 +2,7 @@ from datetime import datetime
 import re
 from typing import Annotated, Optional, List, Literal
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints, field_validator, model_validator
-from .chen import ChenDiagram
+from .diagrams import MessageDiagram
 
 class Input(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -75,6 +75,33 @@ class Attempt(Input):
             raise ValueError('作答不能为空')
         return value
 
+class ExportQuestionRef(Input):
+    source: Literal['upload', 'system']
+    id: int = Field(gt=0)
+
+class QuestionExport(Input):
+    course_id: int = Field(gt=0)
+    questions: List[ExportQuestionRef] = Field(min_length=1, max_length=500)
+    include_answers: bool = False
+
+    @model_validator(mode='after')
+    def unique_questions(self):
+        keys = [(question.source, question.id) for question in self.questions]
+        if len(keys) != len(set(keys)):
+            raise ValueError('导出题目不能重复')
+        return self
+
+class QuestionPDF(QuestionExport):
+    questions: List[ExportQuestionRef] = Field(min_length=1)
+    title: str = Field(min_length=1, max_length=350)
+    layout: Literal['exercise', 'answer-key', 'study-notes'] = 'exercise'
+    paper: Literal['a3', 'a4', 'a5', 'b4', 'b5', 'letter'] = 'a4'
+    orientation: Literal['portrait', 'landscape'] = 'portrait'
+    margins: Literal['normal', 'narrow', 'wide'] = 'normal'
+    font_size: int = Field(default=11, ge=9, le=18)
+    page_numbers: bool = True
+    preview: bool = False
+
 class SearchArgs(Input):
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
@@ -103,4 +130,4 @@ class AIAnswer(Input):
     knowledge_point_ids: List[int] = Field(default_factory=list, max_length=40)
     reference_ids: List[int] = Field(default_factory=list, max_length=40)
     material_reference_ids: List[int] = Field(default_factory=list, max_length=20)
-    diagram: Optional[ChenDiagram] = None
+    diagram: Optional[MessageDiagram] = None

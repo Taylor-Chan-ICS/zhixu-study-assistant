@@ -9,7 +9,7 @@
           <span>学生</span><i>m</i><b><em>选课</em></b><i>n</i><span>课程</span>
         </div>
       </div>`,
-      note: '一个学生能选多门课，一门课也能有多名学生。'
+      note: '一个学生可以选择多门课程，一门课程包括多名学生。'
     },
     {
       course: '高等数学', title: '课件整理', icon: 'notebook',
@@ -17,7 +17,7 @@
         <p class="demo-file">${icon('file')}导数与微分.pdf</p>
         <ul class="demo-topics" aria-label="从课件整理的知识点"><li>导数的定义</li><li>导数的几何意义</li></ul>
       </div>`,
-      note: '复习知识点时，还能回看对应的课件片段。'
+      note: '通过回看对应片段复习知识点。'
     },
     {
       course: '大学英语', title: '学习记忆', icon: 'history',
@@ -25,7 +25,7 @@
         <div class="demo-search">${icon('search')}<span>虚拟语气</span></div>
         <p class="demo-result">${icon('chat')}<span>为什么在<mark>虚拟语气</mark>中说 <i lang="en">If I were you</i>？</span></p>
       </div>`,
-      note: '用关键词找回以前的问答，接着上次的讨论追问。'
+      note: '可以利用关键词追溯历史问答，并进行追问。'
     },
     {
       course: '大学物理', title: '题库练习', icon: 'assessments',
@@ -33,7 +33,7 @@
         <p class="demo-prompt">判断：合外力为零时，系统的总动量守恒。</p>
         <div class="demo-answers" aria-label="示例作答：正确"><span class="demo-selected">${icon('check')}正确</span><span>错误</span></div>
       </div>`,
-      note: '答对了。合外力为零，总动量的变化率也为零。'
+      note: '答对啦！由于合外力为零，总动量的变化率也为零。'
     }
   ];
   const sceneDuration = 6400;

@@ -44,39 +44,43 @@ function markdown(value){
   }
   return out.join('');
 }
-function chenDiagramUrl(value,id,download=false){
+const diagramLabels=new Map([['chen_er','陈氏 ER 图'],['economics','经济模型图'],['coordinate_plot','坐标图'],['concept_graph','关系图']]);
+function diagramUrl(value,id,download=false){
   const number=Number(id);
   if(typeof value!=='string'||!Number.isSafeInteger(number)||number<1)return '';
   const expected=`/api/v1/messages/${number}/diagram.svg${download?'?download=true':''}`;
   return value===expected?value:'';
 }
-function chenDiagramInfo(message){
-  const diagram=message.diagram;
-  if(message.role!=='assistant'||message.status!=='success'||diagram?.kind!=='chen_er')return null;
-  const svg=chenDiagramUrl(diagram.svg_url,message.id),download=chenDiagramUrl(diagram.download_url,message.id,true);
+function diagramInfo(message){
+  const diagram=message.diagram,label=diagramLabels.get(diagram?.kind);
+  if(message.role!=='assistant'||message.status!=='success'||!label)return null;
+  const svg=diagramUrl(diagram.svg_url,message.id),download=diagramUrl(diagram.download_url,message.id,true);
   if(!svg||!download)return null;
-  return {id:Number(message.id),title:String(diagram.title||'陈氏 ER 图').slice(0,160),svg,download};
+  return {id:Number(message.id),kind:diagram.kind,label,title:String(diagram.title||label).slice(0,160),svg,download};
 }
-function chenDiagramHTML(message,expanded=false){
-  const diagram=chenDiagramInfo(message);
+function diagramHTML(message,expanded=false){
+  const diagram=diagramInfo(message);
   if(!diagram)return '';
-  return `<figure class="chen-diagram${expanded?' chen-diagram-expanded':''}"><figcaption><strong>${esc(diagram.title)}</strong><span>陈氏 ER 图</span></figcaption><div class="chen-diagram-viewport" tabindex="0" aria-label="${expanded?'可横向滚动查看完整图示':'陈氏 ER 图示'}"><img class="chen-diagram-image" src="${diagram.svg}" alt="${esc(diagram.title)}，矩形实体、菱形联系、椭圆属性的陈氏 ER 图" loading="${expanded?'eager':'lazy'}"><div class="chen-diagram-error" hidden role="status"><p>图示暂未加载，请重试；登录失效时请重新登录后查看。</p><button type="button" class="btn quiet" data-action="retry-diagram" data-id="${diagram.id}" data-url="${diagram.svg}">重新加载图片</button></div></div><p class="chen-diagram-legend">矩形：实体 · 菱形：联系 · 椭圆：属性 · 下划线：主键 · 1 / M / N：基数</p><div class="row wrap chen-diagram-actions">${expanded?'':`<button type="button" class="btn secondary" data-action="view-diagram" data-id="${diagram.id}">查看大图 ↗</button>`}<a class="btn quiet" href="${diagram.download}" download>下载 SVG ↓</a><button type="button" class="btn quiet" data-action="download-diagram-png" data-id="${diagram.id}" data-url="${diagram.svg}">下载 PNG ↓</button></div></figure>`;
+  const chen=diagram.kind==='chen_er';
+  const alt=chen?`${diagram.title}，矩形实体、菱形联系、椭圆属性的陈氏 ER 图`:diagram.title;
+  const legend=chen?'<p class="chen-diagram-legend">矩形：实体 · 菱形：联系 · 椭圆：属性 · 下划线：主键 · 1 / M / N：基数</p>':'';
+  return `<figure class="chen-diagram${expanded?' chen-diagram-expanded':''}"><figcaption><strong>${esc(diagram.title)}</strong><span>${diagram.label}</span></figcaption><div class="chen-diagram-viewport" tabindex="0" aria-label="${expanded?'可横向滚动查看完整图示':diagram.label}"><img class="chen-diagram-image" src="${diagram.svg}" alt="${esc(alt)}" loading="${expanded?'eager':'lazy'}"><div class="chen-diagram-error" hidden role="status"><p>图示暂未加载，请重试；登录失效时请重新登录后查看。</p><button type="button" class="btn quiet" data-action="retry-diagram" data-id="${diagram.id}" data-url="${diagram.svg}">重新加载图片</button></div></div>${legend}<div class="row wrap chen-diagram-actions">${expanded?'':`<button type="button" class="btn secondary" data-action="view-diagram" data-id="${diagram.id}">查看大图 ↗</button>`}<a class="btn quiet" href="${diagram.download}" download>下载 SVG ↓</a><button type="button" class="btn quiet" data-action="download-diagram-png" data-id="${diagram.id}" data-url="${diagram.svg}" data-kind="${diagram.kind}">下载 PNG ↓</button></div></figure>`;
 }
-async function openChenDiagram(id){
+async function openMessageDiagram(id){
   if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw new Error('图示编号不正确');
   const request=viewRequest('source-modal'),message=await api('/messages/'+Number(id));
   if(!currentRequest(request))return;
-  const diagram=chenDiagramInfo(message);
-  if(!diagram)throw new Error('这条回答尚无可查看的陈氏 ER 图');
-  modal(diagram.title,chenDiagramHTML(message,true));
+  const diagram=diagramInfo(message);
+  if(!diagram)throw new Error('这条回答没有可查看的图示');
+  modal(diagram.title,diagramHTML(message,true));
 }
 function saveDiagramBlob(blob,filename){
   const url=URL.createObjectURL(blob),link=document.createElement('a');
   try{link.href=url;link.download=filename;document.body.append(link);link.click();}
   finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 }
-async function downloadChenPNG(id,value,button){
-  const url=chenDiagramUrl(value,id);
+async function downloadDiagramPNG(id,value,button){
+  const url=diagramUrl(value,id);
   if(!url)throw new Error('图示下载地址不正确');
   const scope=viewScope();
   if(button)button.disabled=true;
@@ -98,7 +102,10 @@ async function downloadChenPNG(id,value,button){
     if(!context)throw new Error('当前浏览器无法导出 PNG，请下载 SVG');
     context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(image,0,0,canvas.width,canvas.height);
     const png=await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('PNG 导出失败，可下载 SVG 查看')),'image/png'));
-    if(sameView(scope)){saveDiagramBlob(png,`陈氏ER图-${Number(id)}.png`);toast('PNG 图片已生成');}
+    if(sameView(scope)){
+      const name=(diagramLabels.get(button?.dataset?.kind)||diagramLabels.get('chen_er')).replaceAll(' ','');
+      saveDiagramBlob(png,`${name}-${Number(id)}.png`);toast('PNG 图片已生成');
+    }
   }finally{if(objectUrl)URL.revokeObjectURL(objectUrl);if(button)button.disabled=false;}
 }
 async function copyText(text){if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);else{const field=document.createElement('textarea');field.value=text;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw new Error('复制失败，请选择文字手动复制');}}
@@ -111,14 +118,14 @@ function beginView(view){state.view=view;state.viewEpoch=(state.viewEpoch||0)+1;
 function viewRequest(name){state.viewRequests??={};const request=(state.viewRequests[name]||0)+1;state.viewRequests[name]=request;return {...viewScope(),name,request};}
 function currentRequest(scope){return sameView(scope)&&state.viewRequests?.[scope.name]===scope.request;}
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),4500);}
-async function api(path, options={}){
+async function api(path, {responseType, ...options}={}){
   const epoch=state.courseEpoch||0;
   if(state.course&&(/^\/(knowledge-points|conversations|history|my-questions|question-banks|questions)(?:\?|$)/.test(path)||path.startsWith('/question-banks/preview'))) {
     path+=(path.includes('?')?'&':'?')+'course_id='+state.course.id;
   }
   const headers={'X-Requested-With':'StudyAssistant',...(options.body instanceof FormData?{}:{'Content-Type':'application/json'})};
   const res=await fetch('/api/v1'+path,{credentials:'same-origin',...options,headers:{...headers,...options.headers}});
-  let data;if(res.status===204){data=null;}else{try{data=await res.json();}catch{throw new Error('服务暂时不可用，请稍后重试。');}}
+  let data;if(res.status===204){data=null;}else if(res.ok&&responseType==='blob'){data=await res.blob();}else{try{data=await res.json();}catch{throw new Error('服务暂时不可用，请稍后重试。');}}
   if(!res.ok){if(res.status===401 && !/^\/auth\/(login|register)$/.test(path)){state.user=null;renderLogin();}throw new Error(data.error?.message || '请求失败');}
   if(epoch!==(state.courseEpoch||0) && !/^\/(health|me|auth)/.test(path))throw new Error('课程已切换。');
   return data;
@@ -217,7 +224,7 @@ async function savePreference(field,value,control){
 function pagination(total,page,size,action='page'){const max=Math.max(1,Math.ceil(total/size));return `<div class="pagination"><button class="btn secondary" data-action="${action}" data-page="${page-1}" ${page<=1?'disabled':''}>← 上一页</button><span>${page} / ${max} 页 · ${total} 条</span><button class="btn secondary" data-action="${action}" data-page="${page+1}" ${page>=max?'disabled':''}>下一页 →</button></div>`;}
 function renderLogin(mode='login',loginName=''){
   const register=mode==='register';state.authMode=register?'register':'login';
-  $('#root').innerHTML=`<main class="entry-page">
+  $('#root').innerHTML=`<main class="entry-page" data-entry-design="lamp">
     <header class="entry-brand">
       <img src="/static/book-mark.svg" width="32" height="34" alt="">
       <strong>知无不言</strong><span>个人学习助手</span>
@@ -225,7 +232,9 @@ function renderLogin(mode='login',loginName=''){
     <section class="entry-cover" aria-labelledby="entry-title">
       <h1 id="entry-title">以问求解，<br>以练求证。</h1>
     </section>
-    <study-demo class="entry-demo" role="region" aria-label="学习助手跨课程功能演示"></study-demo>
+    <div class="entry-scene" aria-label="学习场景示意">
+      <div class="lamp-scene"><div class="lamp-glow" aria-hidden="true"></div><div class="lamp-art" aria-hidden="true"><div class="lamp-shade"></div><div class="lamp-neck"></div><div class="lamp-arm"></div><div class="lamp-base"></div></div><div class="lamp-caption"><span>LIGHT FOR THOUGHT</span><strong>让每一个问题，都遇见光亮。</strong></div><study-demo class="lamp-demo" role="region" aria-label="学习助手跨课程功能演示"></study-demo><div class="desk-line" aria-hidden="true"></div></div>
+    </div>
     <section class="entry-access">
       <form class="login-form ${register?'registration-form':''}" id="${register?'register-form':'login-form'}">
         <h2>${register?'创建账号':'登录账号'}</h2>
@@ -237,6 +246,20 @@ function renderLogin(mode='login',loginName=''){
       </form>
     </section>
   </main>`;
+}
+async function enterStudySpace(){
+  if(!globalThis.matchMedia || !document.createElement || globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches){await initialize(true);return;}
+  const overlay=document.createElement('div');
+  overlay.className='entry-transition entry-transition-lamp';overlay.setAttribute('role','status');overlay.setAttribute('aria-live','polite');
+  overlay.innerHTML='<div class="transition-lamp-light" aria-hidden="true"><div class="transition-lamp-shade"></div><div class="transition-lamp-stem"></div><div class="transition-lamp-base"></div></div><p>正在点亮你的学习空间</p>';
+  document.body.appendChild(overlay);
+  try{
+    const started=performance.now();
+    await initialize(true);
+    await new Promise(resolve=>setTimeout(resolve,Math.max(0,1450-(performance.now()-started))));
+    overlay.classList.add('is-leaving');
+    await new Promise(resolve=>setTimeout(resolve,350));
+  }finally{overlay.remove();}
 }
 function switchAuthMode(mode){
   if(state.authPending)return;
@@ -262,18 +285,17 @@ async function submitAuth(form){
     state.authPending=true;form.setAttribute('aria-busy','true');form.querySelectorAll('button').forEach(b=>b.disabled=true);button.innerHTML=(register?'正在创建账号…':'正在登录…');
     state.user=await post(register?'/auth/register':'/auth/login',{login_name,password});
     form.querySelectorAll('input[name=password],input[name=confirm_password]').forEach(input=>input.value='');
-    await initialize();
+    await enterStudySpace();
   }catch(err){error.innerHTML=`<div class="error">${esc(err.message)}</div>`;}
   finally{state.authPending=false;form.setAttribute('aria-busy','false');form.querySelectorAll('button').forEach(b=>b.disabled=false);button.innerHTML=(register?'注册':'登录')+' '+icon('arrow');}
 }
 function shell(){
-  const pages=[['chat','学习问答'],['materials','课程资料'],['notebook','知识整理'],['history','学习记忆'],['practice-center','题库练习'],['growth','成长中心']];
-  const active=v=>state.view===v||(v==='practice-center'&&['assessments','banks','questions','practice','assessment'].includes(state.view));
   const courses=state.courses?.map(c=>`<option value="${c.id}" ${c.id===state.course?.id?'selected':''}>${esc(c.name)}</option>`).join('');
-  $('#root').innerHTML=`<div class="study-shell">
+  $('#root').innerHTML=`<div class="study-shell${state.view==='room'?' is-room-home':''}">
     <header class="study-header">
       <div class="masthead topbar">
-        <a class="masthead-brand" href="/" aria-label="知无不言首页"><img src="/static/book-mark.svg" width="32" height="34" alt=""><strong>知无不言</strong></a>
+        <button type="button" class="masthead-brand" data-action="navigate" data-view="room" aria-label="返回学习书房"><img src="/static/book-mark.svg" width="32" height="34" alt=""><strong>知无不言</strong></button>
+        ${state.view==='room'?'':'<button type="button" class="room-return" data-action="navigate" data-view="room">← 返回书房</button>'}
         <div class="masthead-course">
           <select id="course-select" aria-label="选择或管理课程">
             ${courses||'<option value="">我的课程</option>'}
@@ -287,7 +309,6 @@ function shell(){
         </div>
         <div class="masthead-account"><span>${esc(state.user.login_name)}</span><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div>
       </div>
-      <nav class="study-nav" aria-label="主导航">${pages.map(([v,n])=>`<button data-action="navigate" data-view="${v}" ${active(v)?'aria-current="page"':''} ${state.courseLoading?'disabled':''}>${icon(v)}<span>${n}</span></button>`).join('')}</nav>
     </header>
     <main class="study-main"><div class="workspace" id="workspace"></div></main>
   </div>`;
@@ -360,7 +381,7 @@ async function removeAttachment(id){
   if(state.cid){await api(`/conversations/${state.cid}/attachments/${aid}`,{method:'DELETE'});}
   state.pendingAttachments=state.pendingAttachments.filter(a=>a.id!==aid);
 }
-function messageHTML(m){const local=m.status==='sending';return `<article class="message ${m.role} ${local?'optimistic':''}" id="message-${m.id}"><div class="avatar">${m.role==='assistant'?icon('dialogue'):'我'}</div><div class="message-body"><div class="message-name"><strong>${m.role==='assistant'?'知无不言':'你'}</strong><time>${local?'正在发送':fmt(m.created_at)}</time>${m.mode==='mock'&&m.role==='assistant'?'<span class="pill mock">离线示例</span>':''}${m.role==='assistant'?`<button class="message-copy" data-action="copy-message" data-id="${m.id}" title="复制回答" aria-label="复制回答">${icon('copy')}</button>`:''}</div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div>${messageAttachmentsHTML(m)}${m.status==='failed'?`<div class="error" role="alert"><strong>这次回答未能完成</strong><br>${esc(m.error)} <button class="btn quiet" data-action="retry" data-id="${m.id}">重新尝试</button></div>`:''}${m.status==='pending'?`<div class="pending-notice">${icon('history')}问题已保存，回答正在生成或上次请求中断。<button class="btn quiet" data-action="retry" data-id="${m.id}">刷新 / 恢复</button></div>`:''}${!local?`<div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div>`:''}${(m.reference_ids?.length||m.material_references?.length)?`<div class="source-list"><span class="source-label">回答依据</span>${(m.reference_ids||[]).map(id=>`<button class="reference" data-action="reference" data-id="${id}">${icon('history')}历史消息 #${id}</button>`).join('')}${(m.material_references||[]).map(r=>`<button class="reference" data-action="material-detail" data-id="${r.material_id}">${icon('materials')}${esc(r.filename)}<span>${esc(r.location)}</span></button>`).join('')}</div>`:''}${m.assessment_task_id?`<button class="btn secondary assessment-entry" data-action="open-assessment" data-id="${m.assessment_task_id}">${icon('assessments')}打开本次考察 ${icon('arrow')}</button>`:''}${m.tool_trace?.some(t=>t.tool==='search_history')?`<details class="retrieval-detail"><summary>查看本次历史检索范围</summary>${m.tool_trace.filter(t=>t.tool==='search_history').map(t=>`<p>${esc(JSON.stringify(t.arguments||t.error))}</p>`).join('')}</details>`:''}</div></article>`;}
+function messageHTML(m){const local=m.status==='sending';return `<article class="message ${m.role} ${local?'optimistic':''}" id="message-${m.id}"><div class="avatar">${m.role==='assistant'?icon('dialogue'):'我'}</div><div class="message-body"><div class="message-name"><strong>${m.role==='assistant'?'知无不言':'你'}</strong><time>${local?'正在发送':fmt(m.created_at)}</time>${m.mode==='mock'&&m.role==='assistant'?'<span class="pill mock">离线示例</span>':''}${m.role==='assistant'?`<button class="message-copy" data-action="copy-message" data-id="${m.id}" title="复制回答" aria-label="复制回答">${icon('copy')}</button>`:''}</div><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+diagramHTML(m):esc(m.content)}</div>${messageAttachmentsHTML(m)}${m.status==='failed'?`<div class="error" role="alert"><strong>这次回答未能完成</strong><br>${esc(m.error)} <button class="btn quiet" data-action="retry" data-id="${m.id}">重新尝试</button></div>`:''}${m.status==='pending'?`<div class="pending-notice">${icon('history')}问题已保存，回答正在生成或上次请求中断。<button class="btn quiet" data-action="retry" data-id="${m.id}">刷新 / 恢复</button></div>`:''}${!local?`<div class="message-footer">${tags(m.knowledge_points)}<button class="tag-edit" data-action="edit-tags" data-id="${m.id}">编辑标签</button></div>`:''}${(m.reference_ids?.length||m.material_references?.length)?`<div class="source-list"><span class="source-label">回答依据</span>${(m.reference_ids||[]).map(id=>`<button class="reference" data-action="reference" data-id="${id}">${icon('history')}历史消息 #${id}</button>`).join('')}${(m.material_references||[]).map(r=>`<button class="reference" data-action="material-detail" data-id="${r.material_id}">${icon('materials')}${esc(r.filename)}<span>${esc(r.location)}</span></button>`).join('')}</div>`:''}${m.assessment_task_id?`<button class="btn secondary assessment-entry" data-action="open-assessment" data-id="${m.assessment_task_id}">${icon('assessments')}打开本次考察 ${icon('arrow')}</button>`:''}${m.tool_trace?.some(t=>t.tool==='search_history')?`<details class="retrieval-detail"><summary>查看本次历史检索范围</summary>${m.tool_trace.filter(t=>t.tool==='search_history').map(t=>`<p>${esc(JSON.stringify(t.arguments||t.error))}</p>`).join('')}</details>`:''}</div></article>`;}
 function chatHistory(open){
   const conversations=state.conversations.map(c=>`<li><button type="button" class="chat-history-item" data-action="open-conversation" data-id="${c.id}" title="${esc(c.title)}"${c.id===state.cid?' aria-current="true"':''}${state.busy?' disabled':''}>${esc(c.title)}</button></li>`).join('');
   return `<aside class="chat-history" id="chat-history" aria-labelledby="chat-history-title" data-course="${state.course.id}"${open?' data-open':''}>
@@ -506,6 +527,7 @@ async function navigate(view,params={},mode='push'){
   try{
     if(view==='growth')return await renderGrowth();
     if(!state.course)return renderNoCourse();
+    if(view==='room')return renderRoomHome();
     $('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';
     if(['materials','notebook','assessments'].includes(view))return await renderStudyView(view);
     if(view==='history')await renderHistory();
@@ -682,7 +704,7 @@ function lastWeekInputs(now=new Date()){
 }
 function historyItem(message){
   const isAnswer=message.role==='assistant';
-  const full=`<div class="message-content ${isAnswer?'markdown':''}">${isAnswer?markdown(message.content)+chenDiagramHTML(message):esc(message.content)}</div>`;
+  const full=`<div class="message-content ${isAnswer?'markdown':''}">${isAnswer?markdown(message.content)+diagramHTML(message):esc(message.content)}</div>`;
   let body=full;
   if(Array.isArray(message.search_excerpt)&&message.search_excerpt.length){
     const excerpt=message.search_excerpt.map(part=>part.match===true?`<mark>${esc(part.text)}</mark>`:esc(part.text)).join('');
@@ -946,6 +968,7 @@ async function fillQuestionTopics(items, scope){
 async function renderBanks(){
   const scope=viewRequest('banks');
   const params=new URLSearchParams(state.myQuestionFilterCourse===state.course.id?state.myQuestionFilters:undefined);
+  const hasFilters=params.size>0;
   params.set('page',state.page);
   const filters=Object.fromEntries(params);
   const r=await api('/my-questions?'+params);
@@ -970,7 +993,7 @@ async function renderBanks(){
   const table=rows?`<div class="panel bank-table-scroll" role="region" aria-label="我的题库" tabindex="0"><table class="bank-table">
     <thead><tr><th scope="col">题目</th><th scope="col">知识点</th><th scope="col">题型</th><th scope="col">来源</th><th scope="col">作答状态</th><th scope="col">得分</th><th scope="col">操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`:'<div class="empty">没有符合条件的题目。</div>';
-  $('#workspace').innerHTML=heading('03','题库练习','','<button class="btn" data-action="upload">＋ 导入题库</button><button class="btn secondary" data-action="uploaded-banks">管理上传题库</button>')+practiceTabs('banks')+
+    $('#workspace').innerHTML=heading('03','题库练习','','<button class="btn secondary" data-export-context="library-all">导出题库</button><button class="btn" data-action="upload">＋ 导入题库</button><button class="btn secondary" data-action="uploaded-banks">管理上传题库</button>')+practiceTabs('banks')+
     `<section class="panel filter-panel"><form id="my-question-filter"><div class="filter-grid">
       <label>题型<span class="quiz-select"><select name="question_type"><option value="">全部</option>${choices('question_type',types)}</select>${icon('chevron')}</span></label>
       <label>来源<span class="quiz-select"><select name="source"><option value="">全部</option>${choices('source',{upload:'用户上传',system:'系统出题'})}</select>${icon('chevron')}</span></label>
@@ -981,8 +1004,9 @@ async function renderBanks(){
         <span aria-hidden="true">—</span>
         <input aria-label="得分上界" name="max_score" type="number" min="0" max="100" step="1" placeholder="最高分" value="${esc(filters.max_score)}" ${scoreDisabled}>
       </div></fieldset>
-      </div><button class="btn" type="submit">筛选</button></form></section><p class="small muted">共 ${r.total} 道题</p>`+
-    table+pagination(r.total,state.page,r.page_size);
+      </div><button class="btn" type="submit">筛选</button></form></section>`+
+      `<div class="question-export-results"><p class="small muted">共 ${r.total} 道题</p>${hasFilters?'<button class="btn secondary" data-export-context="library-filtered">导出筛选结果</button>':''}</div>`+
+      table+pagination(r.total,state.page,r.page_size);
   void fillQuestionTopics(r.items,scope);
 }
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
@@ -990,7 +1014,7 @@ function openBank(id){return navigate('questions',{id});}
 async function renderBank(id){
   const scope=viewRequest('bank'),bank=await api('/question-banks/'+id);
   if(!currentRequest(scope))return;
-  state.bank=bank;$('#workspace').innerHTML=heading('03',esc(state.bank.name),'','<button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>')+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
+  state.bank=bank;$('#workspace').innerHTML=heading('03',esc(state.bank.name),'',`<button class="btn secondary" data-export-context="bank" data-export-id="${bank.id}">导出本题库</button><button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>`)+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
 async function loadQuestions(){const scope=viewRequest('questions');const p=filterParams($('#question-filter'));p.set('bank_id',state.bank.id);p.set('page',state.page);const r=await api('/questions?'+p);if(!currentRequest(scope))return;$('#question-results').innerHTML=`<div class="results-head"><span>找到 ${r.total} 道题</span></div><div class="question-list">${r.items.map(q=>`<article class="panel question-card"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">#${q.id}</span></div><h3>${esc(q.stem)}</h3><div class="row wrap">${tags(q.knowledge_points)}<div class="spacer"></div><button class="btn secondary" data-action="practice" data-id="${q.id}">开始作答 ↗</button></div></article>`).join('')||'<div class="empty">未找到题目，请调整条件。</div>'}</div>${pagination(r.total,state.page,12)}`;}
 function practice(id){
   return navigate('practice',{id,bankId:state.view==='questions'?state.bank?.id??null:null});
@@ -1072,10 +1096,10 @@ document.addEventListener('click',async e=>{
     if(a==='toggle-auth-password')toggleAuthPassword(b);
     if(a==='copy-message'){const m=state.messages.find(m=>String(m.id)===b.dataset.id);if(m){await copyText(m.content);toast('回答已复制');}}
     if(a==='copy-code'){await copyText(decodeURIComponent(b.dataset.copy));toast('代码已复制');}
-    if(a==='view-diagram')await openChenDiagram(b.dataset.id);
-    if(a==='download-diagram-png')await downloadChenPNG(b.dataset.id,b.dataset.url,b);
+    if(a==='view-diagram')await openMessageDiagram(b.dataset.id);
+    if(a==='download-diagram-png')await downloadDiagramPNG(b.dataset.id,b.dataset.url,b);
     if(a==='retry-diagram'){
-      const url=chenDiagramUrl(b.dataset.url,b.dataset.id),figure=b.closest('.chen-diagram');
+      const url=diagramUrl(b.dataset.url,b.dataset.id),figure=b.closest('.chen-diagram');
       if(!url||!figure)throw new Error('图示地址不正确，请刷新后重试');
       const image=figure.querySelector('.chen-diagram-image');
       figure.querySelector('.chen-diagram-error').hidden=true;image.hidden=false;image.src=url+'?reload='+Date.now();
@@ -1083,7 +1107,7 @@ document.addEventListener('click',async e=>{
     if(a==='ai-info')await openAiInfo();
     if(a==='ai-check')await checkAiConnection();
     if(a==='ai-models')await loadAiModels();
-    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}await navigate(b.dataset.view);}
+    if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}if(b.classList?.contains('room-hotspot')){await enterRoomObject(b);return;}await navigate(b.dataset.view);}
     if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
     if(a==='logout'){stopStudyPolling();await globalThis.growthPresence?.stop();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;renderLogin();}
     if(a==='toggle-chat-history')setChatHistoryOpen(!$('#chat-history').hasAttribute('data-open'));
@@ -1097,7 +1121,7 @@ document.addEventListener('click',async e=>{
     if(a==='delete-chat')modal('删除这次讨论？','<p>将删除讨论和其中的消息。</p><br><button class="btn danger" data-action="confirm-delete-chat">确认删除</button>');
     if(a==='confirm-delete-chat'){await api('/conversations/'+state.cid,{method:'DELETE'});if(!sameView(scope))return;state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;updateChatHistory();await refreshConversations();if(sameView(scope)){$('#modal').close();renderChat();}}
     if(a==='retry'){state.busy=true;b.disabled=true;saveChatDraft();try{const m=await api('/messages/'+b.dataset.id);if(m.status==='pending'&&m.retry_after_seconds>0){toast('回答仍在生成。');}else{await post(`/messages/${b.dataset.id}/retry`);}await loadMessages(false);}finally{state.busy=false;if(state.user&&state.view==='chat')renderChat();await resumePageNavigation();}}
-    if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'助手回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+chenDiagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
+    if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'助手回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+diagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
     if(a==='open-conversation'){
       const anchorId=Number(b.dataset.messageId)||null;
       const mode=state.view==='chat'&&!anchorId?'replace':'push';
@@ -1231,10 +1255,10 @@ function defaultCourseId(){
 async function restorePage(entry,mode='none'){
   if(!state.user||!state.navigationReady)return;
   const saved=entry?.studyPage;
-  const views=['chat','materials','notebook','history','assessments','banks','uploaded-banks','questions','practice','assessment','growth'];
+  const views=['room','chat','materials','notebook','history','assessments','banks','uploaded-banks','questions','practice','assessment','growth'];
   const valid=saved?.userId===state.user.id&&views.includes(saved.view)&&
     (saved.courseId===null||state.courses.some(c=>c.id===saved.courseId));
-  const page=valid?saved:{courseId:defaultCourseId(),view:globalThis.location?.hash==='#growth'?'growth':'chat',params:{}};
+  const page=valid?saved:{courseId:defaultCourseId(),view:globalThis.location?.hash==='#growth'?'growth':'room',params:{}};
   const historyMode=valid?mode:'replace';
   if(mode==='replace'||state.courseLoading||page.courseId!==(state.course?.id??null)){
     await switchCourse(page.courseId,page.view,page.params,historyMode);
@@ -1256,13 +1280,14 @@ globalThis.addEventListener?.('popstate',async event=>{
   }
   await restorePage(event.state);
 });
-async function initialize(){
+async function initialize(landing=false){
   state.navigationReady=false;
   state.health=await api('/health');
   state.courses=await api('/courses');
   state.navigationReady=true;
   globalThis.growthPresence?.start();
-  await restorePage(globalThis.history?.state,'replace');
+  if(landing)await switchCourse(defaultCourseId(),'room',{},'replace');
+  else await restorePage(globalThis.history?.state,'replace');
 }
 document.addEventListener('DOMContentLoaded',async()=>{try{state.health=await api('/health');state.user=await api('/me');await initialize();}catch(e){if(state.user)toast(e.message);else renderLogin();}});
 

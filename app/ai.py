@@ -17,7 +17,9 @@ from .schemas import SearchArgs, AIAnswer
 from .models import KnowledgePoint, Message, Course, Material, MaterialChunk, ChatAttachment
 from .model_catalog import effective_model
 from .preferences import ANSWER_STYLES
-from .chen import diagram_from_trace, diagram_layout
+from .chen import diagram_from_trace as chen_from_trace
+from .diagrams import diagram_from_trace, validate_diagram
+from .coordinate_plot import mundell_fleming_diagram
 
 TOOL = {'type': 'function', 'strict': False,
     'name': 'search_history', 'description': '检索当前用户当前课程的历史消息。不同筛选维度 AND，多知识点 OR。时间用含时区 ISO8601，包含开始和结束时刻。',
@@ -48,7 +50,7 @@ HISTORY_RESULT_MAX_CHARS = 7000
 ANSWER_CONTRACT = ('最终消息必须是一个合法 JSON 对象，所有正文放在 content 字符串内；'
     'Markdown 表格和代码也必须在该字符串中正确转义换行与引号。不要输出 JSON 之外的文字或代码围栏。'
     '格式示例：{"content":"结论与解释。","knowledge_point_ids":[],"reference_ids":[],"material_reference_ids":[],"diagram":null}。'
-    'diagram 是可选的陈氏 ER 图结构字段；不画图时省略或为 null。')
+    'diagram 是可选的教学图结构字段；不画图时省略或为 null。')
 
 CHEN_EXAMPLE = {
     'kind': 'chen_er', 'title': '学生选课：陈氏 ER 图示例',
@@ -87,7 +89,127 @@ def wants_chen_diagram(text, context=()):
     if er and drawing:
         return True
     return bool(re.search(r'修改|改成|改为|添加|增加|删除|补上|重画|再画', text)
-                and any(diagram_from_trace(getattr(m, 'tool_trace', None)) is not None for m in context))
+                and any(chen_from_trace(getattr(m, 'tool_trace', None)) is not None for m in context))
+
+
+MUNDELL_FLEMING = re.compile(r'蒙代[尔爾][\s·－—–-]*弗[莱萊]明|mundell[\s–—-]*fleming', re.I)
+ECONOMICS_TOPICS = re.compile(
+    r'经济模型|经济学模型|均衡曲线|供求|供需|(?:供给|需求)(?:曲线|弹性)|供给[与和]需求|需求[与和]供给|'
+    r'无差异曲线|预算线|生产可能性|菲利普斯|索洛|凯恩斯交叉|[洛罗]伦兹曲线|蛛网|拉弗|'
+    r'边际成本|消费者剩余|垄断均衡|帕累托|效用曲线|等产量线|流动性陷阱|\b(?:is\s*[-–—/]?\s*lm|ad\s*[-–—/]?\s*as|'
+    r'phillips|solow|keynesian cross|lorenz curve|supply and demand)\b', re.I)
+PLOT_REQUEST = re.compile(r'画|绘制|绘图|出图|作图|图示|图解|可视化|给.{0,6}图|生成.{0,8}图|\b(?:plot|draw|graph|diagram)\b', re.I)
+PLOT_REVISION = re.compile(r'修改|改成|改为|换成|改一下|再来一张|补上|移动|平移|重画|再画|重新绘制|改这张')
+TIME_PLOT = r'(?:位移|位置|速度|加速度|温度|压强)[\s与和\-－—–]*时间(?:关系|变化)?图'
+GRAPH_TOPICS = (r'(?:流程|架构|框图|拓扑图|组织结构图|控制框图|人物关系|角色关系|家谱|族谱|事件脉络|'
+                r'情节脉络|故事结构|时间线|思维导图|概念图|flowchart|block diagram|mind map|character map|family tree|timeline)')
+PLOT_SUFFIX = re.compile(r'(?:(?:模型|均衡|曲线)的?(?:示意|坐标|经济模型)?图|(?:函数|散点|坐标)图(?:像)?|'
+                         + TIME_PLOT + r'|流程图|架构图|框图|拓扑图|结构图|关系图|脉络图|思维导图|概念图)[\s。！？?!]*$', re.I)
+EXPLAIN_REQUEST = re.compile(r'^(?:请|请你|帮我)?\s*(?:解释|说明|介绍|讲解|分析|什么是|如何理解)')
+NO_PLOT = re.compile(r'(?:不要|不用|无需|不必|不需要)(?:再)?\s*(?:画|绘制|生成(?:图|图片)|出图)'
+                     r'(?!\s*(?:字符|文字|文本|ASCII|代码))', re.I)
+CONCEPT_GRAPH_TOPICS = re.compile(GRAPH_TOPICS, re.I)
+COORDINATE_TOPICS = re.compile(
+    r'坐标(?:轴|图)|函数(?!依赖)|曲线|散点|抛物线|折线图|相图|运动轨迹|简谐振动|' + TIME_PLOT + r'|'
+    r'\b(?:[xy]\s*=|[a-z]\(x\)\s*=|scatter\s*plot|phase\s*plot|line\s*graph)', re.I)
+
+
+def diagram_topic(text):
+    if CONCEPT_GRAPH_TOPICS.search(text):
+        return 'concept_graph'
+    if MUNDELL_FLEMING.search(text) or ECONOMICS_TOPICS.search(text):
+        return 'economics'
+    if COORDINATE_TOPICS.search(text):
+        return 'coordinate_plot'
+    return 'concept_graph' if '关系图' in text else None
+
+
+def requested_teaching_diagram(text, context=()):
+    if NO_PLOT.search(text):
+        return None
+    drawing = PLOT_REQUEST.search(text) or (not EXPLAIN_REQUEST.search(text) and PLOT_SUFFIX.search(text))
+    editing = PLOT_REVISION.search(text)
+    if not (drawing or editing):
+        return None
+    kind = diagram_topic(text)
+    if kind and (drawing or '图' in text):
+        return kind
+    previous = list(context)
+    if previous and previous[-1].role == 'user' and previous[-1].content == text:
+        previous.pop()
+    last_user = next((m.content for m in reversed(previous) if m.role == 'user'), '')
+    last_answer = next((m for m in reversed(previous) if m.role == 'assistant'), None)
+    last_diagram = diagram_from_trace(getattr(last_answer, 'tool_trace', None))
+    if last_diagram is not None and last_diagram.kind != 'chen_er':
+        return last_diagram.kind
+    return diagram_topic(last_user) if drawing else None
+
+
+def standard_mundell_fleming_request(text):
+    if (NO_PLOT.search(text) or not MUNDELL_FLEMING.search(text)
+            or not (PLOT_REQUEST.search(text) or PLOT_SUFFIX.search(text))):
+        return False
+    remaining = MUNDELL_FLEMING.sub('', text.casefold(), count=1)
+    remaining = re.sub(r'[\s，。！？、：;,.!?:；（）()《》]+', '', remaining)
+    return bool(re.fullmatch(
+        r'(?:请问|请|可以|能不能|能|帮我|给我|生成|绘制|绘图|画图|画出|画|作图|图解|图示|图形|'
+        r'怎么|怎样|示意图|坐标图|一幅|一张|一个|一下|基本|标准|经济模型|模型|图片|图|的|吗|吧|下|'
+        r'plot|draw|show|graph|diagram|model|the|a|please|me)*', remaining))
+
+
+def mundell_fleming_answer(db, conv, text):
+    return AIAnswer(
+        content='图中横轴是产出 **Y**，纵轴是名义汇率 **e**（一单位本币可兑换的外币数量）。'
+                '在小型开放经济、资本完全流动、短期价格给定的假设下：\n\n'
+                '- IS* 向右下倾斜。本币升值时，净出口下降，产品市场均衡产出降低。\n'
+                '- LM* 垂直。利率等于世界利率，实际货币供给给定，货币市场确定均衡产出。\n'
+                '- 交点 **E** 是两个市场同时均衡的位置，虚线标出 **Y₀** 和 **e₀**。',
+        diagram=mundell_fleming_diagram(),
+        knowledge_point_ids=match_tags(db, conv.course_id, text),
+    )
+
+
+PLOT_FIELDS = ('正文用 Markdown 说明必要的假设、坐标定义、曲线关系及结论。需要实际图片时不要用字符图、Mermaid、SVG、HTML 或绘图代码代替图片。'
+    'diagram 除 kind 外仅含 title（90 字符内）、x_label 和 y_label（各 50 字符内）、curves（最多 8 条）和可选 points（最多 8 个）。'
+    '至少提供一条曲线或一个点。只画散点时 curves 用空数组。'
+    '每条 curves 仅含 label（40 字符内）、points（按绘制顺序的 2 至 32 个不同坐标对象，仅有数值 x 和 y）和可选 dashed（布尔值）。'
+    '标注点 points 每项含数值 x、y 和 label（32 字符内），可选 guides（布尔值，表示绘制到两轴的虚线）以及 '
+    'x_guide_label 和 y_guide_label（各 16 字符内）。所有标签不换行，坐标是有限 JSON 数字。'
+    '曲线用足够的采样点描述形状。用同一坐标尺度，确保标出的交点在曲线上、轴标签和正文一致。'
+    '用户给出参数时按参数计算；给出数据时只用提供的数据。无参数的示意图应说明坐标用于展示关系。')
+ECONOMICS_CONTRACT = ('绘制经济学模型坐标图时，必须用 diagram 字段承载图片，kind="economics"。' + PLOT_FIELDS +
+    '按用户或教材的坐标与汇率约定绘制。比较静态时，画出相应的原曲线、移动后的曲线及均衡点，并用标签区分两种状态。'
+    '蒙代尔–弗莱明基本模型的结构示例：' +
+    json.dumps(mundell_fleming_diagram().model_dump(exclude_defaults=True), ensure_ascii=False, separators=(',', ':')))
+COORDINATE_CONTRACT = ('绘制数学、物理、统计等课程的二维坐标图时，必须用 diagram 字段承载图片，kind="coordinate_plot"。'
+    '在坐标轴标明变量及适用的单位，按用户给定范围取样，不连接函数定义域的断点。' + PLOT_FIELDS)
+GRAPH_CONTRACT = ('绘制流程图、结构框图、人物关系图、情节脉络图等节点关系图时，用 diagram 字段承载图片，kind="concept_graph"。'
+    '只提供 kind、title（90 字符内）、nodes、edges、directed。nodes 有 2 至 12 个节点，每个节点仅含 id 和 label（44 字符内）；'
+    'id 最长 24 字符，ASCII 字母开头，随后可用字母、数字或下划线，且全图唯一。label 用简短、准确的名称。'
+    'edges 最多 20 条，每条仅含 source、target 和可选 label，source 和 target 对应两个不同的节点 id。'
+    'directed 是布尔值，表示是否画箭头。流程和有明确方向的事件用箭头，对称的人物关系可不用箭头。'
+    '将判断条件或人物关系写在边的 label（30 字符内）。按题目及资料选择主要节点。'
+    '正文简要说明图的读法，把图形数据放在 diagram。不要输出字符图、Mermaid、SVG、HTML、坐标或样式。')
+
+DIAGRAM_CONTRACTS = {'chen_er': CHEN_CONTRACT, 'economics': ECONOMICS_CONTRACT,
+                     'coordinate_plot': COORDINATE_CONTRACT, 'concept_graph': GRAPH_CONTRACT}
+ASCII_FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})[ \t]*(?:text|plaintext|plain|ascii|asciiart|txt|mermaid|dot)?[ \t]*\r?\n'
+                         r'(.*?)^[ \t]*\1[ \t]*(?:\r?\n|$)', re.I | re.M | re.S)
+DIAGRAM_STROKES = re.compile(r'[-=+_*|─━│┃┌└┐┘┼→↑]{2,}|[|│┃]\s+[|│┃/\\*●]|^\s*[|│┃]|[-=]>|→', re.M)
+
+
+def parse_answer(result, required_kind):
+    answer = AIAnswer.model_validate(json.loads(result.get('content') or ''))
+    if required_kind and (answer.diagram is None or answer.diagram.kind != required_kind):
+        raise ValueError('Requested diagram is missing or has the wrong kind')
+    if answer.diagram is not None:
+        validate_diagram(answer.diagram)
+        if answer.diagram.kind != 'chen_er':
+            answer.content = ASCII_FENCE.sub(
+                lambda block: '' if DIAGRAM_STROKES.search(block[2]) else block[0], answer.content).strip()
+            if not answer.content:
+                raise ValueError('Chart explanation is missing')
+    return answer
 
 
 def json_text(value):
@@ -338,9 +460,23 @@ def chat_image_parts(db, question):
 
 def _generate(db, user, conv, question, context):
     trace, allowed = [], set()
+    if standard_mundell_fleming_request(question.content):
+        has_attachment = db is not None and any(
+            hasattr(row, 'storage_key') for row in db.scalars(
+                select(ChatAttachment).where(ChatAttachment.message_id == question.id).limit(1)))
+        if not has_attachment:
+            return mundell_fleming_answer(db, conv, question.content), trace, allowed
+    required_kind = ('chen_er' if wants_chen_diagram(question.content) else
+                     requested_teaching_diagram(question.content, context))
+    if required_kind is None and wants_chen_diagram(question.content, context):
+        required_kind = 'chen_er'
     if config.MODE == 'mock':
+        if required_kind in ('economics', 'coordinate_plot', 'concept_graph'):
+            return AIAnswer(content='请连接在线 AI 后按题目条件绘图。'), trace, allowed
         return mock_answer(db, user, conv, question, context, trace, allowed), trace, allowed
-    needs_diagram = wants_chen_diagram(question.content, context)
+    plot_contract = DIAGRAM_CONTRACTS.get(required_kind) or (
+        '用户只问概念时无需生成图。用户明确要求绘图时，按图的类型选用以下格式。'
+        + COORDINATE_CONTRACT + GRAPH_CONTRACT)
     catalog = [{'id': p.id, 'name': p.name, 'aliases': p.aliases, 'description': p.description[:300]} for p in db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == conv.course_id).order_by(KnowledgePoint.id))]
     query_text = question.content.casefold()
     catalog.sort(key=lambda p: -sum(bool(name) and name.casefold() in query_text for name in [p['name']] + p['aliases']))
@@ -368,8 +504,7 @@ def _generate(db, user, conv, question, context):
         'chat_attachments 的 id 与课件片段编号相互独立，禁止把 chat_attachments 的 id 填入 material_reference_ids；该字段只引用 material_excerpts 中的课件片段，仅依据附件作答时 material_reference_ids 必须留空。'
         '问题明确要求依据课件而缺少相关片段时，应说明材料不足；一般知识问题可正常讲解，但不得冒充课件结论。'
         '使用清晰的中文和 Markdown，SQL/代码使用带语言名的代码块；普通讲解先给结论，再解释条件或步骤，逐步引导按当前偏好组织。'
-        '请控制篇幅，确保 JSON 和回答完整结束。' + ANSWER_CONTRACT +
-        (CHEN_CONTRACT if needs_diagram else '用户只问概念时无需生成图；明确请求陈氏图时才使用 diagram 字段。'))
+        '请控制篇幅，确保 JSON 和回答完整结束。' + ANSWER_CONTRACT + plot_contract)
     # Never truncate the current problem: its final lines may contain essential SQL/constraints.
     attachment_docs = chat_attachment_context(db, question)
     attachment_ids = {d['id'] for d in attachment_docs}
@@ -447,31 +582,29 @@ def _generate(db, user, conv, question, context):
                 messages.append({'type': 'function_call_output', 'call_id': call['call_id'], 'output': json.dumps(content, ensure_ascii=False)})
             continue
         try:
-            answer = AIAnswer.model_validate(json.loads(result.get('content') or ''))
-            if answer.diagram is not None:
-                diagram_layout(answer.diagram)
-            if needs_diagram and answer.diagram is None:
-                raise ValueError('Requested Chen image is missing')
+            answer = parse_answer(result, required_kind)
         except (ValueError, TypeError):
             # Exactly one bounded format recovery; never save unvalidated text or
             # manufacture citations. A second malformed response remains a failure.
             repair_messages = messages + [{'role': 'developer', 'content':
                 '上一轮没有返回合法结构或遗漏用户要求的图，尚未保存。请重新回答当前问题，严格执行以下输出契约。' +
-                ANSWER_CONTRACT + (CHEN_CONTRACT if needs_diagram else '')}]
+                ANSWER_CONTRACT + plot_contract}]
             if message_size(repair_messages) > PROMPT_MAX_CHARS:
                 raise AIError('本轮上下文达到上限，请缩小绘图或检索范围后重试。')
             repaired = completion(repair_messages, False)
             try:
                 if repaired.get('tool_calls'):
                     raise ValueError('No tools during format recovery')
-                answer = AIAnswer.model_validate(json.loads(repaired.get('content') or ''))
-                if answer.diagram is not None:
-                    diagram_layout(answer.diagram)
-                if needs_diagram and answer.diagram is None:
-                    raise ValueError('Requested Chen image is still missing')
+                answer = parse_answer(repaired, required_kind)
             except (ValueError, TypeError):
-                if needs_diagram:
+                if required_kind == 'chen_er':
                     raise AIError('模型两次未返回有效的陈氏 ER 图结构。请将示例缩小到2至4个实体后重试；文字示意不会冒充图片保存。')
+                if required_kind == 'economics':
+                    raise AIError('模型两次未返回有效的经济模型图。请指定要绘制的曲线、均衡点或政策情景后重试。')
+                if required_kind == 'coordinate_plot':
+                    raise AIError('模型两次未返回有效的坐标图。请补充横纵轴、曲线方程或数据后重试。')
+                if required_kind == 'concept_graph':
+                    raise AIError('两次绘图都未成功。请明确要绘制的步骤、人物或关系后重试。')
                 raise AIError('模型两次未返回有效回答结构，未保存未经校验的内容，请重试。')
             trace.append({'tool': 'response_format_recovery', 'attempts': 1})
         if not set(answer.reference_ids).issubset(allowed):

@@ -14,7 +14,7 @@ from . import config
 
 
 COURSE_ORIGINALS = config.ROOT / 'data' / 'course_attachments'
-MAX_ATTACHMENT_BYTES = int(os.getenv('MATERIAL_ATTACHMENT_MAX_BYTES', str(250 * 1024 * 1024)))
+MAX_ATTACHMENT_BYTES = int(os.getenv('MATERIAL_ATTACHMENT_MAX_BYTES', str(1024 ** 3)))
 if MAX_ATTACHMENT_BYTES < 1:
     raise RuntimeError('Material attachment limit must be positive')
 ATTACHMENT_NOTICE = '仅保存原文件附件，未提取正文、未进行 AI 整理，不参与课程问答和出题。'

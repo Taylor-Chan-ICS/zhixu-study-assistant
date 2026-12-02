@@ -1,12 +1,13 @@
 """Validated Chen diagrams survive message storage and stay private to owners."""
 import copy
+import json
 import uuid
 import xml.etree.ElementTree as ET
 
 import pytest
 from sqlalchemy import select
 
-from app import ai, chen
+from app import ai, chen, config
 from app.models import Conversation, KnowledgePoint, Message, MessageReference, User
 from app.schemas import AIAnswer
 
@@ -145,3 +146,130 @@ def test_plain_answers_remain_compatible_and_never_get_fake_diagram(client, monk
     answer = result['answer']
     assert answer['content'] == '普通文字解释' and answer['diagram'] is None
     assert all(entry['tool'] != 'chen_diagram' for entry in answer['tool_trace'])
+
+
+def test_mundell_fleming_question_creates_a_saved_economics_image(client, db):
+    cid = new_chat(client)
+    response = client.post(A + f'/conversations/{cid}/messages', json={
+        'content': '帮我画一下蒙代尔-弗莱明模型', 'request_id': uuid.uuid4().hex,
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()['answer']
+    descriptor = result['diagram']
+    assert descriptor['kind'] == 'economics' and '```' not in result['content']
+    db.expire_all()
+    stored = db.get(Message, result['id'])
+    assert any(entry['tool'] == 'economics_diagram' for entry in stored.tool_trace)
+    course_id = db.get(Conversation, cid).course_id
+    history = client.get(A + '/history', params={'keyword': '产出', 'course_id': course_id}).json()['items']
+    assert next(item for item in history if item['id'] == result['id'])['diagram'] == descriptor
+    svg = client.get(descriptor['svg_url'])
+    assert svg.status_code == 200 and svg.headers['content-type'].startswith('image/svg+xml')
+    xml = ET.fromstring(svg.content)
+    ns = {'svg': 'http://www.w3.org/2000/svg'}
+    labels = {element.text for element in xml.findall('.//svg:text', ns)}
+    assert {'产出 Y', '名义汇率 e', 'E₀'} <= labels
+    assert len(xml.findall('.//svg:polyline', ns)) == 2
+    downloaded = client.get(descriptor['download_url'])
+    assert downloaded.content == svg.content
+    assert downloaded.headers['content-disposition'] == f'attachment; filename="economics-{result["id"]}.svg"'
+
+
+@pytest.mark.parametrize('course,question,kind,title,x_label,y_label,curves', [
+    ('中级微观经济学', '画出供给曲线和需求曲线，并标出均衡点', 'economics', '供求均衡', '数量 Q', '价格 P', [
+        {'label': '供给', 'points': [{'x': 0, 'y': 0}, {'x': 6, 'y': 6}]},
+        {'label': '需求', 'points': [{'x': 0, 'y': 6}, {'x': 6, 'y': 0}]},
+    ]),
+    ('大学物理', '画出从静止开始加速度为 2 m/s² 的速度–时间图', 'coordinate_plot',
+     '匀加速运动', '时间 t (s)', '速度 v (m/s)', [
+        {'label': 'v = 2t', 'points': [{'x': 0, 'y': 0}, {'x': 3, 'y': 6}]},
+    ]),
+])
+def test_fresh_courses_generate_and_serve_coordinate_images(
+        client, db, monkeypatch, course, question, kind, title, x_label, y_label, curves):
+    created = client.post(A + '/courses', json={'name': course})
+    assert created.status_code == 201, created.text
+    course_id = created.json()['id']
+    chat = client.post(A + '/conversations', json={'title': title, 'course_id': course_id})
+    assert chat.status_code == 201, chat.text
+    cid = chat.json()['id']
+    monkeypatch.setattr(config, 'MODE', 'openai')
+
+    calls = []
+    def completion(messages, tools):
+        assert f'kind="{kind}"' in messages[0]['content']
+        context = json.loads(messages[1]['content'])['course_context']
+        assert context['course'] == {'id': course_id, 'name': course}
+        assert context['material_excerpts'] == []
+        calls.append(tools)
+        result = {'content': '```text\n| /\n+----\n```'}
+        if len(calls) == 2:
+            result['content'] = '图中展示变量关系。'
+            result['diagram'] = {'kind': kind, 'title': title, 'x_label': x_label, 'y_label': y_label,
+                                 'curves': curves, 'points': [{'x': 3, 'y': 3, 'label': 'E'}] if kind == 'economics' else []}
+        return {'content': json.dumps(result)}
+
+    monkeypatch.setattr(ai, 'completion', completion)
+    response = client.post(A + f'/conversations/{cid}/messages', json={
+        'content': question, 'request_id': uuid.uuid4().hex,
+    })
+    assert response.status_code == 200, response.text
+    answer = response.json()['answer']
+    assert calls == [True, False] and answer['content'] == '图中展示变量关系。'
+    assert db.get(Conversation, cid).course_id == course_id
+    assert answer['diagram']['kind'] == kind
+    svg = client.get(answer['diagram']['svg_url'])
+    assert svg.status_code == 200 and svg.headers['content-type'].startswith('image/svg+xml')
+    root = ET.fromstring(svg.content)
+    ns = {'svg': 'http://www.w3.org/2000/svg'}
+    assert {x_label, y_label} <= {label.text for label in root.findall('.//svg:text', ns)}
+    assert len(root.findall('.//svg:polyline', ns)) == len(curves)
+
+
+@pytest.mark.parametrize('course,question,title,labels,directed', [
+    ('自动控制原理', '画出传感器采样、数据处理和反馈控制的流程图', '反馈控制流程',
+     ['传感器采样', '数据处理', '反馈控制'], True),
+    ('中国古典文学', '画《红楼梦》中贾宝玉、林黛玉和薛宝钗的人物关系图', '红楼梦人物关系',
+     ['贾宝玉', '林黛玉', '薛宝钗'], False),
+])
+def test_engineering_and_literature_diagrams_are_saved_and_downloadable(
+        client, db, monkeypatch, course, question, title, labels, directed):
+    created = client.post(A + '/courses', json={'name': course})
+    assert created.status_code == 201, created.text
+    course_id = created.json()['id']
+    chat = client.post(A + '/conversations', json={'title': title, 'course_id': course_id})
+    assert chat.status_code == 201, chat.text
+    cid = chat.json()['id']
+    monkeypatch.setattr(config, 'MODE', 'openai')
+
+    def completion(messages, tools):
+        assert 'kind="concept_graph"' in messages[0]['content']
+        context = json.loads(messages[1]['content'])['course_context']
+        assert context['course'] == {'id': course_id, 'name': course} and context['material_excerpts'] == []
+        return {'content': json.dumps({'content': f'{title}如下。', 'diagram': {
+            'kind': 'concept_graph', 'title': title, 'directed': directed,
+            'nodes': [{'id': key, 'label': label} for key, label in zip(('a', 'b', 'c'), labels)],
+            'edges': [{'source': 'a', 'target': 'b', 'label': '连接' if directed else '表亲'},
+                      {'source': 'a', 'target': 'c'}],
+        }})}
+
+    monkeypatch.setattr(ai, 'completion', completion)
+    response = client.post(A + f'/conversations/{cid}/messages', json={
+        'content': question, 'request_id': uuid.uuid4().hex,
+    })
+    assert response.status_code == 200, response.text
+    answer = response.json()['answer']
+    descriptor = answer['diagram']
+    assert descriptor['kind'] == 'concept_graph'
+    db.expire_all()
+    assert any(entry['tool'] == 'concept_graph' for entry in db.get(Message, answer['id']).tool_trace)
+    history = client.get(A + '/history', params={'keyword': title, 'course_id': course_id}).json()['items']
+    assert next(item for item in history if item['id'] == answer['id'])['diagram'] == descriptor
+    svg = client.get(descriptor['svg_url'])
+    assert svg.status_code == 200 and svg.headers['content-type'].startswith('image/svg+xml')
+    xml = ET.fromstring(svg.content)
+    svg_text = ''.join(xml.itertext())
+    assert all(label in svg_text for label in labels)
+    downloaded = client.get(descriptor['download_url'])
+    assert downloaded.content == svg.content
+    assert downloaded.headers['content-disposition'].startswith('attachment;')

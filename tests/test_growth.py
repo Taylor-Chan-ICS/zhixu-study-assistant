@@ -9,11 +9,18 @@ from app.models import (AnswerAttempt, AssessmentAttempt, AssessmentQuestion, Co
 API = '/api/v1/growth'
 
 
-def test_latest_verdict_per_question_across_both_sources(db, client):
+def test_latest_verdict_per_question_across_both_sources(db, client, monkeypatch):
+    midnight = datetime(2026, 11, 25, 16, tzinfo=timezone.utc)
+    monkeypatch.setattr(growth, 'now', lambda: midnight + timedelta(hours=1))
+    today_url = API + '/daily-summary'
+    yesterday_url = today_url + '?day=2026-11-25'
+    fields = ('practiced', 'graded', 'correct')
     uid = db.scalar(select(User.id).where(User.login_name == 'demo_a'))
     course = db.scalar(select(Course).where(Course.user_id == uid))
     bank = db.scalar(select(QuestionBank).where(QuestionBank.course_id == course.id))
     before = client.get(API + '/summary').json()
+    today_before = client.get(today_url).json()
+    yesterday_before = client.get(yesterday_url).json()
     task = StudyTask(kind='quiz', mode='openai', course_id=course.id, status='success', request_id='growth-assessment')
     db.add(task)
     db.flush()
@@ -22,14 +29,23 @@ def test_latest_verdict_per_question_across_both_sources(db, client):
                                 answer='正确', explanation='解释')
     db.add_all([upload, system])
     db.flush()
-    stamp = growth.now()
+    db.add(AnswerAttempt(user_id=uid, question_id=upload.id, is_correct=False,
+                         answered_at=midnight-timedelta(seconds=1), request_id='growth-upload-yesterday',
+                         submitted_answer='错误'))
     for i, correct in enumerate([False, True]):
-        db.add(AnswerAttempt(user_id=uid, question_id=upload.id, is_correct=correct, answered_at=stamp,
+        db.add(AnswerAttempt(user_id=uid, question_id=upload.id, is_correct=correct, answered_at=midnight,
                              request_id='growth-upload-'+str(i), submitted_answer='正确'))
-    db.add(AssessmentAttempt(question_id=system.id, is_correct=None, submitted_answer='回答', request_id='growth-system'))
+    db.add(AssessmentAttempt(question_id=system.id, is_correct=None, answered_at=midnight,
+                             submitted_answer='回答', request_id='growth-system'))
     db.flush()
     data = client.get(API + '/summary').json()
-    assert [data[k] - before[k] for k in ('practiced', 'graded', 'correct')] == [2, 1, 1]
+    assert [data[k] - before[k] for k in fields] == [2, 1, 1]
+    today = client.get(today_url).json()
+    yesterday = client.get(yesterday_url).json()
+    assert today['day'] == today['today'] == yesterday['today'] == '2026-11-26'
+    assert yesterday['day'] == '2026-11-25'
+    assert [today[k] - today_before[k] for k in fields] == [2, 1, 1]
+    assert [yesterday[k] - yesterday_before[k] for k in fields] == [1, 1, 0]
 
 
 def test_confirmed_online_intervals_overlap_gap_and_midnight(db, client, monkeypatch):
@@ -54,6 +70,38 @@ def test_confirmed_online_intervals_overlap_gap_and_midnight(db, client, monkeyp
     data = client.get(API + '/summary').json()
     assert data['online_seconds'] == 45
     assert [d['seconds'] for d in data['daily'][-2:]] == [25, 20]
+    assert client.get(API + '/daily-summary').json()['online_seconds'] == 20
+    assert client.get(API + '/daily-summary', params={'day': '2026-11-25'}).json()['online_seconds'] == 25
+    daily = client.get(API + '/activity-range', params={'start': '2026-11-25', 'end': '2026-11-26'}).json()['daily']
+    assert [day['seconds'] for day in daily] == [25, 20]
+    assert client.get(API + '/activity-range', params={'start': '2026-11-26', 'end': '2026-11-25'}).status_code == 422
+    assert client.get(API + '/activity-range', params={'start': '2025-01-01', 'end': '2026-11-26'}).status_code == 422
+
+
+def test_question_distribution_uses_latest_owned_score_and_custom_range(db, client):
+    uid = db.scalar(select(User.id).where(User.login_name == 'demo_a'))
+    bank = db.scalar(select(QuestionBank).where(QuestionBank.user_id == uid))
+    before = client.get(API + '/question-distribution?min_score=50&max_score=80').json()
+    objective = Question(bank_id=bank.id, question_type='true_false', stem='成长统计客观题', answer='正确')
+    subjective = Question(bank_id=bank.id, question_type='short_answer', stem='成长统计主观题', answer='解释')
+    untouched = Question(bank_id=bank.id, question_type='true_false', stem='成长统计未做题', answer='正确')
+    db.add_all([objective, subjective, untouched]); db.flush()
+    stamp = datetime(2026, 11, 26, tzinfo=timezone.utc)
+    db.add_all([
+        AnswerAttempt(user_id=uid, question_id=objective.id, is_correct=False, answered_at=stamp,
+                      request_id='dist-old', submitted_answer='错误'),
+        AnswerAttempt(user_id=uid, question_id=objective.id, is_correct=True, answered_at=stamp+timedelta(seconds=1),
+                      request_id='dist-new', submitted_answer='正确'),
+        AnswerAttempt(user_id=uid, question_id=subjective.id, is_correct=None, grading={'score': 65}, answered_at=stamp,
+                      request_id='dist-score', submitted_answer='解释'),
+    ]); db.flush()
+    result = client.get(API + '/question-distribution?min_score=50&max_score=80').json()
+    assert result['total'] - before['total'] == 3
+    assert result['full'] - before['full'] == 1
+    assert result['zero'] - before['zero'] == 0
+    assert result['unanswered'] - before['unanswered'] == 1
+    assert result['custom'] - before['custom'] == 1
+    assert client.get(API + '/question-distribution?min_score=80&max_score=50').status_code == 422
 
 
 def test_todos_are_private_persistent_and_scoped_by_month(db, client):
@@ -119,4 +167,36 @@ def test_model_failure_shows_a_saved_basic_plan(client, monkeypatch):
     assert client.post(API + '/plan').json() == plan
     client.cookies.clear()
     assert client.get(API + '/summary').status_code == 401
+    assert client.get(API + '/daily-summary').status_code == 401
     assert client.post(API + '/heartbeat', json={}).status_code == 401
+
+
+def test_regenerated_plan_is_saved_and_preserves_suggestion_todo_keys(client, monkeypatch):
+    monkeypatch.setattr(growth.config, 'MODE', 'openai')
+    calls = []
+
+    def generate(prompt, facts, schema):
+        calls.append(facts)
+        titles = ('复习连接查询', '解释常见范式') if len(calls) == 1 else ('练习聚合查询', '复习连接查询')
+        return schema(items=[{'title': title, 'detail': '独立写一个例子。'} for title in titles])
+
+    monkeypatch.setattr(growth.study, 'json_model', generate)
+
+    def add_suggestion(plan, index):
+        item = plan['items'][index]
+        return client.post(API + '/todos', json={'day': plan['day'], 'title': item['title'],
+                                                  'request_id': item['request_id']})
+
+    initial = client.post(API + '/plan').json()
+    first_todo = add_suggestion(initial, 0)
+    assert first_todo.status_code == 201
+
+    refreshed = client.post(API + '/plan?regenerate=true').json()
+    assert refreshed['day'] == initial['day']
+    assert calls[-1]['previous_suggestions'] == ['复习连接查询', '解释常见范式']
+    assert refreshed['items'][0]['title'] == '练习聚合查询'
+    assert client.post(API + '/plan').json() == refreshed and len(calls) == 2
+    new_todo = add_suggestion(refreshed, 0)
+    assert new_todo.status_code == 201
+    assert new_todo.json()['id'] != first_todo.json()['id']
+    assert add_suggestion(refreshed, 1).json()['id'] == first_todo.json()['id']

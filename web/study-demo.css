@@ -174,3 +174,46 @@ study-demo {
 @keyframes demo-note-in { from { opacity: 0; transform: translate(14px, 9px) rotate(2deg); } to { opacity: 1; transform: none; } }
 @keyframes demo-connect { from { opacity: 0; transform: scaleX(0); } to { opacity: 1; transform: scaleX(1); } }
 @keyframes demo-drift { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+
+/* The cover demo is a stack of notes in the desk lamp's pool of light. */
+.entry-scene { width:min(100%,620px); min-height:280px; }
+.lamp-scene { min-height:280px; overflow:visible; }
+.lamp-scene .lamp-art { left:0; top:10px; transform:scale(.82); transform-origin:top left; }
+.lamp-scene .lamp-glow { left:10%; top:0; width:85%; height:250px; background:radial-gradient(ellipse at 40% 42%,#f5c99cbf,#faeadb8a 55%,transparent 75%); }
+.lamp-scene .lamp-caption { top:-5px; right:5%; }
+.lamp-scene .lamp-demo { position:absolute; left:20%; right:0; top:40px; width:80%; z-index:2; transform-origin:50% 15%; }
+.lamp-demo .demo-stage { height:215px; min-height:215px; }
+.lamp-demo .demo-sheet { inset:17px 9% 35px 4%; border-radius:5px 5px 8px 5px; background:#fffaf1; border-color:#e6c6a9; box-shadow:0 10px 22px -15px #794d34a0; }
+.lamp-demo .demo-layer[data-position="next"] .demo-sheet { background:#f9dfc6; }
+.lamp-demo .demo-layer[data-position="back"] .demo-sheet { background:#f4e8d9; }
+.lamp-demo .demo-note { border-radius:5px; background:#fff0df; font-size:12px; }
+.lamp-scene .desk-line { bottom:4px; }
+@media (prefers-reduced-motion:no-preference) {
+  .lamp-demo[data-playing] { animation:lamp-note-sway 6s ease-in-out infinite; }
+}
+@keyframes lamp-note-sway { 0%,100% { transform:rotate(-.6deg); } 50% { transform:rotate(.6deg); } }
+@media(max-width:720px) {
+  .entry-scene,.lamp-scene { min-height:270px; }
+  .lamp-scene .lamp-art { transform:scale(.65); }
+  .lamp-scene .lamp-demo { left:17%; width:83%; top:42px; }
+  .lamp-scene .lamp-caption { right:0; }
+}
+
+/* Give the notes and the lamp separate horizontal areas. */
+.lamp-scene .lamp-demo { left:0; right:auto; width:calc(100% - 190px); top:40px; }
+.lamp-scene .lamp-art { left:auto; right:38px; top:-20px; transform:scale(1.1); transform-origin:top right; }
+.lamp-scene .lamp-shade { transform:rotate(-23deg); }
+.lamp-scene .lamp-neck { height:123px; }
+.lamp-scene .lamp-arm { left:143px; top:114px; height:129px; transform:rotate(26deg); }
+.lamp-scene .lamp-base { left:56px; bottom:-50px; }
+.lamp-scene .lamp-glow { left:auto; right:0; width:60%; }
+.lamp-scene .lamp-caption { top:-28px; left:0; right:auto; text-align:left; }
+.entry-cover h1 { position:relative; top:-22px; }
+@media(max-width:520px) {
+  .entry-scene,.lamp-scene { min-height:430px; }
+  .lamp-scene .lamp-demo { width:100%; top:185px; }
+  .lamp-scene .lamp-art { right:12px; top:-11px; transform:scale(.75); }
+  .entry-cover h1 { top:-12px; }
+  .lamp-scene .lamp-caption { left:0; right:auto; top:42px; text-align:left; }
+  .lamp-scene .lamp-glow { top:95px; width:100%; }
+}

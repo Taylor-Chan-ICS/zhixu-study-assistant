@@ -8,9 +8,10 @@ from datetime import timedelta
 from pathlib import Path
 from typing import List, Dict, Literal, Optional
 from pydantic import Field, model_validator
-from sqlalchemy import select, or_, and_
-from . import ai, config, grading, materials, question_topics
+from sqlalchemy import select, or_, and_, func, update
+from . import ai, config, grading, materials, material_attachments, question_topics
 from .db import Session
+from .material_categories import CLASSIFICATION_PROMPT, Classification, infer_category
 from .model_catalog import effective_model
 from .recommendations import normalized_topic, topic_resolver
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
@@ -38,7 +39,7 @@ MATERIAL_EXTRACTION_PROMPT = """你正在把一批课件原文整理成学生可
 
 用课件中的规范术语命名，让学生只看 name 也知道要复习什么。合并同一概念在多页的定义、别称和补充说明。能独立考查且原文分别讲清的内容分开。description 直接写出可复习的定义、机制或步骤，并保留原文给出的前提、例外和易混区别。避免“了解某概念”“本节介绍了……”等空话。
 
-chapter 沿用原文中能明确归属的章名及编号，无法判断时统一填“学习要点”。keywords 选原文中有检索价值的术语，可为空。每个知识点的 source_ids 只列直接支持其说明的本批 id。不得仅凭标题、页码相邻或常识补写结论。若文字残缺或互相矛盾，保留有明确依据的部分，在 summary 简述有待核对之处。
+chapter 沿用直接支持该知识点的原文章名及编号。同一份课件中相同章名写法应统一。文件名里的编号只能辅助核对，不能用来替换原文章号。区分当前章节标题和复习、预告或引用的其他章节。章节来源不明或不同来源的章号有冲突时填“学习要点”。keywords 选原文中有检索价值的术语，可为空。每个知识点的 source_ids 只列直接支持其说明的本批 id。不得仅凭标题、页码相邻或常识补写结论。若文字残缺或互相矛盾，保留有明确依据的部分，在 summary 简述有待核对之处。
 
 summary 用一至三句话概括本批实际讲清的内容。points 按知识点首次得到实质讲解的顺序排列。每批最多 18 项，超过上限时优先保留课件重点讲解且依据充分的内容。若本批没有可独立复习的知识点，返回空数组，并在 summary 简述原因。
 按以下结构返回 JSON。
@@ -167,7 +168,8 @@ def claim(db, task_id=None):
     q = select(StudyTask).where(or_(StudyTask.status == 'pending', and_(StudyTask.status=='running', StudyTask.updated_at < now()-timedelta(seconds=LEASE))))
     if task_id is not None:
         q=q.where(StudyTask.id==task_id)
-    task=db.scalar(q.order_by(StudyTask.id).limit(1).with_for_update(skip_locked=True).execution_options(populate_existing=True))
+    task=db.scalar(q.order_by((StudyTask.kind == 'book_outline').desc(), StudyTask.id).limit(1)
+                   .with_for_update(skip_locked=True).execution_options(populate_existing=True))
     if task:
         task.status,task.token,task.error,task.updated_at='running',uuid.uuid4().hex,None,now()
         db.commit()
@@ -191,15 +193,18 @@ def save_evidence(db, task, batches, source_map):
     for batch in batches:
         for raw in batch['points']:
             point=Point.model_validate(raw)
+            chapter=' '.join(point.chapter.split()) or '学习要点'
             kp = by_name.get(point.name.casefold())
             if fixed_catalog and kp is None:
                 continue
             if not kp:
-                kp=KnowledgePoint(course_id=task.course_id,name=point.name,chapter=point.chapter,description=point.description,aliases=[])
+                kp=KnowledgePoint(course_id=task.course_id,name=point.name,chapter=chapter,description=point.description,aliases=[])
                 db.add(kp);db.flush()
                 by_name[point.name.casefold()] = kp
             elif kp.catalog_number is None and not kp.manually_edited:
-                kp.description,kp.chapter=point.description,point.chapter
+                kp.description=point.description
+                if chapter != '学习要点' or not kp.chapter:
+                    kp.chapter=chapter
             for sid in set(point.source_ids):
                 source=source_map[sid]
                 db.add(KnowledgeEvidence(knowledge_point_id=kp.id,task_id=task.id,
@@ -308,9 +313,83 @@ def process_task(db, task):
         return _process_task(db, task)
 
 
+def classify_material(db, task):
+    task_id, token, request_id = task.id, task.token, task.request_id
+    course_id, material_id = task.course_id, task.material_id
+    material = db.get(Material, material_id)
+    decision = None
+    source = 'ai'
+    active = material and material.classification_request_id == request_id
+    if active and infer_category(task.parameters['filename'], display_name=material.display_name) == 'textbook':
+        decision, source = 'textbook', 'rule'
+    elif active and task.mode == config.MODE == 'openai':
+        payload = {'course': db.get(Course, course_id).name, 'filename': task.parameters['filename']}
+        if material.display_name:
+            payload['display_name'] = material.display_name
+        if not task.parameters.get('attachment_only'):
+            parts = db.scalars(select(func.substr(MaterialChunk.content, 1, 1000))
+                               .where(MaterialChunk.material_id == material_id)
+                               .order_by(MaterialChunk.position).limit(3)).all()
+            if parts:
+                payload['excerpt'] = '\n'.join(parts)
+        db.commit()
+        try:
+            decision = json_model(CLASSIFICATION_PROMPT, payload, Classification).category
+        except ai.AIError:
+            pass  # The saved metadata-based category remains usable.
+
+    # Use the same lock order as material deletion and category edits.
+    db.scalar(select(Course.id).where(Course.id == course_id).with_for_update())
+    material = db.scalar(select(Material).where(Material.id == material_id).with_for_update()
+                         .execution_options(populate_existing=True))
+    current = db.scalar(select(StudyTask).where(StudyTask.id == task_id).with_for_update()
+                        .execution_options(populate_existing=True))
+    if current and current.status == 'running' and current.token == token:
+        if material and material.classification_request_id == request_id:
+            if decision is not None:
+                material.category, material.category_source = decision, source
+            material.classification_request_id = None
+        current.status, current.progress, current.token = 'success', 100, None
+    db.commit()
+
+
+def organize_book_outline(db, task):
+    from .textbook_outline import extract_outline
+
+    task_id, token, material_id = task.id, task.token, task.material_id
+    material = db.get(Material, material_id)
+    if material is None:
+        raise ai.AIError('教材已删除')
+    parameters = db.scalar(select(StudyTask.parameters)
+                           .where(StudyTask.material_id == material_id, StudyTask.kind == 'material')
+                           .order_by(StudyTask.id.desc()).limit(1)) or {}
+    original = material_attachments.original_metadata(material, parameters)
+    path = material_attachments.available_path(original, builtin=parameters.get('builtin') is True)
+    if path is None:
+        raise ai.AIError('教材原件不可用')
+    db.commit()
+    try:
+        entries = extract_outline(path, original['filename'])
+    except (ValueError, OSError) as error:
+        raise ai.AIError(str(error) if isinstance(error, ValueError) else '教材暂时无法读取') from None
+    if not entries:
+        raise ai.AIError('未读取到可用的教材目录，请上传有书签或可复制目录文字的 PDF')
+    current = db.scalar(select(StudyTask).where(StudyTask.id == task_id).with_for_update()
+                        .execution_options(populate_existing=True))
+    if current and current.token == token and current.status == 'running':
+        current.result = {'entries': entries}
+        current.status, current.progress, current.token, current.error = 'success', 100, None, None
+    db.commit()
+
+
 def _process_task(db, task):
     task_id,token=task.id,task.token
+    kind, course_id, material_id, request_id = task.kind, task.course_id, task.material_id, task.request_id
     try:
+        if kind == 'classify':
+            return classify_material(db, task)
+        if kind == 'book_outline':
+            return organize_book_outline(db, task)
         if task.kind == 'memory':
             raise ai.AIError(RETIRED_MEMORY)
         if task.mode != config.MODE:
@@ -379,8 +458,13 @@ def _process_task(db, task):
         db.commit()
     except Exception as exc:
         db.rollback()
+        if kind == 'classify':
+            db.scalar(select(Course.id).where(Course.id == course_id).with_for_update())
         current=db.scalar(select(StudyTask).where(StudyTask.id==task_id).with_for_update().execution_options(populate_existing=True))
         if current and current.token==token:
+            if kind == 'classify':
+                db.execute(update(Material).where(Material.id == material_id, Material.classification_request_id == request_id)
+                           .values(classification_request_id=None))
             current.status,current.token='failed',None
             current.error=str(exc) if isinstance(exc,ai.AIError) else '文件解析或整理失败，请检查文件内容后重试。'
             db.commit()

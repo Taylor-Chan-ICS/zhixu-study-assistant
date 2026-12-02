@@ -104,16 +104,19 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 | POST /courses | name、description?，新建私有课程 |
 | GET/PATCH /courses/{id} | 查看/改名；PATCH 为 name、description? |
 | POST /courses/{id}/builtin-library | 为当前用户的“数据库系统概论”课程幂等收录预置文字和原附件；返回available、installed、version、source_count、chunk_count、attachment_count、attachment_installed、attachment_updated、notice；其他课程409，越权404 |
-| POST /courses/{id}/materials | multipart file、attachment_only=false；自动整理返回202与后台 task，仅附件本地完成；同课程相同内容去重 |
-| GET /courses/{id}/materials | 分页资料列表，含处理状态 |
-| GET /materials/{id} | 原文片段分页与整理概要 |
+| POST /courses/{id}/materials | multipart `file`、`attachment_only`（默认 false）及可选 `display_name`、`category`。网页批量上传时每个文件独立提交，同课程相同内容去重 |
+| GET /courses/{id}/materials | 分页资料列表，含处理和归档状态 |
+| GET /materials/{id} | 原文片段分页、整理概要和归档状态 |
+| PATCH /materials/{id}/category | 设置 `category`，选择具体分类或使用 `auto` 重新归档 |
+| POST /materials/{id}/textbook-outline | 为自建课程的 PDF 或 DOCX 教材创建或重试目录任务，按资料 ID 去重 |
+| GET /materials/{id}/textbook-outline/page?page=N | 返回当前账号已整理的课程教材 PDF 原页图，`N` 从 1 开始，使用 PDF 的物理页码 |
 | GET /materials/{id}/file | 受登录权限保护的下载；上传资料为原文件，系统预置资料为明确命名的文字提取版 |
 | GET /materials/{id}/original | 当前用户私有原附件下载；inline=true 仅让 PDF 内联打开，支持 Range；其他格式下载 |
 | GET /study-tasks/{id} | pending/running/success/failed、progress、error、覆盖来源、处理模式（含local文字收录） |
 | POST /study-tasks/{id}/retry | 失败或租约过期可重试；已完成返回原任务，活跃任务409 |
 | POST /courses/{id}/knowledge-points | 普通课程手动添加，填写 name、chapter、description。重名、已有别名或预置目录返回 409 |
 | POST /courses/{id}/memory | 已停用，返回 410 |
-| GET /courses/{id}/notebook | 知识点、持久化关键词、最近40个整理任务及覆盖范围 |
+| GET /courses/{id}/notebook | 知识点、持久化关键词、最近40个整理任务及覆盖范围。自建课程有可用教材时返回 `textbook_outline` |
 | GET /knowledge-points/{id}/sources | 分页来源，含原文快照与消息/课件定位 |
 | PATCH /knowledge-points/{id} | name、chapter、description、merge_into?；人工修正或合并同课程知识点 |
 | POST /courses/{id}/assessments | request_id、basis=history/materials、count=1..10（默认5）、difficulty=基础/适中/进阶，以及历史时间/知识点筛选 |
@@ -127,7 +130,11 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 
 支持文本型 PDF、PPTX、DOCX、UTF-8 TXT/Markdown。默认单文件20 MB、600页/片段、20万提取字符；可配置 MATERIAL_MAX_BYTES、MATERIAL_MAX_PARTS、MATERIAL_MAX_TEXT。超过限制明确失败，扫描件不做OCR。Office压缩包的解压体积与条目数也有上限。内容哈希按课程去重，不跨用户公开文件。
 
-`attachment_only=true` 仅流式保存原文件，另支持旧版 PPT、DOC，默认上限250 MiB，可配置 `MATERIAL_ATTACHMENT_MAX_BYTES`。创建本地完成任务、零文本片段，不调用模型、不进入问答与出题。资料列表及详情增加 `display_name`、`original_file`（filename、size、available、download_url、preview_url）、`text_file_url`、`attachment_only`；仅 PDF 有 preview_url，仅附件无 text_file_url。缓存缺失时 available=false，下载返回404。公开响应不包含缓存键或本机源文件路径。
+`attachment_only=true` 流式保存原文件，另支持旧版 PPT、DOC、表格和常见图片。默认单文件上限 1 GiB，可配置 `MATERIAL_ATTACHMENT_MAX_BYTES`。保存后创建本地完成任务，附件不产生可供问答和出题的文本片段。资料列表及详情包含 `display_name`、`original_file`（filename、size、available、download_url、preview_url）、`text_file_url`、`attachment_only`。缓存缺失时 available=false，下载返回 404。
+
+资料分类为 `slides`（课件）、`classwork`（习题）、`lab`（实验）、`textbook`（教材）、`other`（其他）。传入具体分类会保存为手动分类。传入 `auto` 后，先按文件信息分类。名称含明确教材线索时直接归入教材，其余资料在在线模式下排队交给 AI。仅附件使用课程名及文件名，允许整理正文的资料可使用已提取的节选。省略 `category` 时按文件信息归档。资料返回 `category`、`category_source`（`manual`、`ai` 或 `rule`）和 `classification_pending`。
+
+自建课程使用最新一份可用的 PDF 或 DOCX 教材。目录取自 PDF 书签、可读目录页或 DOCX 标题结构。目录任务只提取标题和页码，可用于仅保存附件的大文件。目录树的 `page` 为已定位的 PDF 页码，`printed_page` 为书中印刷页码，`source_page` 为该条目所在的目录页。`page` 未确认时可回到目录原页。预置课程沿用原有教材索引。
 
 普通上传文件保留 `/file` 原件下载兼容性，其 `text_file_url=null`，提取文字在详情片段中查看；只有预置文字资料的 `text_file_url` 指向真实文字文件。同一普通文件先仅保存附件、后请求自动整理时，保留原资料ID和原件，新增解析任务；重复请求不重复排队。不支持直接转换的附件明确返回409，不伪报已开始解析。
 
