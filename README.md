@@ -96,7 +96,7 @@ AI_MODE=auto
 1. 首次进入默认的“数据库系统概论”，自动收录教师课件、课堂练习和实验说明的文字提取版，可直接讨论 SQL、关系模式、范式等内容并回看来源；侧栏“添加其他课程”用于扩展到其他学科，其他课程的资料由用户自行上传。同一标签页刷新时继续所选课程，每门课程内可新建多个讨论。
 2. 在“课程资料”选择“打开 PDF”“打开 DOCX”等按钮，即可在新标签页查看文件。PDF、图片和纯文本直接打开，CSV 和 XLSX 按表格显示，Word 和 PowerPoint 由本机 LibreOffice 转为 PDF 预览，原文件可另行下载。上传时，“保存原文件并自动整理”支持文本型 PDF、PPTX、DOCX、TXT 和 Markdown，默认上限 20 MB。“仅保存附件”还支持 PPT、DOC、CSV、XLSX 和常见图片，默认上限 250 MB。仅保存的附件可预览和下载，扫描件的文字检索需要先做 OCR。
 
-   Word 和 PowerPoint 预览需要在运行后端的电脑上安装 [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/)。服务会查找系统安装，亦可在本机 `.env` 设置 `LIBREOFFICE_PATH` 为可执行文件的完整路径，再重启服务。转换在本机进行。
+   Word 和 PowerPoint 预览需要在运行后端的电脑上安装 [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/)。服务会查找系统安装，亦可在本机 `.env` 设置 `LIBREOFFICE_PATH` 为可执行文件的完整路径，再重启服务。转换在本机进行。Linux 服务端需启动独立的预览 worker，安装中文字体并设置资源配额，详见[部署与回滚说明](docs/OFFICE_PREVIEW.md)。
 3. 在“知识整理”按章节浏览知识点。普通课程通过课件整理和手动添加收录知识点，支持修正或合并。默认数据库课程使用预置清单。
 4. 在“学习问答”讨论课件和概念；问答可以关联已有知识点。本课程内可跨会话检索历史；课件答疑附真实片段引用。
    可要求“画一个学生选课的陈氏 ER 图示例”，回答直接显示标准图形，支持查看大图、下载 SVG 和 PNG，刷新后仍可查看。支持范围与实现见 [陈氏图绘制](docs/CHEN-DIAGRAMS.md)。

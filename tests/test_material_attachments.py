@@ -488,30 +488,33 @@ def test_managed_storage_rejects_non_basename_keys(key):
 
 @pytest.mark.parametrize('suffix', ['.doc', '.docx', '.ppt', '.pptx'])
 def test_office_preview_serves_inline_pdf_and_preserves_the_original(client, db, suffix, monkeypatch, tmp_path):
-    from app import material_office_preview
+    from app import material_office_preview, office_queue
 
     cid = client.post(A + '/courses', json={'name': 'Office 预览课程'}).json()['id']
     body = b'office-original-file'
     pdf = tmp_path / 'preview.pdf'
-    pdf.write_bytes(b'%PDF-1.7\npreview\n')
+    pdf.write_bytes(b'%PDF-1.7\npreview\n%%EOF\n')
 
-    def preview_office(path, filename, checksum):
+    def preview_office(path, filename, checksum, work):
         assert path.read_bytes() == body
-        assert filename == '课程资料' + suffix
+        assert filename == 'document' + suffix
         assert checksum == hashlib.sha256(body).hexdigest()
         return pdf
 
-    monkeypatch.setattr(material_office_preview, 'preview', preview_office)
-    monkeypatch.setattr(material_office_preview, 'is_cached', lambda *_: False)
-    monkeypatch.setattr(material_office_preview, 'available', lambda: True)
+    monkeypatch.setattr(material_office_preview, 'render', preview_office)
+    monkeypatch.setattr(material_office_preview, 'CACHE', tmp_path / 'cache')
+    office_queue.recover()
     row = client.post(A + f'/courses/{cid}/materials', data={'attachment_only': 'true'},
                       files={'file': ('课程资料' + suffix, body)}).json()
     url = row['preview_url']
     assert url == A + f'/materials/{row["id"]}/preview'
     loading = client.get(url)
-    assert loading.status_code == 200 and '正在生成预览' in loading.text
-    assert 'script-src \'nonce-' in loading.headers['content-security-policy']
+    assert loading.status_code == 200 and '正在读取课件预览状态' in loading.text
+    assert "script-src 'self'" in loading.headers['content-security-policy']
     assert url + '?file=true' in loading.text
+    assert client.post(url + '/status').json()['state'] == 'queued'
+    assert office_queue.run_one()
+    assert client.post(url + '/status').json()['state'] == 'ready'
     assert client.get(url + '?file=true&prepare=true').status_code == 204
     preview = client.get(url + '?file=true')
     assert preview.status_code == 200
@@ -519,8 +522,10 @@ def test_office_preview_serves_inline_pdf_and_preserves_the_original(client, db,
     assert preview.headers['content-disposition'].startswith('inline;')
     assert preview.content == pdf.read_bytes()
     assert client.get(url + '?file=true', headers={'Range': 'bytes=0-4'}).content == b'%PDF-'
-    monkeypatch.setattr(material_office_preview, 'is_cached', lambda *_: True)
-    assert client.get(url).content == pdf.read_bytes()
+    if suffix == '.pptx':
+        assert 'office-reader.mjs' in client.get(url).text
+    else:
+        assert client.get(url).content == pdf.read_bytes()
     assert client.get(row['original_file']['download_url']).content == body
     assert not db.scalar(select(func.count()).select_from(MaterialChunk).where(MaterialChunk.material_id == row['id']))
     assert client.get(A + f'/materials/{row["id"]}').json()['preview_url'] == url
@@ -570,20 +575,22 @@ def test_csv_previews_grid_and_images_open_inline(client):
     assert client.get(row['preview_url']).status_code == 422
 
 
-def test_unreadable_and_oversized_originals_keep_a_download_link(client, monkeypatch):
-    from app import material_office_preview
+def test_unreadable_and_oversized_originals_keep_a_download_link(client, monkeypatch, tmp_path):
+    from app import material_office_preview, office_queue
 
     _, cid = register_student(client, 'preview_errors')
     row = client.post(A + f'/courses/{cid}/materials', data={'attachment_only': 'true'},
                       files={'file': ('无法打开.pptx', b'damaged-presentation')}).json()
-    monkeypatch.setattr(material_office_preview, '_converter', lambda: 'soffice')
-    response = client.get(row['preview_url'] + '?file=true')
-    assert response.status_code == 422
-    assert row['original_file']['download_url'] in response.text
+    monkeypatch.setattr(material_office_preview, 'CACHE', tmp_path / 'cache')
+    office_queue.recover()
+    url = row['preview_url']
+    assert client.post(url + '/status').json()['state'] == 'queued'
+    assert office_queue.run_one()
+    assert client.post(url + '/status').json()['code'] == 422
+    assert row['original_file']['download_url'] in client.get(url).text
     monkeypatch.setattr(material_office_preview, 'MAX_BYTES', 4)
-    response = client.get(row['preview_url'] + '?file=true')
-    assert response.status_code == 413
-    assert row['original_file']['download_url'] in response.text
+    assert client.post(url + '/status').status_code == 413
+    assert row['original_file']['download_url'] in client.get(url).text
 
 
 def test_textbook_index_covers_syllabus_and_targets_third_normal_form():

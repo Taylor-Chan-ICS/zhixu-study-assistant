@@ -6,21 +6,17 @@ import shutil
 import signal
 import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from threading import BoundedSemaphore
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 from zlib import error as InflateError
 
-from . import config
 
 OFFICE_EXTENSIONS = frozenset({'.doc', '.docx', '.ppt', '.pptx'})
 MAX_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 200 * 1024 * 1024
 MAX_PDF_BYTES = 100 * 1024 * 1024
 TIMEOUT_SECONDS = 240
-CACHE = config.RUNTIME / 'material_office_previews'
-CONVERSION_SLOTS = BoundedSemaphore(2)
+CACHE = Path(__file__).resolve().parents[1] / '.runtime' / 'material_office_previews'
 DOCUMENT_PARTS = {'.docx': 'word/document.xml', '.pptx': 'ppt/presentation.xml'}
 OLE_HEADER = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
 
@@ -68,10 +64,6 @@ def _converter():
     return None
 
 
-def available():
-    return _converter() is not None
-
-
 def _checked_copy(path, destination, checksum):
     digest = hashlib.sha256()
     size = 0
@@ -112,11 +104,15 @@ def _check_document(path, suffix):
         raise PreviewError('Office 文件无法读取，请重新保存后上传。', 422) from exc
 
 
-def _is_pdf(path):
+def is_pdf(path):
     try:
-        if 5 < path.stat().st_size <= MAX_PDF_BYTES:
+        size = path.stat().st_size
+        if 10 <= size <= MAX_PDF_BYTES:
             with path.open('rb') as stream:
-                return stream.read(5) == b'%PDF-'
+                if stream.read(5) != b'%PDF-':
+                    return False
+                stream.seek(max(0, size - 1024))
+                return stream.read().rstrip().endswith(b'%%EOF')
     except OSError:
         pass
     return False
@@ -152,9 +148,10 @@ def _convert(executable, workdir, source):
     # LibreOffice only needs platform settings from the server environment.
     allowed = {'PATH', 'SYSTEMROOT', 'WINDIR', 'TMP', 'TEMP', 'TMPDIR', 'HOME', 'USERPROFILE',
                'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA',
-               'LANG', 'LC_ALL', 'LC_CTYPE', 'FONTCONFIG_FILE', 'FONTCONFIG_PATH'}
+               'LANG', 'LC_ALL', 'LC_CTYPE', 'FONTCONFIG_FILE', 'FONTCONFIG_PATH', 'SAL_USE_VCLPLUGIN'}
     environment = {name: value for name, value in os.environ.items() if name.upper() in allowed}
     settings = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
+    environment.update(HOME=str(workdir), TMPDIR=str(workdir), TMP=str(workdir), TEMP=str(workdir))
     with subprocess.Popen(command, cwd=workdir, env=environment, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **settings) as process:
         try:
@@ -163,51 +160,34 @@ def _convert(executable, workdir, source):
         except subprocess.TimeoutExpired as exc:
             _stop_conversion(process)
             raise PreviewError('生成预览超时，请下载原文件。', 504) from exc
+        except BaseException:
+            _stop_conversion(process)
+            raise
 
 
-def _cache_target(filename, checksum):
+def cache_target(filename, checksum):
     suffix = Path(filename).suffix.lower()
     if suffix not in OFFICE_EXTENSIONS:
         raise PreviewError('该文件类型不支持 Office 预览。', 415)
     if not isinstance(checksum, str) or not re.fullmatch(r'[a-f0-9]{64}', checksum):
         raise PreviewError('原文件校验值无效。', 422)
-    return CACHE.resolve() / f'v1-{checksum}-{suffix[1:]}.pdf'
+    return CACHE.resolve() / f'v2-{checksum}-{suffix[1:]}.pdf'
 
 
-def is_cached(filename, checksum):
-    return _is_pdf(_cache_target(filename, checksum))
-
-
-def preview(path: Path, filename: str, checksum: str) -> Path:
-    """Return a PDF cached by the verified attachment digest and source format."""
+def render(path, filename, checksum, directory):
+    """Build one verified PDF in a worker-owned, disposable directory."""
     suffix = Path(filename).suffix.lower()
-    cached = _cache_target(filename, checksum)
-    if _is_pdf(cached):
-        return cached
-    if not (executable := _converter()):
-        raise PreviewError('本机尚未安装 LibreOffice，请下载原文件。', 503)
-    if not CONVERSION_SLOTS.acquire(blocking=False):
-        raise PreviewError('文件预览正在生成，请稍后重试。', 503)
-    try:
-        if path.stat().st_size > MAX_BYTES:
-            raise PreviewError(f'文件超过 {MAX_BYTES // 1024 // 1024} MB，请下载原文件。', 413)
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix='office-', dir=cached.parent) as workdir:
-            directory = Path(workdir)
-            source = directory / ('document' + suffix)
-            _checked_copy(path, source, checksum)
-            _check_document(source, suffix)
-            _convert(executable, directory, source)
-            pdf = source.with_suffix('.pdf')
-            if not _is_pdf(pdf):
-                raise PreviewError('无法生成预览，请下载原文件。', 422)
-            os.replace(pdf, cached)
-        return cached
-    except FileNotFoundError as exc:
-        raise PreviewError('文件预览暂不可用，请下载原文件。', 404) from exc
-    except OSError as exc:
-        if _is_pdf(cached):
-            return cached
-        raise PreviewError('文件预览暂不可用，请稍后重试。', 503) from exc
-    finally:
-        CONVERSION_SLOTS.release()
+    cache_target(filename, checksum)
+    if path.stat().st_size > MAX_BYTES:
+        raise PreviewError(f'课件超过 {MAX_BYTES // 1024 // 1024} MiB 在线预览上限，请下载原文件。', 413)
+    source = directory / ('document' + suffix)
+    _checked_copy(path, source, checksum)
+    _check_document(source, suffix)
+    executable = _converter()
+    if not executable:
+        raise PreviewError('转换服务缺少 LibreOffice，请联系管理员。', 503)
+    _convert(executable, directory, source)
+    pdf = source.with_suffix('.pdf')
+    if not is_pdf(pdf):
+        raise PreviewError('转换器未生成有效 PDF，请下载原文件。', 422)
+    return pdf

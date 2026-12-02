@@ -34,12 +34,21 @@ from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(app):
     import os
+    import subprocess
+    import sys
+    # Linux deployment runs the worker in its own resource-limited systemd unit.
+    office_process = None
+    if sys.platform != 'linux' and os.getenv('OFFICE_WORKER', 'auto') == 'auto' and os.getenv('STUDY_WORKER') != 'false':
+        office_process = subprocess.Popen([sys.executable, '-m', 'app.office_queue'], cwd=config.ROOT)
     stop = study.start_worker() if os.getenv('STUDY_WORKER', 'true').lower() == 'true' else None
     try:
         yield
     finally:
         if stop:
             stop.set()
+        if office_process and office_process.poll() is None:
+            office_process.terminate()
+            office_process.wait(timeout=10)
 
 app = FastAPI(title='知序 · 个人学习助手', version='0.2.0', description='自建课程、课件知识整理、学习记忆与历史考察。', lifespan=lifespan)
 API = '/api/v1'

@@ -1,6 +1,5 @@
 """Serve original text files and file preview errors in a browser tab."""
 from html import escape
-from secrets import token_urlsafe
 
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
@@ -13,47 +12,26 @@ PREVIEW_HEADERS = {
 }
 
 
-def preparing_office(filename, preview_url, download_url):
-    nonce = token_urlsafe(24)
+def office_reader(filename, mid, download_url, *, slides):
     title = escape(filename)
-    preview = escape(preview_url)
-    download = escape(download_url)
+    url = f'/api/v1/materials/{mid}/preview'
     return HTMLResponse(f"""<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · 文件预览</title>
-<style nonce="{nonce}">
-  body {{ margin: 32px auto; padding: 0 20px; max-width: 720px; font: 16px/1.6 system-ui; color: #253b55; }}
-  h1 {{ font-size: 1.35rem; overflow-wrap: anywhere; }}
-</style></head>
-<body><main><h1>{title}</h1>
-<p role="status">正在生成预览。首次打开大型课件可能需要几分钟。</p>
-<p><a href="{download}" download>下载原文件</a></p>
-<p><a id="open-file" href="{preview}" hidden>打开预览</a></p>
-<noscript><a href="{preview}">继续打开预览</a></noscript>
-</main>
-<script nonce="{nonce}">
-  const link = document.querySelector('#open-file');
-  const status = document.querySelector('[role="status"]');
-  const prepare = new URL(link.href);
-  prepare.searchParams.set('prepare', 'true');
-  fetch(prepare).then(response => {{
-    if (!response.ok) throw new Error('Preview unavailable');
-    status.textContent = '预览已生成。';
-    link.hidden = false;
-    location.replace(link.href);
-  }}).catch(() => {{
-    status.textContent = '暂时无法生成预览。可以重试或下载原文件。';
-    link.textContent = '重试';
-    link.href = location.href;
-    link.hidden = false;
-  }});
-</script>
-</body></html>""", headers={
-        **PREVIEW_HEADERS,
-        'Content-Security-Policy': PREVIEW_HEADERS['Content-Security-Policy']
-        + f"; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'",
-    })
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} · 课件预览</title><link rel="stylesheet" href="/static/office-reader.css"></head>
+<body data-status="{url}/status" data-pdf="{url}?file=true" data-slides="{int(slides)}">
+<header><h1>{title}</h1><nav aria-label="预览操作">
+<span id="controls" hidden><button id="prev" aria-label="上一页">上一页</button>
+<output id="counter"></output><button id="next" aria-label="下一页">下一页</button>
+<button id="smaller" aria-label="缩小">−</button><output id="zoom">100%</output><button id="larger" aria-label="放大">＋</button>
+</span><button id="full" hidden>全屏</button><button id="custom" hidden>逐页阅读</button><a href="{escape(download_url)}" download>下载原文件</a></nav></header>
+<p role="status">正在读取课件预览状态…</p><button id="retry" hidden>重试</button>
+<a id="native" href="{url}?file=true" hidden>使用浏览器打开 PDF</a>
+<iframe id="embedded" title="PDF 阅读器" hidden></iframe><main id="pages" aria-label="课件页面" tabindex="0"></main>
+<script type="module" src="/static/office-reader.mjs"></script></body></html>""",
+        headers={'Cache-Control': 'private, no-store',
+                 'Content-Security-Policy': "default-src 'self'; script-src 'self'; worker-src 'self'; "
+                 "img-src 'self' blob: data:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+                 "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
 
 
 def preview_error(filename, message, download_url=None, *, status_code):
