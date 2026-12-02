@@ -120,7 +120,7 @@ function currentRequest(scope){return sameView(scope)&&state.viewRequests?.[scop
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),4500);}
 async function api(path, {responseType, ...options}={}){
   const epoch=state.courseEpoch||0;
-  if(state.course&&(/^\/(knowledge-points|conversations|history|my-questions|question-banks|questions)(?:\?|$)/.test(path)||path.startsWith('/question-banks/preview'))) {
+  if(state.course&&(/^\/(knowledge-points|conversations|history|my-questions|question-banks|questions|growth)(?:[/?]|$)/.test(path)||path.startsWith('/question-banks/preview'))) {
     path+=(path.includes('?')?'&':'?')+'course_id='+state.course.id;
   }
   const headers={'X-Requested-With':'StudyAssistant',...(options.body instanceof FormData?{}:{'Content-Type':'application/json'})};
@@ -303,8 +303,8 @@ function shell(){
           </select>
         </div>
         <div class="masthead-tools">
-          <label class="style-label" for="style-select">回答方式</label>
-          <select id="style-select" aria-label="回答偏好" title="${answerStyleInfo().description}" ${state.busy||state.preferencePending?'disabled':''}>${answerStyleOptions()}</select>
+          <div class="masthead-style-picker"><label class="style-label" for="style-select">回答方式</label>
+          <select id="style-select" aria-label="回答偏好" title="${answerStyleInfo().description}" ${state.busy||state.preferencePending?'disabled':''}>${answerStyleOptions()}</select></div>
           <button data-action="ai-info" class="model-badge ${modelBadgeClass()}" title="AI 设置"><span class="dot"></span>${esc(modelName())}</button>
         </div>
         <div class="masthead-account"><span>${esc(state.user.login_name)}</span><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div>

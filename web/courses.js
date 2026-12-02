@@ -35,9 +35,11 @@ function renderRoomHome(){
 }
 async function switchCourse(id,view='chat',params={},mode='push'){
   if(state.busy){if($('#course-select'))$('#course-select').value=state.course?.id||'';toast('请等待当前回答完成');return;}
+  void globalThis.growthPresence?.stop();
   saveChatDraft();stopStudyPolling();state.courseEpoch=(state.courseEpoch||0)+1;state.historyReturnCourse=null;
   if($('#modal').open)$('#modal').close();
   state.course=state.courses.find(c=>c.id===Number(id))||null;
+  globalThis.growthPresence?.start();
   try{if(state.course)sessionStorage.setItem('study:course:'+state.user.id,String(state.course.id));}catch{}
   document.body?.classList.remove('menu-open');
   Object.assign(state,{pendingMessage:null,pendingAttachments:[],cid:null,anchorId:null,points:[],messages:[],messagePage:1,messageTotal:0,conversations:[],bank:null,question:null,preview:null,draftKey:null,draftText:null,assessment:null,recommendationData:null,page:1,materialTab:'all',materialPage:1,materialItems:[]});

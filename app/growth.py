@@ -1,4 +1,4 @@
-"""Account-wide learning activity, calendar and one saved plan per Shanghai day."""
+"""Course-specific learning activity, calendar and daily plans."""
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from . import ai, config, grading, study
 from .db import get_db
+from .courses import own_course
 from .history import TZ
 from .models import (AnswerAttempt, AssessmentAttempt, AssessmentQuestion, Conversation, Course,
                      GrowthInterval, GrowthPlan, GrowthTodo, KnowledgePoint, Message, MessageKnowledgePoint,
@@ -28,6 +29,7 @@ PRESENCE_LOCK_NAMESPACE = 0x47525754
 
 class Heartbeat(Input):
     receipt: Optional[str] = Field(default=None, max_length=240)
+    course_id: Optional[int] = None
 
 
 class NewTodo(Input):
@@ -51,19 +53,20 @@ class PlanOutput(Input):
 
 @router.post('/heartbeat')
 def heartbeat(body: Heartbeat, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    course = own_course(db, user, body.course_id)
     end = now().replace(microsecond=0)
     stamp = int(end.timestamp())
     if body.receipt:
         try:
-            owner, prior = receipts.loads(body.receipt)
+            owner, prior_course, prior = receipts.loads(body.receipt)
         except (BadSignature, ValueError, TypeError):
-            owner, prior = None, None
-        if owner == user.id and type(prior) is int and 0 < stamp - prior <= MAX_GAP:
+            owner, prior_course, prior = None, None, None
+        if owner == user.id and prior_course == course.id and type(prior) is int and 0 < stamp - prior <= MAX_GAP:
             start = datetime.fromtimestamp(prior, timezone.utc)
             # Serialize the union of intervals from every tab/device of this account.
             db.execute(select(func.pg_advisory_xact_lock(PRESENCE_LOCK_NAMESPACE, user.id)))
             matches = db.scalars(select(GrowthInterval).where(
-                GrowthInterval.user_id == user.id, GrowthInterval.started_at <= end,
+                GrowthInterval.user_id == user.id, GrowthInterval.course_id == course.id, GrowthInterval.started_at <= end,
                 GrowthInterval.ended_at >= start).order_by(GrowthInterval.started_at)).all()
             if matches:
                 first = matches[0]
@@ -72,12 +75,12 @@ def heartbeat(body: Heartbeat, user: User = Depends(current_user), db: Session =
                 for extra in matches[1:]:
                     db.delete(extra)
             else:
-                db.add(GrowthInterval(user_id=user.id, started_at=start, ended_at=end))
+                db.add(GrowthInterval(user_id=user.id, course_id=course.id, started_at=start, ended_at=end))
             db.commit()
-    return {'receipt': receipts.dumps([user.id, stamp]), 'today': end.astimezone(TZ).date()}
+    return {'receipt': receipts.dumps([user.id, course.id, stamp]), 'today': end.astimezone(TZ).date()}
 
 
-def practice_queries(uid):
+def practice_queries(uid, course_id):
     """Question IDs are local to each source; rank attempts before combining sources."""
     result = []
     for attempt, question, parent in ((AnswerAttempt, Question, QuestionBank),
@@ -85,7 +88,7 @@ def practice_queries(uid):
         q = select(attempt.question_id.label('qid'), attempt.is_correct.label('correct'),
                    attempt.answered_at.label('at'), question.stem.label('stem'), Course.name.label('course'),
                    attempt.id.label('attempt_id')).select_from(attempt).join(question).join(parent).join(Course)
-        q = q.where(Course.user_id == uid)
+        q = q.where(Course.user_id == uid, Course.id == course_id)
         if attempt is AnswerAttempt:
             q = q.where(AnswerAttempt.user_id == uid, QuestionBank.user_id == uid)
         result.append(q)
@@ -103,9 +106,9 @@ def practice_stats(queries):
                   func.count().filter(rows.c.correct.is_(True)).label('correct')).select_from(rows)
 
 
-def activity_by_day(db, uid, starts):
+def activity_by_day(db, uid, course_id, starts):
     intervals = db.scalars(select(GrowthInterval).where(
-        GrowthInterval.user_id == uid, GrowthInterval.ended_at > starts[0],
+        GrowthInterval.user_id == uid, GrowthInterval.course_id == course_id, GrowthInterval.ended_at > starts[0],
         GrowthInterval.started_at < starts[-1] + timedelta(days=1))).all()
     daily = []
     for start in starts:
@@ -116,50 +119,54 @@ def activity_by_day(db, uid, starts):
     return daily
 
 
-def activity_stats(db, uid, clock):
+def activity_stats(db, uid, course_id, clock):
     midnight = datetime.combine(clock.astimezone(TZ).date(), time.min, TZ)
     starts = [midnight - timedelta(days=i) for i in reversed(range(7))]
     total = db.scalar(select(func.sum(func.extract('epoch', GrowthInterval.ended_at - GrowthInterval.started_at)))
-                      .where(GrowthInterval.user_id == uid))
-    return {'online_seconds': int(total or 0), 'daily': activity_by_day(db, uid, starts)}
+                      .where(GrowthInterval.user_id == uid, GrowthInterval.course_id == course_id))
+    return {'online_seconds': int(total or 0), 'daily': activity_by_day(db, uid, course_id, starts)}
 
 
 @router.get('/summary')
-def summary(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def summary(course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
     clock = now()
-    counts = db.execute(practice_stats(practice_queries(user.id))).mappings().one()
-    return {**counts, **activity_stats(db, user.id, clock), 'today': clock.astimezone(TZ).date()}
+    counts = db.execute(practice_stats(practice_queries(user.id, course_id))).mappings().one()
+    return {**counts, **activity_stats(db, user.id, course_id, clock), 'today': clock.astimezone(TZ).date()}
 
 
 @router.get('/daily-summary')
-def daily_summary(day: Optional[date] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def daily_summary(day: Optional[date] = None, course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
     today = now().astimezone(TZ).date()
     day = day or today
     start = datetime.combine(day, time.min, TZ)
     end = start + timedelta(days=1)
-    queries = [q.where(q.selected_columns.at >= start, q.selected_columns.at < end) for q in practice_queries(user.id)]
+    queries = [q.where(q.selected_columns.at >= start, q.selected_columns.at < end) for q in practice_queries(user.id, course_id)]
     counts = db.execute(practice_stats(queries)).mappings().one()
-    online = activity_by_day(db, user.id, [start])[0]['seconds']
+    online = activity_by_day(db, user.id, course_id, [start])[0]['seconds']
     return {**counts, 'online_seconds': online, 'day': day, 'today': today}
 
 
 @router.get('/activity-range')
-def activity_range(start: date, end: date, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def activity_range(start: date, end: date, course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
     if end < start or (end - start).days > 365:
         raise HTTPException(422, '请选择不超过 366 天的有效日期范围')
     starts = [datetime.combine(start + timedelta(days=i), time.min, TZ) for i in range((end - start).days + 1)]
-    return {'daily': activity_by_day(db, user.id, starts)}
+    return {'daily': activity_by_day(db, user.id, course_id, starts)}
 
 
 @router.get('/question-distribution')
 def question_distribution(min_score: int = Query(1, ge=0, le=100), max_score: int = Query(99, ge=0, le=100),
-                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+                          course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    course_id = own_course(db, user, course_id).id
     if min_score > max_score:
         raise HTTPException(422, '得分下界不能高于上界')
     uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type).join(
-        QuestionBank).join(Course).where(QuestionBank.user_id == user.id, Course.user_id == user.id)
+        QuestionBank).join(Course).where(QuestionBank.user_id == user.id, Course.user_id == user.id, Course.id == course_id)
     generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'), AssessmentQuestion.question_type).join(
-        StudyTask).join(Course).where(Course.user_id == user.id, StudyTask.status == 'success')
+        StudyTask).join(Course).where(Course.user_id == user.id, Course.id == course_id, StudyTask.status == 'success')
     questions = union_all(uploaded, generated).subquery()
     upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct, AnswerAttempt.grading).where(
         AnswerAttempt.question_id == questions.c.id, AnswerAttempt.user_id == user.id,
@@ -190,7 +197,7 @@ def todo_data(row):
 
 
 @router.get('/todos')
-def month_todos(month: date, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def month_todos(month: date, course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     start = month.replace(day=1)
     end = month.replace(day=monthrange(month.year, month.month)[1])
     query = select(GrowthTodo).where(GrowthTodo.user_id == user.id, GrowthTodo.day.between(start, end))
@@ -198,7 +205,7 @@ def month_todos(month: date, user: User = Depends(current_user), db: Session = D
 
 
 @router.post('/todos', status_code=201)
-def add_todo(body: NewTodo, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def add_todo(body: NewTodo, course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     db.execute(insert(GrowthTodo).values(user_id=user.id, **body.model_dump(), done=False)
                .on_conflict_do_nothing(constraint='uq_growth_todo_request'))
     row = db.scalar(select(GrowthTodo).where(GrowthTodo.user_id == user.id, GrowthTodo.request_id == body.request_id))
@@ -216,7 +223,7 @@ def owned_todo(db, uid, tid):
 
 
 @router.patch('/todos/{tid}')
-def update_todo(tid: int, body: TodoChange, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def update_todo(tid: int, body: TodoChange, course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     row = owned_todo(db, user.id, tid)
     row.done = body.done
     db.commit()
@@ -224,13 +231,13 @@ def update_todo(tid: int, body: TodoChange, user: User = Depends(current_user), 
 
 
 @router.delete('/todos/{tid}', status_code=204)
-def remove_todo(tid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def remove_todo(tid: int, course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     db.delete(owned_todo(db, user.id, tid))
     db.commit()
 
 
-def plan_evidence(db, uid, clock):
-    queries = practice_queries(uid)
+def plan_evidence(db, uid, course_id, clock):
+    queries = practice_queries(uid, course_id)
     start = clock - timedelta(days=30)
     # A subsequently corrected problem is still a historic mistake, not a current failure.
     wrong = []
@@ -242,7 +249,7 @@ def plan_evidence(db, uid, clock):
     latest = db.execute(select(mistakes).order_by(mistakes.c.at.desc()).limit(6))
     wrong_examples = [{'course': row.course, 'stem': row.stem[:230]} for row in latest]
     messages = select(Course.name.label('course'), Message.content).select_from(Message).join(Conversation).join(Course).where(
-        Conversation.user_id == uid, Course.user_id == uid, Message.role == 'user', Message.created_at >= start)
+        Conversation.user_id == uid, Course.user_id == uid, Course.id == course_id, Message.role == 'user', Message.created_at >= start)
     count = func.count()
     tagged = messages.with_only_columns(Course.name, KnowledgePoint.name, count).join(
         MessageKnowledgePoint, MessageKnowledgePoint.message_id == Message.id).join(
@@ -256,7 +263,7 @@ def plan_evidence(db, uid, clock):
     questions = [{'course': course, 'question': label, 'count': n} for course, label, n in
                  db.execute(repeated.order_by(count.desc(), Course.name, word_key).limit(4))]
     counts = dict(db.execute(practice_stats(queries)).mappings().one())
-    week = activity_stats(db, uid, clock)['daily']
+    week = activity_stats(db, uid, course_id, clock)['daily']
     return {**counts, 'online_minutes_7d': sum(x['seconds'] for x in week) // 60,
             'mistakes_30d': wrong_examples, 'repeated_topics_30d': topics, 'repeated_questions_30d': questions}
 
@@ -278,20 +285,21 @@ def basic_plan(facts):
 
 
 @router.post('/plan')
-def daily_plan(regenerate: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def daily_plan(regenerate: bool = False, course_id: Optional[int] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     clock = now()
     day = clock.astimezone(TZ).date()
-    key = (user.id, day)
+    course_id = own_course(db, user, course_id).id
+    key = (course_id, user.id, day)
     lock = True if regenerate else None
     row = db.get(GrowthPlan, key, with_for_update=lock)
     created = False
     if row is None:
         # The unique key serializes generation across browser tabs and server workers.
-        claim = insert(GrowthPlan).values(user_id=user.id, day=day, generated_at=clock, mode='pending', items=[])
+        claim = insert(GrowthPlan).values(course_id=course_id, user_id=user.id, day=day, generated_at=clock, mode='pending', items=[])
         created = db.scalar(claim.on_conflict_do_nothing().returning(GrowthPlan.user_id)) is not None
         row = db.get(GrowthPlan, key, with_for_update=lock)
     if created or regenerate:
-        facts = plan_evidence(db, user.id, clock)
+        facts = plan_evidence(db, user.id, course_id, clock)
         if row.items:
             facts['previous_suggestions'] = [item['title'] for item in row.items]
         mode = 'offline'
@@ -299,7 +307,7 @@ def daily_plan(regenerate: bool = False, user: User = Depends(current_user), db:
             try:
                 with ai.model_scope(user.ai_model):
                     plan = study.json_model(
-                        '根据该用户各门课程的学习记录，给出 2 至 6 条具体、可执行的中文学习建议。'
+                        '根据该用户当前课程的学习记录，给出 2 至 6 条具体、可执行的中文学习建议。'
                         '优先针对近 30 天做错过的具体原题和多次提问的主题。错过的题可能已订正。'
                         '如提供 previous_suggestions，优先给出与这些标题不同的学习行动。'
                         'practiced 是去重题数，graded 和 correct 只含每题最近一次有明确对错的结果。'
@@ -318,5 +326,5 @@ def daily_plan(regenerate: bool = False, user: User = Depends(current_user), db:
     items = []
     for item in row.items:
         digest = sha256(item['title'].encode('utf-8')).hexdigest()[:24]
-        items.append({**item, 'request_id': f'daily-plan-{row.day}-{digest}'})
+        items.append({**item, 'request_id': f'daily-plan-{course_id}-{row.day}-{digest}'})
     return {'day': row.day, 'generated_at': row.generated_at.astimezone(TZ), 'mode': row.mode, 'items': items}

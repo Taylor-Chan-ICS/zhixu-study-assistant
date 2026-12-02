@@ -200,3 +200,36 @@ def test_regenerated_plan_is_saved_and_preserves_suggestion_todo_keys(client, mo
     assert new_todo.status_code == 201
     assert new_todo.json()['id'] != first_todo.json()['id']
     assert add_suggestion(refreshed, 1).json()['id'] == first_todo.json()['id']
+
+
+def test_growth_isolated_by_course_and_rejects_foreign_course(db, client, monkeypatch):
+    uid = db.scalar(select(User.id).where(User.login_name == 'demo_a'))
+    first = db.scalar(select(Course).where(Course.user_id == uid).order_by(Course.id))
+    second = Course(user_id=uid, name='独立课程', description='')
+    db.add(second); db.flush()
+    foreign = db.scalar(select(Course).where(Course.user_id != uid))
+    stamp = [datetime(2026, 11, 26, 1, tzinfo=timezone.utc)]
+    monkeypatch.setattr(growth, 'now', lambda: stamp[0])
+    def params(course): return {'course_id': course.id}
+    a = client.post(API + '/heartbeat', json={'course_id': first.id}).json()['receipt']
+    stamp[0] += timedelta(seconds=20)
+    client.post(API + '/heartbeat', json={'course_id': second.id, 'receipt': a})
+    assert client.get(API + '/summary', params=params(second)).json()['online_seconds'] == 0
+    client.post(API + '/heartbeat', json={'course_id': first.id, 'receipt': a})
+    assert client.get(API + '/summary', params=params(first)).json()['online_seconds'] >= 20
+    assert client.get(API + '/summary', params=params(foreign)).status_code == 404
+    created = client.post(API + '/todos', params=params(first), json={
+        'day': '2026-11-26', 'title': '仅此课程', 'request_id': 'course-specific-todo'}).json()
+    shared = client.get(API + '/todos', params={**params(second), 'month': '2026-11-01'}).json()
+    assert any(item['id'] == created['id'] for item in shared)
+    assert client.patch(API + '/todos/' + str(created['id']), params=params(second), json={'done': True}).json()['done']
+    assert client.get(API + '/todos', params={**params(first), 'month': '2026-11-01'}).json()[0]['done']
+    bank = QuestionBank(user_id=uid, course_id=second.id, name='隔离测试题库', source_filename='test.txt')
+    db.add(bank); db.flush()
+    question = Question(bank_id=bank.id, question_type='true_false', stem='只属于第二门课', answer='正确')
+    db.add(question); db.flush()
+    assert client.get(API + '/question-distribution', params=params(second)).json()['total'] == 1
+    assert client.get(API + '/summary', params=params(second)).json()['practiced'] == 0
+    plan_a = client.post(API + '/plan', params=params(first)).json()
+    plan_b = client.post(API + '/plan', params=params(second)).json()
+    assert plan_a['items'][0]['request_id'] != plan_b['items'][0]['request_id']
