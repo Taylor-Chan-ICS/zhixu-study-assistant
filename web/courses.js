@@ -422,9 +422,8 @@ async function materialDetail(id,page=1){
 }
 async function renderNotebook(){
   const scope=viewRequest('notebook');
-  const [notebook,points]=await Promise.all([api(`/courses/${state.course.id}/notebook`),api('/knowledge-points')]);
+  const [n,points]=await Promise.all([api(`/courses/${state.course.id}/notebook`),api('/knowledge-points')]);
   if(!currentRequest(scope)||state.view!=='notebook')return;
-  const n=state.course.name==='中级宏观经济学'?withoutMacroIntroduction(notebook):notebook;
   state.notebook=n;state.points=points;
   const preset=n.points.some(p=>p.catalog_number!=null);
   const title=preset?'课程知识点':'知识整理';
@@ -435,7 +434,7 @@ async function renderNotebook(){
   const filter=n.keywords.find(k=>k.name===previous?.dataset.keyword);
   const visible=filter?n.points.filter(p=>filter.knowledge_point_ids.includes(p.id)):n.points;
   const keywords=!n.keywords.length?'':`<section class="panel study-card"><h3>关键词</h3><div class="keyword-list">${n.keywords.map(k=>`<button class="tag" data-action="keyword" aria-pressed="${filter?.name===k.name}" data-word="${esc(k.name)}">${esc(k.name)}</button>`).join('')}</div></section>`;
-  let textbook=preset?null:n.textbook_outline;
+  let textbook=n.textbook_outline;
   const previousTextbook=textbook?$('#notebook-textbook'):null;
   if(textbook?.status==='ready'){
     const attempt=state.textbookOutlineStart;
@@ -457,21 +456,10 @@ async function renderNotebook(){
   const openOutline=previousTextbook?.dataset?.materialId===String(textbook?.material_id)
     ? new Set(Array.from(previousTextbook.querySelectorAll('details[open]'),el=>el.dataset.outlinePath)) : new Set();
   const outline=textbook?notebookTextbookOutline(textbook,openOutline):'';
-  const notes=outline&&n.points.length?'<h2 class="knowledge-part">补充知识点</h2>':'';
+  const notes=outline&&n.points.length?`<h2 class="knowledge-part">${preset?'预置知识点':'补充知识点'}</h2>`:'';
   const pointsHTML=outline&&!n.points.length?'':notebookPoints(visible,openChapters);
   $('#workspace').innerHTML=heading('03',title,intro,action)+outline+notes+keywords+`<div id="knowledge-list" data-keyword="${esc(filter?.name)}">${pointsHTML}</div>`;
-  if(['pending','running'].includes(textbook?.status)||n.tasks.some(t=>['pending','running'].includes(t.status)))pollStudy(renderNotebook);
-}
-function withoutMacroIntroduction(notebook){
-  const keep=title=>!/^第\s*(?:1|一)\s*章[\s:：、.]*宏观经济学(?:的)?科学\s*$/.test(title||'');
-  const points=notebook.points.filter(point=>keep(point.chapter));
-  const visible=new Set(points.map(point=>point.id));
-  const keywords=notebook.keywords.map(keyword=>({...keyword,
-    knowledge_point_ids:keyword.knowledge_point_ids.filter(id=>visible.has(id))
-  })).filter(keyword=>keyword.knowledge_point_ids.length);
-  const textbook=notebook.textbook_outline;
-  const textbook_outline=textbook?{...textbook,entries:textbook.entries.filter(entry=>keep(entry.title))}:textbook;
-  return {...notebook,points,keywords,textbook_outline};
+  if(['pending','running'].includes(textbook?.status)||textbook?.chapters?.some(t=>['pending','running'].includes(t.status))||n.tasks.some(t=>['pending','running'].includes(t.status)))pollStudy(renderNotebook);
 }
 function outlineBookUrl(book){
   const id=book?.material_id;
@@ -485,17 +473,33 @@ function notebookTextbookOutline(book,open=new Set()){
   const failed=book.status==='failed';
   const retry=failed&&Number.isSafeInteger(id)&&id>0?`<button class="btn secondary" data-action="retry-textbook-outline" data-id="${id}">重试整理</button>`:'';
   const entries=book.entries||[];
+  const chapters=book.chapters||[];
+  const byPath=new Map(chapters.map(chapter=>[chapter.path,chapter]));
+  const units=new Map(chapters.flatMap(chapter=>chapter.units.map(unit=>[unit.path,unit])));
+  const failedNotes=chapters.some(chapter=>chapter.status==='failed');
+  const canOrganize=book.chapter_notes_enabled&&chapters.some(chapter=>['ready','failed'].includes(chapter.status));
+  const organize=canOrganize&&Number.isSafeInteger(id)&&id>0?`<button class="btn" data-action="organize-textbook" data-id="${id}">${failedNotes?'重试未完成章节':'逐章整理'}</button>`:'';
   const status=pending?'<p role="status" class="small muted">正在整理教材目录…</p>'
     :failed?`<p class="error">${esc(book.error||'教材目录整理失败')}</p>`
     :entries.length?'':'<p class="small muted">未读取到教材目录</p>';
-  const items=notebookOutlineEntries(entries,original,open);
+  const items=notebookOutlineEntries(entries,original,open,'',byPath,units);
   return `<section id="notebook-textbook" aria-labelledby="notebook-textbook-title" data-material-id="${Number.isSafeInteger(id)?id:''}">
     <div class="panel study-card">
-      <div class="row between wrap"><h2 id="notebook-textbook-title">教材目录</h2><div class="row wrap">${pdf}${retry}</div></div>
+      <div class="row between wrap"><h2 id="notebook-textbook-title">教材目录</h2><div class="row wrap">${pdf}${retry}${organize}</div></div>
       <p class="small muted">${esc(book.title)}</p>${status}
     </div>${items}</section>`;
 }
-function notebookOutlineEntries(entries,original,open,prefix=''){
+function notebookOutlineNotes(unit,original,path){
+  if(!unit)return '';
+  if(unit.status==='unresolved')return '<p class="small muted">正文页码待确认</p>';
+  if(unit.status==='unreadable')return '<p class="small muted">这部分没有可整理的正文</p>';
+  return (unit.points||[]).map(point=>{
+    const pages=(point.pages||[]).filter(page=>Number.isSafeInteger(page)&&page>=unit.start&&page<=unit.end);
+    const links=original?pages.map(page=>`<button type="button" class="btn quiet" data-action="outline-textbook" data-outline-path="${path}" data-note-page="${page}" aria-haspopup="dialog">教材原文 · PDF 第 ${page} 页 ↗</button>`).join(''):'';
+    return `<div class="knowledge-leaf"><strong>${esc(point.name)}</strong><p class="message-content">${esc(point.description)}</p>${links}</div>`;
+  }).join('');
+}
+function notebookOutlineEntries(entries,original,open,prefix='',chapters=new Map(),units=new Map()){
   return entries.map((entry,index)=>{
     const path=prefix+index;
     const title=esc(entry.title);
@@ -508,13 +512,18 @@ function notebookOutlineEntries(entries,original,open,prefix=''){
     const preview=original&&destination?`type="button" class="textbook-point" data-action="outline-textbook" data-outline-path="${path}" aria-haspopup="dialog"`:'';
     const right=`<small>${linkLabel}</small>`;
     const label=preview?`<button ${preview}><span>${title}</span>${right}</button>`:`<div>${title}</div>`;
+    const chapter=chapters.get(path);
+    const activity=chapter?.status==='failed'?`<p class="error">${esc(chapter.error||'本章整理失败')}</p>`
+      :chapter?.status==='running'?'<p class="small muted" role="status">本章正在整理</p>'
+      :chapter?.status==='pending'?'<p class="small muted">等待整理</p>':'';
+    const notes=activity+notebookOutlineNotes(units.get(path),original,path);
     if(!entry.children?.length){
-      return prefix?`<li class="knowledge-leaf">${label}</li>`:`<div class="panel study-card knowledge-leaf">${label}</div>`;
+      return prefix?`<li class="knowledge-leaf">${label}${notes}</li>`:`<div class="panel study-card knowledge-leaf">${label}${notes}</div>`;
     }
     const source=preview?`<li class="knowledge-leaf"><button ${preview}><span>${pageLabel||'本章'}</span>${right}</button></li>`:'';
     const branch=`<details class="knowledge-chapter" data-outline-path="${path}"${open.has(path)?' open':''}>
       <summary><span>${title}</span>${pageLabel?`<small>${pageLabel}</small>`:''}</summary>
-      <ul class="knowledge-branches">${source}${notebookOutlineEntries(entry.children,original,open,path+'.')}</ul>
+      <ul class="knowledge-branches">${source}${notes?`<li>${notes}</li>`:''}${notebookOutlineEntries(entry.children,original,open,path+'.',chapters,units)}</ul>
     </details>`;
     return prefix?`<li>${branch}</li>`:branch;
   }).join('');
@@ -589,7 +598,7 @@ function outlinePageStarts(entries){
   return entries.flatMap(entry=>[entry.page,...outlinePageStarts(entry.children||[])])
     .filter(page=>Number.isSafeInteger(page)&&page>0);
 }
-function openOutlineTextbook(path){
+function openOutlineTextbook(path,notePage=null){
   const book=state.notebook?.textbook_outline,original=outlineBookUrl(book);
   if(!original||state.view!=='notebook'||!/^\d+(?:\.\d+)*$/.test(path))return;
   let entries=book.entries,entry;
@@ -598,6 +607,16 @@ function openOutlineTextbook(path){
     entries=entry?.children;
   }
   if(!entry)return;
+  if(notePage!=null){
+    const chapter=book.chapters?.find(item=>item.path===path.split('.')[0]);
+    const unit=chapter?.units?.find(item=>item.path===path);
+    if(!Number.isSafeInteger(notePage)||notePage<unit?.start||notePage>unit?.end||!unit?.points?.some(point=>point.pages?.includes(notePage)))return;
+    viewRequest('source-modal');
+    showTextbookPage(entry.title,`<p class="textbook-source">${esc(book.title)} · PDF 第 ${notePage} 页</p>`,{
+      start:notePage,end:notePage,pdf:true,url:`${original}#page=${notePage}`,
+      pagePath:`/api/v1/materials/${book.material_id}/textbook-outline/page`});
+    return;
+  }
   const page=Number.isSafeInteger(entry.page)&&entry.page>0?entry.page:null;
   const start=page||entry.source_page;
   if(!Number.isSafeInteger(start)||start<1)return;
@@ -786,7 +805,15 @@ document.addEventListener('click',async e=>{
     }
     if(a==='point-sources'||a==='source-page')await pointSources(Number(b.dataset.id),Number(b.dataset.page)||1);
     if(a==='point-textbook')await openPointTextbook(Number(b.dataset.id));
-    if(a==='outline-textbook')openOutlineTextbook(b.dataset.outlinePath);
+    if(a==='organize-textbook'){
+      const scope=viewScope();
+      b.disabled=true;
+      try{
+        await post(`/materials/${Number(b.dataset.id)}/textbook-notes`);
+        if(sameView(scope))await renderNotebook();
+      }finally{b.disabled=false;}
+    }
+    if(a==='outline-textbook')openOutlineTextbook(b.dataset.outlinePath,b.dataset.notePage?Number(b.dataset.notePage):null);
     if(a==='textbook-page')turnTextbookPage(b);
     if(a==='keyword'){
       const list=$('#knowledge-list'),word=b.dataset.word;

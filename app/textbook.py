@@ -68,6 +68,22 @@ def reference(point):
     }
 
 
+def indexed_outline():
+    """Return the verified table of contents for the indexed scanned edition."""
+    chapters = {}
+    for point in DEFAULT_KNOWLEDGE_POINTS:
+        chapter = int(point.chapter.split('章', 1)[0][1:])
+        chapters.setdefault(chapter, {'title': point.chapter, 'printed_page': CHAPTER_STARTS[chapter - 1],
+                                      'page': CHAPTER_STARTS[chapter - 1] + PAGE_OFFSET, 'children': []})
+    sections = {row['section']: row['printed_page'] for row in _index().values()}
+    for title, printed_page in sorted(sections.items(), key=lambda item: item[1]):
+        chapter = int(title.split('.', 1)[0])
+        if chapter in chapters:
+            chapters[chapter]['children'].append({'title': title, 'printed_page': printed_page,
+                                                  'page': printed_page + PAGE_OFFSET, 'children': []})
+    return list(chapters.values())
+
+
 @lru_cache(maxsize=12)
 def page_image(path, modified_ns, physical_page):
     """Return the original full-page JPEG from this edition's scanned PDF."""

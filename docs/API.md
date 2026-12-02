@@ -108,7 +108,8 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 | GET /courses/{id}/materials | 分页资料列表，含处理和归档状态 |
 | GET /materials/{id} | 原文片段分页、整理概要和归档状态 |
 | PATCH /materials/{id}/category | 设置 `category`，选择具体分类或使用 `auto` 重新归档 |
-| POST /materials/{id}/textbook-outline | 为自建课程的 PDF 或 DOCX 教材创建或重试目录任务，按资料 ID 去重 |
+| POST /materials/{id}/textbook-outline | 为 PDF 或 DOCX 教材创建或重试目录任务，按资料 ID 去重 |
+| POST /materials/{id}/textbook-notes | 在线 AI 模式下，为已读取目录的 PDF 教材逐章创建或重试整理任务。已完成章节和小节保留 |
 | GET /materials/{id}/textbook-outline/page?page=N | 返回当前账号已整理的课程教材 PDF 原页图，`N` 从 1 开始，使用 PDF 的物理页码 |
 | GET /materials/{id}/file | 受登录权限保护的下载；上传资料为原文件，系统预置资料为明确命名的文字提取版 |
 | GET /materials/{id}/original | 当前用户私有原附件下载；inline=true 仅让 PDF 内联打开，支持 Range；其他格式下载 |
@@ -134,7 +135,7 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 
 资料分类为 `slides`（课件）、`classwork`（习题）、`lab`（实验）、`textbook`（教材）、`other`（其他）。传入具体分类会保存为手动分类。传入 `auto` 后，先按文件信息分类。名称含明确教材线索时直接归入教材，其余资料在在线模式下排队交给 AI。仅附件使用课程名及文件名，允许整理正文的资料可使用已提取的节选。省略 `category` 时按文件信息归档。资料返回 `category`、`category_source`（`manual`、`ai` 或 `rule`）和 `classification_pending`。
 
-自建课程使用最新一份可用的 PDF 或 DOCX 教材。目录取自 PDF 书签、可读目录页或 DOCX 标题结构。目录任务只提取标题和页码，可用于仅保存附件的大文件。目录树的 `page` 为已定位的 PDF 页码，`printed_page` 为书中印刷页码，`source_page` 为该条目所在的目录页。`page` 未确认时可回到目录原页。预置课程沿用原有教材索引。
+课程优先使用最新一份可用的上传教材。目录取自 PDF 书签、可读目录页或 DOCX 标题结构，王珊扫描版沿用已有的课程索引。`page` 为已定位的 PDF 页码，`printed_page` 为书中印刷页码，`source_page` 为目录原页。`page` 未确认时可回到目录原页。PDF 教材的 `textbook_outline.chapters` 提供各章的整理状态与按小节保存的知识点，`points[].pages` 是支持该知识点的 PDF 原页页码。正文可使用文字层或渲染后的扫描页。
 
 普通上传文件保留 `/file` 原件下载兼容性，其 `text_file_url=null`，提取文字在详情片段中查看；只有预置文字资料的 `text_file_url` 指向真实文字文件。同一普通文件先仅保存附件、后请求自动整理时，保留原资料ID和原件，新增解析任务；重复请求不重复排队。不支持直接转换的附件明确返回409，不伪报已开始解析。
 

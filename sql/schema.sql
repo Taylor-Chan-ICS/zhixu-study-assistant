@@ -1,8 +1,8 @@
 --
--- PostgreSQL database schema for Alembic revision 021_textbook_outline_tasks.
+-- PostgreSQL database schema for Alembic revision 022_textbook_notes.
 -- For the application, prefer `alembic upgrade head` on an empty database.
 -- If this SQL is used on an empty database, run
--- `alembic stamp 021_textbook_outline_tasks` afterward.
+-- `alembic stamp 022_textbook_notes` afterward.
 --
 
 \restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
@@ -619,7 +619,7 @@ CREATE TABLE public.study_tasks (
     mode character varying(16) NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT study_tasks_kind_check CHECK (kind IN ('material','memory','quiz','classify','book_outline') AND (kind NOT IN ('classify','book_outline') OR material_id IS NOT NULL)),
+    CONSTRAINT study_tasks_kind_check CHECK (kind IN ('material','memory','quiz','classify','book_outline','book_notes') AND (kind NOT IN ('classify','book_outline','book_notes') OR material_id IS NOT NULL)),
     CONSTRAINT study_tasks_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying, 'success'::character varying, 'failed'::character varying])::text[])))
 );
 

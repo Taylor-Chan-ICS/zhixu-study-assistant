@@ -177,8 +177,8 @@ class StudyTask(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
     __table_args__ = (UniqueConstraint('course_id', 'request_id'),
-        CheckConstraint("kind IN ('material','memory','quiz','classify','book_outline') "
-                        "AND (kind NOT IN ('classify','book_outline') OR material_id IS NOT NULL)",
+        CheckConstraint("kind IN ('material','memory','quiz','classify','book_outline','book_notes') "
+                        "AND (kind NOT IN ('classify','book_outline','book_notes') OR material_id IS NOT NULL)",
                         name='study_tasks_kind_check'),
         CheckConstraint("status IN ('pending','running','success','failed')"),)
 

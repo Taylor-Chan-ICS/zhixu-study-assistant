@@ -56,6 +56,6 @@ jobs:
           seed.seed()
           PY
       - name: Backend regression tests
-        run: python -m pytest -q
+        run: python -m pytest -q tests
       - name: Frontend regression tests
         run: node --test tests/test_frontend.js tests/test_registration_frontend.js

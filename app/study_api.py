@@ -92,6 +92,12 @@ def book_outline_task(db, cid, mid):
         StudyTask.kind == 'book_outline', StudyTask.request_id == book_outline_request_id(mid)))
 
 
+def book_notes_tasks(db, material):
+    rows = db.scalars(select(StudyTask).where(StudyTask.course_id == material.course_id,
+                      StudyTask.material_id == material.id, StudyTask.kind == 'book_notes')).all()
+    return {row.parameters['chapter_index']: row for row in rows}
+
+
 def course_textbook(db, cid, mid=None):
     latest = select(StudyTask.id).where(StudyTask.material_id == Material.id, StudyTask.kind == 'material')
     latest = latest.order_by(StudyTask.id.desc()).limit(1).correlate(Material).scalar_subquery()
@@ -99,16 +105,21 @@ def course_textbook(db, cid, mid=None):
              .where(Material.course_id == cid).order_by(Material.id.desc()))
     if mid is not None:
         query = query.where(Material.id == mid)
+    indexed_edition = None
     for material, parameters in db.execute(query):
         parameters = parameters or {}
         original = attachments.original_metadata(material, parameters)
         filename = original['filename'] if original else material.filename
         if (Path(filename).suffix.lower() in {'.pdf', '.docx'}
-                and effective_material_category(material, filename, parameters)[0] == 'textbook'):
+                and (effective_material_category(material, filename, parameters)[0] == 'textbook'
+                     or material.checksum == textbook.CHECKSUM and material.category_source != 'manual')):
             path = attachments.available_path(original, builtin=parameters.get('builtin') is True)
             if path is not None:
-                return material, filename, path
-    return None
+                if not parameters.get('builtin'):
+                    return material, filename, path
+                if material.checksum == textbook.CHECKSUM:
+                    indexed_edition = material, filename, path
+    return indexed_edition
 
 
 def notebook_textbook_outline(db, cid):
@@ -118,17 +129,28 @@ def notebook_textbook_outline(db, cid):
     material, filename, path = available
     task = book_outline_task(db, cid, material.id)
     is_pdf = Path(filename).suffix.lower() == '.pdf'
+    entries = (task.result or {}).get('entries', []) if task and task.status == 'success' else []
     last_page = None
     if is_pdf and task and task.status == 'success':
         try:
             last_page = textbook.pdf_page_count(path, path.stat().st_mtime_ns)
         except (OSError, ValueError, KeyError, TypeError, PdfReadError, RecursionError):
             pass
+    chapters = []
+    if entries and is_pdf:
+        notes = book_notes_tasks(db, material)
+        for index in range(len(entries)):
+            job = notes.get(index)
+            chapters.append({'path': str(index), 'status': job.status if job else 'ready',
+                             'error': job.error if job else None,
+                             'units': (job.result or {}).get('units', []) if job else []})
     return {
         'material_id': material.id, 'title': material_filename(material, filename),
         'status': task.status if task else 'ready',
         'error': task.error if task else None,
-        'entries': (task.result or {}).get('entries', []) if task and task.status == 'success' else [],
+        'entries': entries,
+        'chapter_notes_enabled': bool(is_pdf and entries and config.MODE == 'openai'),
+        'chapters': chapters,
         'original_url': f'/api/v1/materials/{material.id}/original?inline=true' if is_pdf else None,
         'last_page': last_page,
         'task_id': task.id if task else None,
@@ -348,10 +370,8 @@ def change_material_category(mid:int,body:MaterialCategoryChange,user:User=Depen
 @router.post('/materials/{mid}/textbook-outline', status_code=202)
 def request_textbook_outline(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     cid = lock_material_course(db, user, mid)
-    preset = db.scalar(select(KnowledgePoint.id).where(
-        KnowledgePoint.course_id == cid, KnowledgePoint.catalog_number.is_not(None)).limit(1))
-    if preset is not None or course_textbook(db, cid, mid) is None:
-        raise HTTPException(409, '请选择有可用 PDF 或 DOCX 原件的自建课程教材')
+    if course_textbook(db, cid, mid) is None:
+        raise HTTPException(409, '请选择有可用 PDF 或 DOCX 原件的上传教材')
     request_id = book_outline_request_id(mid)
     task = db.scalar(select(StudyTask).where(StudyTask.course_id == cid, StudyTask.request_id == request_id)
                      .with_for_update())
@@ -363,6 +383,31 @@ def request_textbook_outline(mid: int, user: User = Depends(current_user), db: D
         task.updated_at = now()
     db.commit()
     return task_data(task)
+
+
+@router.post('/materials/{mid}/textbook-notes', status_code=202)
+def request_textbook_notes(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    cid = lock_material_course(db, user, mid)
+    selection = course_textbook(db, cid, mid)
+    outline = book_outline_task(db, cid, mid)
+    if selection is None or Path(selection[1]).suffix.lower() != '.pdf':
+        raise HTTPException(409, '请选择有可用 PDF 原件的上传教材')
+    if not outline or outline.status != 'success' or not outline.result.get('entries'):
+        raise HTTPException(409, '请先读取教材目录')
+    if config.MODE != 'openai':
+        raise HTTPException(409, '请连接在线 AI 后整理教材')
+    existing = book_notes_tasks(db, selection[0])
+    for index in range(len(outline.result['entries'])):
+        task = existing.get(index)
+        if task is None:
+            study.create_task(db, cid, 'book_notes', f'book-notes-{mid}-{index}',
+                              parameters={'chapter_index': index}, material_id=mid)
+        elif task.status == 'failed':
+            task.mode, task.status, task.error, task.token = config.MODE, 'pending', None, None
+            task.parameters = {**task.parameters, 'ai_model': effective_model(user.ai_model)}
+            task.updated_at = now()
+    db.commit()
+    return {'material_id': mid, 'chapters': len(outline.result['entries'])}
 
 
 @router.get('/materials/{mid}/textbook-outline/page')
@@ -393,7 +438,7 @@ def delete_material(mid: int, user: User = Depends(current_user), db: DBSession 
     cid = lock_material_course(db, user, mid)
     material = own_material(db, user, mid, lock=True)
     tasks = db.execute(select(StudyTask.id, StudyTask.parameters)
-                       .where(StudyTask.material_id == mid, StudyTask.kind.in_(('material','classify','book_outline'))).with_for_update()).all()
+                       .where(StudyTask.material_id == mid, StudyTask.kind.in_(('material','classify','book_outline','book_notes'))).with_for_update()).all()
     task_ids = [task.id for task in tasks]
     for _, parameters in tasks:
         if parameters.get('builtin') and parameters.get('source_id'):
@@ -490,7 +535,7 @@ def retry_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_
     t=own_task(db,user,tid,lock=True)
     if t.kind=='memory':raise HTTPException(410,study.RETIRED_MEMORY)
     if t.kind=='classify':raise HTTPException(409,'请从资料分类操作重新归档')
-    if t.kind=='book_outline':raise HTTPException(409,'请在教材目录中重新读取')
+    if t.kind in ('book_outline','book_notes'):raise HTTPException(409,'请在教材目录中重试整理')
     if t.status=='running' and t.updated_at>now()-timedelta(seconds=study.LEASE):
         raise HTTPException(409,'任务仍在处理，请稍后刷新')
     if t.status=='success':return task_data(t)
@@ -563,7 +608,7 @@ def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
     return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,catalog_number=p.catalog_number,manually_edited=p.manually_edited,
                     evidence_count=sum(e.knowledge_point_id==p.id for e in evidence)) for p in points],
         keywords=[dict(name=k,knowledge_point_ids=sorted(v)) for k,v in keywords.items()],
-        textbook_outline=None if any(p.catalog_number is not None for p in points) else notebook_textbook_outline(db,cid),
+        textbook_outline=notebook_textbook_outline(db,cid),
         tasks=[dict(task_data(t),material_name=display_name or attachments.filename_basename(filename or ''))
                for t,display_name,filename in tasks])
 

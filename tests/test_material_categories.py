@@ -1,6 +1,7 @@
 """Course materials keep their archive category with the original file."""
 
 from io import BytesIO
+import json
 
 import pytest
 from PIL import Image
@@ -102,6 +103,43 @@ def test_textbook_outline_page_can_display_a_scan_without_poppler(monkeypatch, t
         assert image.format == 'JPEG'
 
 
+def test_indexed_database_edition_preserves_chapter_one_and_course_page_boundaries():
+    entries = textbook.indexed_outline()
+    assert len(entries) == 12
+    assert entries[0]['title'].startswith('第1章 ')
+    assert entries[0]['page'] == textbook.CHAPTER_STARTS[0] + textbook.PAGE_OFFSET
+    for chapter, next_start in zip(entries, textbook.CHAPTER_STARTS[1:]):
+        starts = [section['page'] for section in chapter['children']]
+        assert starts and starts == sorted(starts)
+        assert chapter['page'] <= starts[0] <= starts[-1] < next_start + textbook.PAGE_OFFSET
+
+
+def test_book_notes_split_sections_that_start_on_the_same_page():
+    from pypdf import PdfReader
+    from app.textbook_notes import chapter_units, unit_sources
+
+    archive = BytesIO()
+    pdf = canvas.Canvas(archive)
+    lines = ('Chapter 1 Databases', '1.1 Relations', 'A relation is a set of tuples.',
+             '1.2 Keys', 'A candidate key uniquely identifies a row.', 'Chapter 2 SQL',
+             'SQL is a query language.')
+    body = pdf.beginText(50, 760)
+    for line in lines:
+        body.textLine(line)
+    pdf.drawText(body)
+    pdf.showPage()
+    pdf.save()
+    reader = PdfReader(archive)
+    entries = [{'title': lines[0], 'page': 1, 'children': [
+        {'title': lines[1], 'page': 1}, {'title': lines[3], 'page': 1},
+    ]}, {'title': lines[5], 'page': 1}]
+    intro, relations, keys = chapter_units(entries, 0, 1)
+    assert not unit_sources(reader, intro)
+    assert [source['content'] for source in unit_sources(reader, relations)] == ['\n'.join(lines[1:3])]
+    assert [source['content'] for source in unit_sources(reader, keys)] == ['\n'.join(lines[3:5])]
+    assert [source['content'] for source in unit_sources(reader, chapter_units(entries, 1, 1)[0])] == ['\n'.join(lines[5:])]
+
+
 def test_non_macro_course_locates_sections_from_printed_contents(client, db):
     course = client.post(API + '/courses', json={'name': '线性代数'}).json()
     archive = BytesIO()
@@ -140,6 +178,110 @@ def test_non_macro_course_locates_sections_from_printed_contents(client, db):
         assert preview.status_code == 200
         with Image.open(BytesIO(preview.content)) as image:
             assert image.format == 'JPEG'
+
+
+def test_uploaded_pdf_organizes_two_chapters_in_database_course(client, db, monkeypatch):
+    courses = client.get(API + '/courses').json()
+    course = next(course for course in courses if course['name'] == '数据库系统概论')
+    archive = BytesIO()
+    pdf = canvas.Canvas(archive)
+    pages = (
+        ('one', 'Chapter 1 Databases', 0, 'A database is an organized collection of data.'),
+        ('one-a', '1.1 Relations', 1, 'A relation is a set of tuples.'),
+        ('two', 'Chapter 2 Queries', 0, 'Queries retrieve data.'),
+        ('two-a', '2.1 Selection', 1, 'Selection filters rows by a predicate.'),
+    )
+    for key, title, depth, definition in pages:
+        pdf.bookmarkPage(key)
+        pdf.addOutlineEntry(title, key, level=depth)
+        pdf.drawString(50, 760, title)
+        pdf.drawString(50, 735, definition)
+        pdf.showPage()
+    pdf.save()
+    row = upload(client, course['id'], 'Database Textbook.pdf', body=archive.getvalue(), category='textbook')
+    url = API + f"/materials/{row['id']}/textbook-notes"
+    notebook_url = API + f"/courses/{course['id']}/notebook"
+    assert client.post(url).status_code == 409
+    outline = client.post(API + f"/materials/{row['id']}/textbook-outline").json()
+    study.process_task(db, study.claim(db, outline['id']))
+    assert client.post(url).status_code == 409
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    calls = []
+    failure = True
+
+    def completion(messages, tools):
+        payload = json.loads(messages[-1]['content'])
+        section = payload['section']
+        calls.append(section)
+        if failure and section == '2.1 Selection':
+            raise ai.AIError('test retry')
+        sources = payload['sources']
+        assert sources[0]['page'] == [title for _, title, _, _ in pages].index(section) + 1
+        return {'content': json.dumps({'summary': 'summary', 'points': [{
+            'name': section, 'description': sources[0]['content'], 'source_ids': [sources[0]['id']],
+        }]})}
+
+    monkeypatch.setattr(ai, 'completion', completion)
+    assert client.post(url).status_code == 202
+    assert client.post(url).status_code == 202
+    ids = db.scalars(select(StudyTask.id).where(StudyTask.kind == 'book_notes', StudyTask.material_id == row['id'])
+                     .order_by(StudyTask.id)).all()
+    assert len(ids) == 2
+    for tid in ids:
+        study.process_task(db, study.claim(db, tid))
+    partial = client.get(notebook_url).json()['textbook_outline']
+    assert [chapter['status'] for chapter in partial['chapters']] == ['success', 'failed']
+    assert partial['chapters'][0]['units'][1]['points'][0]['pages'] == [2]
+    assert 'Queries retrieve data' not in partial['chapters'][0]['units'][1]['points'][0]['description']
+    failure = False
+    assert client.post(url).status_code == 202
+    assert study.claim(db, ids[0]) is None
+    study.process_task(db, study.claim(db, ids[1]))
+    complete = client.get(notebook_url).json()
+    chapters = complete['textbook_outline']['chapters']
+    assert [chapter['status'] for chapter in chapters] == ['success', 'success']
+    assert chapters[1]['units'][1]['points'][0]['pages'] == [4]
+    assert calls == ['Chapter 1 Databases', '1.1 Relations', 'Chapter 2 Queries', '2.1 Selection', '2.1 Selection']
+    assert any(point['catalog_number'] is not None for point in complete['points'])
+    assert client.delete(API + f"/materials/{row['id']}").status_code == 204
+    assert all(db.get(StudyTask, tid) is None for tid in ids)
+
+
+def test_bookmarked_scanned_textbook_uses_only_cited_page_image(client, db, course_id, monkeypatch):
+    archive = BytesIO()
+    Image.new('RGB', (200, 200), 'white').save(archive, 'PDF')
+    pdf = PdfWriter(clone_from=BytesIO(archive.getvalue()))
+    pdf.add_outline_item('第一章 导言', 0)
+    scanned = BytesIO()
+    pdf.write(scanned)
+    row = upload(client, course_id, '扫描教材.pdf', body=scanned.getvalue(), category='textbook')
+    base = API + f"/materials/{row['id']}"
+    outline = client.post(base + '/textbook-outline').json()
+    study.process_task(db, study.claim(db, outline['id']))
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    rendered = []
+
+    def render(path, modified, page):
+        rendered.append(page)
+        return b'\xff\xd8\xffsample'
+
+    def completion(messages, tools):
+        parts = messages[-1]['content']
+        sources = json.loads(parts[0]['text'])['sources']
+        assert sources == [{'id': 'p1-scan', 'page': 1, 'content': '', 'scan': True}]
+        assert parts[-1]['type'] == 'input_image'
+        return {'content': json.dumps({'summary': 'summary', 'points': [
+            {'name': '测试知识点', 'description': '扫描页测试。', 'source_ids': ['p1-scan']},
+        ]})}
+
+    monkeypatch.setattr(textbook, 'outline_page_image', render)
+    monkeypatch.setattr(ai, 'completion', completion)
+    assert client.post(base + '/textbook-notes').status_code == 202
+    tid = db.scalar(select(StudyTask.id).where(StudyTask.kind == 'book_notes', StudyTask.material_id == row['id']))
+    study.process_task(db, study.claim(db, tid))
+    result = client.get(API + f'/courses/{course_id}/notebook').json()['textbook_outline']
+    assert result['chapters'][0]['units'][0]['points'][0]['pages'] == [1]
+    assert rendered == [1]
 
 
 @pytest.mark.parametrize(('filename', 'category'), [

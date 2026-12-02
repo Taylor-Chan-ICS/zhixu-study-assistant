@@ -344,13 +344,13 @@ test('custom notebook groups chapter spacing variants without showing the materi
   assert.match(html,/2 个知识点/);
   assert.doesNotMatch(html,/资料整理进度|macro_ch_2\.pptx|OpenAI 连接失败或超时/);
 });
-test('macroeconomics notebook omits the introduction and previews the selected textbook section',async()=>{
+test('macroeconomics notebook keeps chapter one and previews the selected textbook section',async()=>{
   const h=harness();
   h.run("state.course.name='中级宏观经济学';beginView('notebook')");
   Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
   const loading=h.run('renderNotebook()');
-  const points=[{id:1,chapter:'第一章  宏观经济学的科学',name:'已隐藏的知识点'}];
-  h.requests[0].resolve({points,keywords:[{name:'已隐藏的关键词',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
+  const points=[{id:1,chapter:'第一章  宏观经济学的科学',name:'宏观经济学的研究对象'}];
+  h.requests[0].resolve({points,keywords:[{name:'研究对象',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
     material_id:53,title:'宏观经济学',status:'success',original_url:'/api/v1/materials/53/original?inline=true',
     entries:[
       {title:'第1章 宏观经济学科学',page:21,children:[{title:'1.1 宏观经济学家研究什么',page:22,children:[]}]},
@@ -363,10 +363,12 @@ test('macroeconomics notebook omits the introduction and previews the selected t
   h.requests[1].resolve(points);
   await loading;
   const html=h.node('#workspace').innerHTML;
-  assert.doesNotMatch(html,/宏观经济学(?:的)?科学|已隐藏的知识点|已隐藏的关键词|宏观经济学家研究什么/);
-  assert.match(html,/data-action="outline-textbook" data-outline-path="0\.0"[^>]+><span>2\.1 国内生产总值<\/span><small>教材原文 ↗<\/small>/);
+  assert.match(html,/第1章 宏观经济学科学[\s\S]+1\.1 宏观经济学家研究什么[\s\S]+第2章 宏观经济学的数据/);
+  assert.match(html,/data-action="keyword"[^>]+data-word="研究对象"/);
+  assert.match(html,/宏观经济学的研究对象/);
+  assert.match(html,/data-action="outline-textbook" data-outline-path="1\.0"[^>]+><span>2\.1 国内生产总值<\/span><small>教材原文 ↗<\/small>/);
   h.node('[data-textbook-image]').addEventListener=()=>{};
-  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'0.0'}})}});
+  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'1.0'}})}});
   assert.equal(h.node('#modal').open,true);
   const preview=h.node('#modal-content').innerHTML;
   assert.match(preview,/2\.1 国内生产总值[\s\S]+印刷第 18 页起/);
@@ -382,6 +384,22 @@ test('textbook preview keeps its image and PDF jump in sync when turning pages',
   assert.equal(h.node('[data-textbook-image]').src,'/api/v1/materials/53/textbook-outline/page?page=36');
   assert.equal(h.node('[data-textbook-original]').hash,'page=36');
   assert.equal(h.node('[data-textbook-page]').textContent,'PDF 第 36 页');
+});
+test('chapter notes appear under the textbook section and open their cited PDF page',async()=>{
+  const h=harness();
+  h.run(`state.course.name='数据库系统概论'; beginView('notebook'); state.notebook={textbook_outline:{
+    material_id:53, title:'通用数据库教材', status:'success', last_page:12, chapter_notes_enabled:true,
+    original_url:'/api/v1/materials/53/original?inline=true',
+    entries:[{title:'第1章 关系数据库',page:2,children:[{title:'1.1 关系',page:4,children:[]}]},{title:'第2章 查询',page:8,children:[]}],
+    chapters:[{path:'0',status:'success',units:[{path:'0.0',start:4,end:7,status:'success',points:[
+      {name:'关系的定义',description:'关系是元组的集合。',pages:[6]}]}]}, {path:'1',status:'ready',units:[]}]
+  }};`);
+  const html=h.run('notebookTextbookOutline(state.notebook.textbook_outline)');
+  assert.match(html,/1\.1 关系[\s\S]*关系的定义[\s\S]*教材原文 · PDF 第 6 页/);
+  assert.match(html,/data-action="organize-textbook" data-id="53">逐章整理/);
+  h.node('[data-textbook-image]').addEventListener=()=>{};
+  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'0.0',notePage:'6'}})}});
+  assert.match(h.node('#modal-content').innerHTML,/textbook-outline\/page\?page=6/);
 });
 test('textbook outline preview is available in any course and labels unresolved locations',()=>{
   const h=harness();
