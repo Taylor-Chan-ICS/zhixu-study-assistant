@@ -369,7 +369,8 @@ test('macroeconomics notebook keeps chapter one and previews the selected textbo
   const html=h.node('#workspace').innerHTML;
   assert.match(html,/第1章 宏观经济学科学[\s\S]+1\.1 宏观经济学家研究什么[\s\S]+第2章 宏观经济学的数据/);
   assert.match(html,/data-action="keyword"[^>]+data-word="研究对象"/);
-  assert.match(html,/宏观经济学的研究对象/);
+  assert.match(html,/data-outline-path="0"[^>]*>[\s\S]*宏观经济学的研究对象[\s\S]*data-outline-path="1"/);
+  assert.doesNotMatch(html,/补充知识点|data-chapter="第一章/);
   assert.match(html,/data-action="outline-textbook" data-outline-path="1\.0"[^>]+><span>2\.1 国内生产总值<\/span><small>教材原文 ↗<\/small>/);
   h.node('[data-textbook-image]').addEventListener=()=>{};
   await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'1.0'}})}});
@@ -379,6 +380,32 @@ test('macroeconomics notebook keeps chapter one and previews the selected textbo
   assert.match(preview,/data-start="35" data-end="39" data-page="35"/);
   assert.match(preview,/src="\/api\/v1\/materials\/53\/textbook-outline\/page\?page=35"/);
   assert.match(preview,/href="\/api\/v1\/materials\/53\/original\?inline=true#page=35"/);
+});
+test('textbook chapter merging keeps unrelated material and keyword results available',async()=>{
+  const h=harness();
+  const list=h.node('#knowledge-list');list.dataset={keyword:''};
+  h.run(`beginView('notebook');state.notebook={
+    points:[
+      {id:1,chapter:'第十二章 数据库恢复',name:'日志重做',evidence_count:2},
+      {id:2,chapter:'第十二章 分布式数据库',name:'分片'},
+      {id:3,chapter:'第十二章 数据库恢复',name:'人工笔记'},
+    ],keywords:[{name:'恢复',knowledge_point_ids:[1]}],
+    textbook_outline:{status:'success',material_id:41,title:'数据库教材',entries:[{title:'第１２章 数据库恢复'}]},
+  };`);
+  const outline=h.node('#notebook-outline-content');
+  const all=h.run('notebookSections(state.notebook,state.notebook.textbook_outline,null)');
+  assert.match(all.outline,/日志重做[\s\S]*point-sources[^>]*data-id="1"[\s\S]*point-edit[^>]*data-id="1"/);
+  assert.doesNotMatch(all.outline,/分片/);
+  assert.match(all.pointsHTML,/补充知识点[\s\S]*分片/);
+  const button={dataset:{action:'keyword',word:'恢复'},parentElement:{querySelectorAll:()=>[]}};
+  const click=()=>h.dispatch('click',{target:{closest:()=>button}});
+  await click();
+  assert.match(outline.innerHTML,/data-outline-path="0" open>[\s\S]*日志重做/);
+  assert.doesNotMatch(outline.innerHTML,/人工笔记/);
+  assert.equal(list.innerHTML,'');
+  await click();
+  assert.match(outline.innerHTML,/人工笔记/);
+  assert.match(list.innerHTML,/分片/);
 });
 test('textbook preview keeps its image and PDF jump in sync when turning pages',()=>{
   const h=harness();

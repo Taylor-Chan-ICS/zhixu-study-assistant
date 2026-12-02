@@ -192,3 +192,36 @@ dialog { background:#fff8eb; color:#38291f; border-color:#b99370; }
 .room-window-leaf { background-size:735.294% 256.410%; }
 .room-window-left { background-position:38.657% 12.295%; }
 .room-window-right { background-position:54.398% 12.295%; }
+
+
+/* Warm, legible controls against the study-room masthead. */
+.study-header .masthead-course { border-left:0; padding-left:0; }
+.study-header .masthead-course select,
+.study-header .masthead-style-picker {
+  border:1px solid #a97a59; border-radius:999px; background-color:#543322;
+}
+.study-header .masthead-course select,
+.study-header .masthead-style-picker select {
+  appearance:none; -webkit-appearance:none; color:#fff0dc;
+  font-size:14px; font-weight:500; line-height:1.4; cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23f6d7b4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 12px center;
+}
+.study-header .masthead-course select { padding:8px 36px 8px 14px; }
+.study-header .masthead-style-picker { display:flex; align-items:center; gap:3px; padding-left:14px; }
+.study-header .masthead-style-picker .style-label { display:block; font-size:14px; color:#f5e4ce; }
+.study-header .masthead-style-picker select { width:auto; max-width:140px; border:0; padding:8px 34px 8px 3px; background-color:transparent; }
+.study-header .masthead select option, .study-header .masthead select optgroup {
+  color:#3a2419; background:#fff8ed; font-size:14px; font-weight:400;
+}
+.study-header .masthead select:focus-visible { outline:2px solid #ffd0a3; outline-offset:3px; }
+@media(max-width:720px) {
+  .study-header .masthead-course select { max-width:100%; }
+  .study-header .masthead-style-picker { padding-left:10px; }
+  .study-header .masthead-style-picker .style-label, .study-header .masthead-style-picker select { font-size:13px; }
+}
+
+/* Keep focus feedback on the capsule itself, without a second rectangular frame. */
+.study-header .masthead-style-picker select:focus,
+.study-header .masthead-style-picker select:focus-visible { outline:none; }
+.study-header .masthead-style-picker:has(select:focus-visible) { border-color:#ffd0a3; }

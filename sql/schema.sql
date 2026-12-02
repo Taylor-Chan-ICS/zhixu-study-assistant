@@ -1,8 +1,8 @@
 --
--- PostgreSQL database schema for Alembic revision 022_textbook_notes.
+-- PostgreSQL database schema for Alembic revision 024_merge_growth_textbook.
 -- For the application, prefer `alembic upgrade head` on an empty database.
 -- If this SQL is used on an empty database, run
--- `alembic stamp 022_textbook_notes` afterward.
+-- `alembic stamp 024_merge_growth_textbook` afterward.
 --
 
 \restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
@@ -1440,6 +1440,7 @@ CREATE INDEX ix_chat_attachments_message_id ON public.chat_attachments (message_
 
 CREATE TABLE public.growth_intervals (
     id serial PRIMARY KEY,
+    course_id integer REFERENCES public.courses(id) ON DELETE CASCADE,
     user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     started_at timestamp with time zone NOT NULL,
     ended_at timestamp with time zone NOT NULL,
@@ -1467,6 +1468,18 @@ CREATE TABLE public.growth_plans (
     mode character varying(16) NOT NULL,
     items jsonb NOT NULL,
     PRIMARY KEY (user_id, day)
+);
+
+
+CREATE INDEX ix_growth_intervals_course ON public.growth_intervals (user_id, course_id);
+CREATE TABLE public.growth_course_plans (
+    course_id integer NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
+    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    day date NOT NULL,
+    generated_at timestamp with time zone NOT NULL,
+    mode character varying(16) NOT NULL,
+    items jsonb NOT NULL,
+    PRIMARY KEY (course_id, user_id, day)
 );
 
 

@@ -1,38 +1,40 @@
 'use strict';
 
 // A receipt proves when the server last saw this visible page. Each tab keeps its own.
-let presenceTimer, presenceReceipt, presenceUser, presenceEpoch=0, presenceBusy=false;
-async function growthPulse(receipt, keepalive=false){
+let presenceTimer, presenceReceipt, presenceUser, presenceCourse, presenceEpoch=0, presenceBusy=false;
+async function growthPulse(receipt, courseId, keepalive=false){
   const response=await fetch('/api/v1/growth/heartbeat',{
     method:'POST',credentials:'same-origin',keepalive,
     headers:{'X-Requested-With':'StudyAssistant','Content-Type':'application/json'},
-    body:JSON.stringify({receipt:receipt||null})
+    body:JSON.stringify({receipt:receipt||null,course_id:courseId})
   });
   if(response.ok)return response.json();
 }
 async function stopGrowthPresence(){
   clearTimeout(presenceTimer);
-  const receipt=presenceReceipt;
+  const receipt=presenceReceipt, courseId=presenceCourse;
   presenceEpoch++;
   presenceReceipt=null;
   presenceUser=null;
+  presenceCourse=null;
   presenceBusy=false;
-  if(receipt)try{await growthPulse(receipt,true);}catch{/* The next visit starts a fresh interval. */}
+  if(receipt)try{await growthPulse(receipt,courseId,true);}catch{/* The next visit starts a fresh interval. */}
 }
 function startGrowthPresence(){
-  if(!state.user||document.visibilityState!=='visible')return;
-  if(presenceUser===state.user.id)return;
+  if(!state.user||!state.course||document.visibilityState!=='visible')return;
+  if(presenceUser===state.user.id&&presenceCourse===state.course.id)return;
   clearTimeout(presenceTimer);
   const epoch=++presenceEpoch;
   presenceUser=state.user.id;
+  presenceCourse=state.course.id;
   presenceReceipt=null;
   presenceBusy=false;
   async function tick(){
     if(epoch!==presenceEpoch||presenceBusy)return;
-    if(!state.user||state.user.id!==presenceUser){void stopGrowthPresence();return;}
+    if(!state.user||state.user.id!==presenceUser||state.course?.id!==presenceCourse){void stopGrowthPresence();return;}
     presenceBusy=true;
     try{
-      const result=await growthPulse(presenceReceipt);
+      const result=await growthPulse(presenceReceipt,presenceCourse);
       if(epoch!==presenceEpoch)return;
       presenceReceipt=result?.receipt;
       const page=growthPage;
@@ -110,7 +112,7 @@ async function loadGrowthDistribution(page){
     const selected=page.distSelection??'full', values={full:d.full,zero:d.zero,unanswered:d.unanswered,custom:d.custom,ungraded:d.ungraded,other:d.other};
     const keys=['full','zero','unanswered','ungraded','other'];
     let offset=0;const arcs=parts.map(([label,n,color])=>{const length=d.total?n/d.total*100:0;const arc=`<circle cx="50" cy="50" r="42" pathLength="100" fill="none" stroke="${color}" stroke-width="10" stroke-dasharray="${length} ${100-length}" stroke-dashoffset="${-offset}"><title>${label} ${n} 题</title></circle>`;offset+=length;return arc;}).join('');
-    container.innerHTML=`<div class="growth-distribution-layout"><div class="growth-donut" role="img" aria-label="题目分布圆环图"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="#ede6df" stroke-width="10"/>${arcs}</svg><div><strong>${values[selected]}/${d.total}</strong><span>题目 / 总题数</span></div></div><div class="growth-legend">${parts.map(([label,n,c],i)=>`<button type="button" data-dist="${keys[i]}" aria-pressed="${selected===keys[i]}"><i style="background:${c}"></i><span>${label}</span><b>${d.total?(n/d.total*100).toFixed(1):'0.0'}%</b></button>`).join('')}<button type="button" data-dist="custom" aria-pressed="${selected==='custom'}"><i class="growth-custom-dot"></i><span>自选 ${low}–${high} 分</span><b>${d.total?(d.custom/d.total*100).toFixed(1):'0.0'}%</b></button><form id="growth-score-form"><label>最低分<input name="min" type="number" min="0" max="100" value="${low}" required></label><label>最高分<input name="max" type="number" min="0" max="100" value="${high}" required></label><button type="submit">查询</button></form></div></div><p class="growth-chart-note">所有课程题目，按每题最近一次作答统计。自选区间可与其他类别重叠，不计入圆环分段。</p>`;
+    container.innerHTML=`<div class="growth-distribution-layout"><div class="growth-donut" role="img" aria-label="题目分布圆环图"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="#ede6df" stroke-width="10"/>${arcs}</svg><div><strong>${values[selected]}/${d.total}</strong><span>题目 / 总题数</span></div></div><div class="growth-legend">${parts.map(([label,n,c],i)=>`<button type="button" data-dist="${keys[i]}" aria-pressed="${selected===keys[i]}"><i style="background:${c}"></i><span>${label}</span><b>${d.total?(n/d.total*100).toFixed(1):'0.0'}%</b></button>`).join('')}<button type="button" data-dist="custom" aria-pressed="${selected==='custom'}"><i class="growth-custom-dot"></i><span>自选 ${low}–${high} 分</span><b>${d.total?(d.custom/d.total*100).toFixed(1):'0.0'}%</b></button><form id="growth-score-form"><label>最低分<input name="min" type="number" min="0" max="100" value="${low}" required></label><label>最高分<input name="max" type="number" min="0" max="100" value="${high}" required></label><button type="submit">查询</button></form></div></div><p class="growth-chart-note">当前课程题目，按每题最近一次作答统计。自选区间可与其他类别重叠，不计入圆环分段。</p>`;
   }catch(e){if(growthCurrent(page))growthError('#growth-distribution',e.message,'distribution-retry');}
 }
 async function refreshGrowthStats(page,background=false){
@@ -257,7 +259,7 @@ async function renderGrowth(){
     page.today=page.selected=data.today;
     page.month=growthMonthStart(data.today);
     workspace.innerHTML=`<div class="growth-board">
-      ${heading('','成长中心','')}
+      ${heading('', '成长中心', state.course ? '当前课程：'+esc(state.course.name) : '')}
       <div class="growth-overview">
         <section class="growth-card growth-trend-card"><header><h2>在线时长</h2><span>每日趋势</span></header><div id="growth-trend" aria-live="polite"></div></section>
         <section class="growth-card growth-distribution-card"><header><h2>答题小记</h2></header><div id="growth-distribution" aria-live="polite"></div></section>

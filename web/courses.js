@@ -35,9 +35,11 @@ function renderRoomHome(){
 }
 async function switchCourse(id,view='chat',params={},mode='push'){
   if(state.busy){if($('#course-select'))$('#course-select').value=state.course?.id||'';toast('请等待当前回答完成');return;}
+  void globalThis.growthPresence?.stop();
   saveChatDraft();stopStudyPolling();state.courseEpoch=(state.courseEpoch||0)+1;state.historyReturnCourse=null;
   if($('#modal').open)$('#modal').close();
   state.course=state.courses.find(c=>c.id===Number(id))||null;
+  globalThis.growthPresence?.start();
   try{if(state.course)sessionStorage.setItem('study:course:'+state.user.id,String(state.course.id));}catch{}
   document.body?.classList.remove('menu-open');
   Object.assign(state,{pendingMessage:null,pendingAttachments:[],cid:null,anchorId:null,points:[],messages:[],messagePage:1,messageTotal:0,conversations:[],bank:null,question:null,preview:null,draftKey:null,draftText:null,assessment:null,recommendationData:null,page:1,materialTab:'all',materialPage:1,materialItems:[]});
@@ -432,10 +434,8 @@ async function renderNotebook(){
   const previous=$('#knowledge-list');
   const openChapters=new Set(previous?Array.from(previous.querySelectorAll('details[open]'),el=>el.dataset.chapter):[]);
   const filter=n.keywords.find(k=>k.name===previous?.dataset.keyword);
-  const visible=filter?n.points.filter(p=>filter.knowledge_point_ids.includes(p.id)):n.points;
   const keywords=!n.keywords.length?'':`<section class="panel study-card"><h3>关键词</h3><div class="keyword-list">${n.keywords.map(k=>`<button class="tag" data-action="keyword" aria-pressed="${filter?.name===k.name}" data-word="${esc(k.name)}">${esc(k.name)}</button>`).join('')}</div></section>`;
   let textbook=n.textbook_outline;
-  const previousTextbook=textbook?$('#notebook-textbook'):null;
   if(textbook?.status==='ready'){
     const attempt=state.textbookOutlineStart;
     if(attempt&&sameView(attempt.scope)&&attempt.id===textbook.material_id&&attempt.error){
@@ -453,21 +453,60 @@ async function renderNotebook(){
       }
     }
   }
-  const openOutline=previousTextbook?.dataset?.materialId===String(textbook?.material_id)
-    ? new Set(Array.from(previousTextbook.querySelectorAll('details[open]'),el=>el.dataset.outlinePath)) : new Set();
-  if(preset && textbook) textbook={...textbook,chapter_notes_enabled:false,chapters:[]};
-  const outline=textbook?notebookTextbookOutline(textbook,openOutline):'';
-  const notes=outline&&n.points.length?`<h2 class="knowledge-part">${preset?'预置知识点':'补充知识点'}</h2>`:'';
-  const pointsHTML=outline&&!n.points.length?'':notebookPoints(visible,openChapters);
-  $('#workspace').innerHTML=heading('03',title,intro,action)+outline+notes+keywords+`<div id="knowledge-list" data-keyword="${esc(filter?.name)}">${pointsHTML}</div>`;
+  const {outline,pointsHTML}=notebookSections(n,textbook,filter,openChapters,openNotebookOutline(textbook));
+  $('#workspace').innerHTML=heading('03',title,intro,action)+keywords+`<div id="notebook-outline-content">${outline}</div><div id="knowledge-list" data-keyword="${esc(filter?.name)}">${pointsHTML}</div>`;
   if(['pending','running'].includes(textbook?.status)||textbook?.chapters?.some(t=>['pending','running'].includes(t.status))||n.tasks.some(t=>['pending','running'].includes(t.status)))pollStudy(renderNotebook);
+}
+function openNotebookOutline(book){
+  const previous=book?$('#notebook-textbook'):null;
+  return previous?.dataset?.materialId===String(book?.material_id)
+    ? new Set(Array.from(previous.querySelectorAll('details[data-outline-path][open]'),el=>el.dataset.outlinePath)) : new Set();
+}
+function notebookChapterKey(title){
+  const normalized=(title||'').normalize('NFKC').trim().toLowerCase();
+  const match=normalized.match(/^(?:chapter\s*(\d+)\b|第\s*([\d零〇一二两三四五六七八九十百]+)\s*章)/);
+  const label=normalized.slice(match?.[0].length||0).replace(/[\s\p{P}的]+/gu,'');
+  if(!match)return label;
+  const digits='零〇一二两三四五六七八九';
+  let number=0,current='';
+  for(const char of match[1]||match[2]){
+    if(char==='十'||char==='百'){
+      number+=Number(current||1)*(char==='十'?10:100);
+      current='';
+    }else{
+      current+=digits.includes(char)?'001223456789'[digits.indexOf(char)]:char;
+    }
+  }
+  return `chapter${number+Number(current)}:${label}`;
+}
+function notebookSections(notebook,book,filter,openChapters=new Set(),openOutline=new Set()){
+  const preset=notebook.points.some(p=>p.catalog_number!=null);
+  if(preset && book) book={...book,chapter_notes_enabled:false,chapters:[]};
+  const chapterPaths=new Map();
+  for(const [index,entry] of (book?.entries||[]).entries()){
+    const key=notebookChapterKey(entry.title);
+    if(key)chapterPaths.set(key,chapterPaths.has(key)?null:String(index));
+  }
+  const matched=new Map(),remaining=[];
+  for(const point of notebook.points){
+    if(filter&&!filter.knowledge_point_ids.includes(point.id))continue;
+    const path=point.catalog_number==null?chapterPaths.get(notebookChapterKey(point.chapter)):null;
+    if(path==null){remaining.push(point);continue;}
+    if(!matched.has(path))matched.set(path,[]);
+    matched.get(path).push(point);
+  }
+  if(filter)for(const path of matched.keys())openOutline.add(path);
+  const outline=book?notebookTextbookOutline(book,openOutline,matched):'';
+  const notes=outline&&remaining.length?`<h2 class="knowledge-part">${preset?'预置知识点':'补充知识点'}</h2>`:'';
+  const pointsHTML=outline&&!remaining.length?'':notes+notebookPoints(remaining,openChapters,Boolean(filter));
+  return {outline,pointsHTML};
 }
 function outlineBookUrl(book){
   const id=book?.material_id;
   const expected=`/api/v1/materials/${id}/original?inline=true`;
   return Number.isSafeInteger(id)&&id>0&&book.original_url===expected?expected:'';
 }
-function notebookTextbookOutline(book,open=new Set()){
+function notebookTextbookOutline(book,open=new Set(),matched=new Map()){
   const id=book.material_id,original=outlineBookUrl(book);
   const pdf=original?`<a class="btn secondary" href="${original}" target="_blank" rel="noopener noreferrer">打开教材 ↗</a>`:'';
   const pending=['pending','running'].includes(book.status);
@@ -483,7 +522,7 @@ function notebookTextbookOutline(book,open=new Set()){
   const status=pending?'<p role="status" class="small muted">正在整理教材目录…</p>'
     :failed?`<p class="error">${esc(book.error||'教材目录整理失败')}</p>`
     :entries.length?'':'<p class="small muted">未读取到教材目录</p>';
-  const items=notebookOutlineEntries(entries,original,open,'',byPath,units);
+  const items=notebookOutlineEntries(entries,original,open,'',byPath,units,matched);
   return `<section id="notebook-textbook" aria-labelledby="notebook-textbook-title" data-material-id="${Number.isSafeInteger(id)?id:''}">
     <div class="panel study-card">
       <div class="row between wrap"><h2 id="notebook-textbook-title">教材目录</h2><div class="row wrap">${pdf}${retry}${organize}</div></div>
@@ -500,7 +539,7 @@ function notebookOutlineNotes(unit,original,path){
     return `<div class="knowledge-leaf"><strong>${esc(point.name)}</strong><p class="message-content">${esc(point.description)}</p>${links}</div>`;
   }).join('');
 }
-function notebookOutlineEntries(entries,original,open,prefix='',chapters=new Map(),units=new Map()){
+function notebookOutlineEntries(entries,original,open,prefix='',chapters=new Map(),units=new Map(),matched=new Map()){
   return entries.map((entry,index)=>{
     const path=prefix+index;
     const title=esc(entry.title);
@@ -518,13 +557,14 @@ function notebookOutlineEntries(entries,original,open,prefix='',chapters=new Map
       :chapter?.status==='running'?'<p class="small muted" role="status">本章正在整理</p>'
       :chapter?.status==='pending'?'<p class="small muted">等待整理</p>':'';
     const notes=activity+notebookOutlineNotes(units.get(path),original,path);
-    if(!entry.children?.length){
+    const coursePoints=(matched.get(path)||[]).map(notebookLeaf).join('');
+    if(!entry.children?.length&&!coursePoints){
       return prefix?`<li class="knowledge-leaf">${label}${notes}</li>`:`<div class="panel study-card knowledge-leaf">${label}${notes}</div>`;
     }
     const source=preview?`<li class="knowledge-leaf"><button ${preview}><span>${pageLabel||'本章'}</span>${right}</button></li>`:'';
     const branch=`<details class="knowledge-chapter" data-outline-path="${path}"${open.has(path)?' open':''}>
       <summary><span>${title}</span>${pageLabel?`<small>${pageLabel}</small>`:''}</summary>
-      <ul class="knowledge-branches">${source}${notes?`<li>${notes}</li>`:''}${notebookOutlineEntries(entry.children,original,open,path+'.',chapters,units)}</ul>
+      <ul class="knowledge-branches">${source}${notes?`<li>${notes}</li>`:''}${notebookOutlineEntries(entry.children||[],original,open,path+'.',chapters,units,matched)}${coursePoints}</ul>
     </details>`;
     return prefix?`<li>${branch}</li>`:branch;
   }).join('');
@@ -820,8 +860,10 @@ document.addEventListener('click',async e=>{
       const list=$('#knowledge-list'),word=b.dataset.word;
       const filter=list.dataset.keyword===word?null:state.notebook.keywords.find(k=>k.name===word);
       list.dataset.keyword=filter?.name||'';
-      const visible=filter?state.notebook.points.filter(p=>filter.knowledge_point_ids.includes(p.id)):state.notebook.points;
-      list.innerHTML=notebookPoints(visible,new Set(),Boolean(filter));
+      const book=state.notebook.textbook_outline;
+      const {outline,pointsHTML}=notebookSections(state.notebook,book,filter,new Set(),openNotebookOutline(book));
+      if(book)$('#notebook-outline-content').innerHTML=outline;
+      list.innerHTML=pointsHTML;
       for(const btn of b.parentElement.querySelectorAll('[data-word]'))btn.setAttribute('aria-pressed',String(btn.dataset.word===filter?.name));
     }
     if(a==='point-add'||a==='point-edit'){
