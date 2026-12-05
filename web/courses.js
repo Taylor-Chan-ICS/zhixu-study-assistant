@@ -515,7 +515,7 @@ function notebookTextbookOutline(book,open=new Set(),matched=new Map()){
   const byPath=new Map(chapters.map(chapter=>[chapter.path,chapter]));
   const units=new Map(chapters.flatMap(chapter=>chapter.units.map(unit=>[unit.path,unit])));
   const failedNotes=chapters.some(chapter=>chapter.status==='failed');
-  const canOrganize=book.chapter_notes_enabled&&chapters.some(chapter=>['ready','failed'].includes(chapter.status));
+  const canOrganize=state.course?.name!=='数据库系统概论'&&book.chapter_notes_enabled&&chapters.some(chapter=>['ready','failed'].includes(chapter.status));
   const organize=canOrganize&&Number.isSafeInteger(id)&&id>0?`<button class="btn" data-action="organize-textbook" data-id="${id}">${failedNotes?'重试未完成章节':'逐章整理'}</button>`:'';
   const status=pending?'<p role="status" class="small muted">正在整理教材目录…</p>'
     :failed?`<p class="error">${esc(book.error||'教材目录整理失败')}</p>`
@@ -845,6 +845,7 @@ document.addEventListener('click',async e=>{
     if(a==='point-sources'||a==='source-page')await pointSources(Number(b.dataset.id),Number(b.dataset.page)||1);
     if(a==='point-textbook')await openPointTextbook(Number(b.dataset.id));
     if(a==='organize-textbook'){
+      if(state.course?.name==='数据库系统概论')return;
       const scope=viewScope();
       b.disabled=true;
       try{
@@ -875,7 +876,10 @@ document.addEventListener('click',async e=>{
     }
     if(a==='open-assessment')await openAssessment(Number(b.dataset.id),Number(b.dataset.index)||0,Number(b.dataset.questionId)||null);
     if(a==='quiz-prev'||a==='quiz-next')await openAssessment(state.assessment.task.id,state.quizIndex+(a==='quiz-prev'?-1:1));
-    if(a==='study-page'){state.page=Number(b.dataset.page);if(state.view==='materials')await loadMaterials();else await loadAssessments();}
+    if(a==='study-page'){
+      if(state.view==='materials'){state.page=Number(b.dataset.page);await loadMaterials();}
+      else if(state.view==='assessments')await turnQuestionPage(Number(b.dataset.page));
+    }
     if(a==='material-tab'){state.materialTab=b.dataset.tab;state.materialPage=1;renderMaterials();}
     if(a==='material-list-page'){state.materialPage=Number(b.dataset.page);renderMaterials();}
   }catch(err){toast(err.message);}finally{b.disabled=false;}

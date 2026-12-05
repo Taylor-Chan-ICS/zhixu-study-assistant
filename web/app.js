@@ -508,8 +508,63 @@ async function openChatDiscussion({cid,anchorId,fromHistory},mode){
   }
 }
 
+// Keep the list snapshot on both history entries. Browser Back uses the list
+// entry; the in-page return button (including after a refresh) uses the detail.
+function questionNavigation(view,params,mode){
+  if(mode!=='push')return params;
+  const current=globalThis.history?.state?.studyPage;
+  if(current?.view!==state.view||current.userId!==state.user?.id||current.courseId!==state.course?.id)return params;
+  const detail=view==='assessment'||view==='practice';
+  if(detail&&['banks','questions','assessments'].includes(state.view)){
+    const filters=state.view==='banks'&&state.myQuestionFilterCourse===state.course.id?state.myQuestionFilters:
+      state.view==='questions'?state.questionFilters:'';
+    const position={page:state.page,top:$('.study-main')?.scrollTop||globalThis.scrollY||0,left:$('.bank-table-scroll')?.scrollLeft||0,filters:filters||''};
+    const list={...current.params,position};
+    if(position.top||position.left||position.page>1||position.filters||current.params.position){
+      savePageHistory(state.view,list,'replace');
+    }
+    return {...params,returnList:{view:state.view,params:list}};
+  }
+  const previous=current.params?.returnList;
+  if(previous&&view===previous.view&&params.id===previous.params.id)return previous.params;
+  if(previous&&detail&&view===state.view&&params.id===current.params.id)return {...params,returnList:previous};
+  return params;
+}
+function scrollWorkspace(top=0){
+  // In the installed mobile layout the main pane scrolls, not the window.
+  const main=$('.study-main');
+  const pane=main&&['auto','scroll'].includes(globalThis.getComputedStyle?.(main).overflowY);
+  if(pane)main.scrollTop=top;
+  globalThis.scrollTo?.({top:pane?0:top,left:0,behavior:'instant'});
+}
+async function turnQuestionPage(page){
+  const lists={
+    banks:[renderBanks,'.bank-table-scroll'],
+    questions:[loadQuestions,'#question-results'],
+    'uploaded-banks':[renderUploadedBanks,'.bank-grid'],
+    assessments:[loadAssessments,'#assessment-list']
+  };
+  const [load,selector]=lists[state.view];
+  const scope=viewScope(),before=state.page;
+  state.page=page;
+  const pending=load();
+  const name=state.view==='uploaded-banks'?'banks':state.view;
+  const request=state.viewRequests?.[name];
+  const latest=()=>sameView(scope)&&state.viewRequests?.[name]===request;
+  try{await pending;}
+  catch(error){
+    if(!latest())return;
+    state.page=before;
+    throw error;
+  }
+  if(!latest())return;
+  const target=$(selector)||$('#workspace');
+  target?.scrollIntoView?.({block:'start',behavior:'instant'});
+}
 async function navigate(view,params={},mode='push'){
   if(view==='practice-center')view=state.practiceTab||'assessments';
+  params=questionNavigation(view,params,mode);
+  if(view!=='chat'||state.view!=='chat')scrollWorkspace();
   stopStudyPolling();
   document.body?.classList.remove('menu-open');
   if($('#modal')?.open)$('#modal').close();
@@ -519,7 +574,12 @@ async function navigate(view,params={},mode='push'){
   }
   if(state.view==='chat')saveChatDraft();
   const scope=beginView(view);
-  state.page=1;
+  const position=params.position;
+  state.page=position?.page||1;
+  if(position&&view==='banks'){
+    state.myQuestionFilterCourse=state.course.id;
+    state.myQuestionFilters=position.filters;
+  }
   state.historyReturnCourse=null;
   if(view==='assessments'||view==='banks')state.practiceTab=view;
   savePageHistory(view,params,mode);
@@ -529,13 +589,18 @@ async function navigate(view,params={},mode='push'){
     if(!state.course)return renderNoCourse();
     if(view==='room')return renderRoomHome();
     $('#workspace').innerHTML='<div class="loading">正在整理记录…</div>';
-    if(['materials','notebook','assessments'].includes(view))return await renderStudyView(view);
-    if(view==='history')await renderHistory();
+    if(['materials','notebook','assessments'].includes(view))await renderStudyView(view);
+    else if(view==='history')await renderHistory();
     else if(view==='banks')await renderBanks();
     else if(view==='uploaded-banks')await renderUploadedBanks();
-    else if(view==='questions')await renderBank(params.id);
+    else if(view==='questions')await renderBank(params.id,position?.filters);
     else if(view==='practice')await renderPractice(params.id,params.bankId);
     else if(view==='assessment')await renderAssessment(params.id,params.index,params.questionId);
+    if(position&&sameView(scope)&&state.page===position.page){
+      const table=$('.bank-table-scroll');
+      if(table)table.scrollLeft=position.left;
+      scrollWorkspace(position.top);
+    }
   }catch(error){if(sameView(scope))renderNavigationError(error);}
 }
 function historyPointCount(count,selected){
@@ -1011,11 +1076,20 @@ async function renderBanks(){
 }
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
 function openBank(id){return navigate('questions',{id});}
-async function renderBank(id){
+async function renderBank(id,filters){
   const scope=viewRequest('bank'),bank=await api('/question-banks/'+id);
   if(!currentRequest(scope))return;
-  state.bank=bank;$('#workspace').innerHTML=heading('03',esc(state.bank.name),'',`<button class="btn secondary" data-export-context="bank" data-export-id="${bank.id}">导出本题库</button><button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>`)+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;await loadQuestions();}
-async function loadQuestions(){const scope=viewRequest('questions');const p=filterParams($('#question-filter'));p.set('bank_id',state.bank.id);p.set('page',state.page);const r=await api('/questions?'+p);if(!currentRequest(scope))return;$('#question-results').innerHTML=`<div class="results-head"><span>找到 ${r.total} 道题</span></div><div class="question-list">${r.items.map(q=>`<article class="panel question-card"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">#${q.id}</span></div><h3>${esc(q.stem)}</h3><div class="row wrap">${tags(q.knowledge_points)}<div class="spacer"></div><button class="btn secondary" data-action="practice" data-id="${q.id}">开始作答 ↗</button></div></article>`).join('')||'<div class="empty">未找到题目，请调整条件。</div>'}</div>${pagination(r.total,state.page,12)}`;}
+  state.bank=bank;$('#workspace').innerHTML=heading('03',esc(state.bank.name),'',`<button class="btn secondary" data-export-context="bank" data-export-id="${bank.id}">导出本题库</button><button class="btn secondary" data-action="navigate" data-view="banks">← 返回题库</button>`)+`<section class="panel filter-panel"><form id="question-filter"><div class="filter-grid"><label>题干关键词<input name="keyword" placeholder="找一道题…"></label><label>题型<select name="question_type"><option value="">全部题型</option>${Object.entries(types).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>知识点（可多选）<select name="knowledge_point_ids" multiple>${pointOptions()}</select></label></div><div class="filter-footer"><button class="btn" type="submit">筛选题目 ↗</button><span class="hint">知识点匹配任一项</span><div class="spacer"></div><button type="button" class="btn quiet danger-text" data-action="delete-bank">删除题库</button></div></form></section><div id="question-results"></div>`;
+  if(filters){
+    const values=new URLSearchParams(filters),fields=$('#question-filter').elements;
+    fields.keyword.value=values.get('keyword')||'';
+    fields.question_type.value=values.get('question_type')||'';
+    const selected=new Set(values.getAll('knowledge_point_ids'));
+    for(const option of fields.knowledge_point_ids.options)option.selected=selected.has(option.value);
+  }
+  await loadQuestions();
+}
+async function loadQuestions(){const scope=viewRequest('questions');const p=filterParams($('#question-filter'));state.questionFilters=p.toString();p.set('bank_id',state.bank.id);p.set('page',state.page);const r=await api('/questions?'+p);if(!currentRequest(scope))return;$('#question-results').innerHTML=`<div class="results-head"><span>找到 ${r.total} 道题</span></div><div class="question-list">${r.items.map(q=>`<article class="panel question-card"><div class="row between"><span class="pill">${types[q.question_type]}</span><span class="small muted">#${q.id}</span></div><h3>${esc(q.stem)}</h3><div class="row wrap">${tags(q.knowledge_points)}<div class="spacer"></div><button class="btn secondary" data-action="practice" data-id="${q.id}">开始作答 ↗</button></div></article>`).join('')||'<div class="empty">未找到题目，请调整条件。</div>'}</div>${pagination(r.total,state.page,12)}`;}
 function practice(id){
   return navigate('practice',{id,bankId:state.view==='questions'?state.bank?.id??null:null});
 }
@@ -1194,7 +1268,12 @@ document.addEventListener('click',async e=>{
     if(a==='delete-bank')modal('删除这个题库？','<p>删除后无法恢复。已有作答记录的题库不能删除。</p><br><button class="btn danger" data-action="confirm-delete-bank">确认删除</button>');
     if(a==='confirm-delete-bank'){await api('/question-banks/'+state.bank.id,{method:'DELETE'});if(sameView(scope))await navigate('banks');}
     if(a==='show-reference'){if(state.referenceOpen){$('#reference-answer').innerHTML='';state.referenceOpen=false;b.textContent='展开参考答案';}else{const r=await api(`/questions/${state.question.id}/reference`);if(!sameView(scope))return;$('#reference-answer').innerHTML=`<div class="answer-block"><strong>参考答案</strong>\n${esc(r.answer??'未提供')}\n\n<strong>解析</strong>\n${esc(r.explanation??'未提供')}\n\n<span class="small muted">来源：${esc(r.source)}</span></div>`;state.referenceOpen=true;b.textContent='收起参考答案';}}
-    if(a==='page'){state.page=Number(b.dataset.page);if(state.view==='history')await loadHistory({keepFilters:true});if(state.view==='banks')await renderBanks();if(state.view==='uploaded-banks')await renderUploadedBanks();if(state.view==='questions')await loadQuestions();if(state.view==='practice')await loadAttempts();}
+    if(a==='page'){
+      const page=Number(b.dataset.page);
+      if(['banks','uploaded-banks','questions'].includes(state.view))await turnQuestionPage(page);
+      else if(state.view==='history'){state.page=page;await loadHistory({keepFilters:true});}
+      else if(state.view==='practice'){state.page=page;await loadAttempts();}
+    }
     if(a==='message-page'){saveChatDraft();state.anchorId=null;state.messagePage=Number(b.dataset.page);updateChatHistory();if(await loadMessages(false)!==false&&state.view==='chat')renderChat();}
   }catch(err){toast(err.message);}finally{b.disabled=false;}
 });
