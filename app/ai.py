@@ -5,13 +5,14 @@ import heapq
 import re
 import time
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 import httpx
 from sqlalchemy import select
 from fastapi import HTTPException
 from . import config, materials, material_attachments, spreadsheets
+from .chat_stream import preview_sink, provider_response
 from .history import TZ, last_week, history_keyword_plan, history_query, match_tags
 from .schemas import SearchArgs, AIAnswer
 from .models import KnowledgePoint, Message, Course, Material, MaterialChunk, ChatAttachment
@@ -365,13 +366,29 @@ def completion(messages, tools_enabled):
     if tools_enabled:
         payload['tools'] = [TOOL]
         payload['include'] = ['reasoning.encrypted_content']
+    preview = preview_sink.get()
+    if preview:
+        payload['stream'] = True
+    request = dict(headers={'Authorization': 'Bearer ' + config.API_KEY}, json=payload)
+    url = config.BASE_URL + '/responses'
     with httpx.Client(timeout=config.AI_TIMEOUT) as client:
         for attempt in range(2):
             try:
-                response = client.post(config.BASE_URL + '/responses',
-                                       headers={'Authorization': 'Bearer ' + config.API_KEY}, json=payload)
-                if response.status_code != 200:
+                if preview:
+                    preview('')
+                    exchange = client.stream('POST', url, **request)
+                else:
+                    exchange = nullcontext(client.post(url, **request))
+                with exchange as response:
                     status = response.status_code
+                    if status == 200:
+                        body = provider_response(response, preview) if preview else response.json()
+                        result = response_message(body, tools_enabled)
+                        if preview and result.get('tool_calls'):
+                            preview('')
+                        return result
+                    if preview:
+                        response.read()
                     try:
                         code = response.json()['error']['code']
                     except (KeyError, TypeError, ValueError):
@@ -397,7 +414,6 @@ def completion(messages, tools_enabled):
                     }
                     reason = reasons.get(status, '模型服务暂时不可用，请稍后重试。')
                     raise AIError(f'OpenAI 请求失败（HTTP {status}）：{reason}')
-                return response_message(response.json(), tools_enabled)
             except (httpx.TimeoutException, httpx.TransportError):
                 if attempt:
                     raise AIError('OpenAI 连接失败或超时，请稍后重试。') from None
@@ -504,6 +520,7 @@ def _generate(db, user, conv, question, context):
         'chat_attachments 的 id 与课件片段编号相互独立，禁止把 chat_attachments 的 id 填入 material_reference_ids；该字段只引用 material_excerpts 中的课件片段，仅依据附件作答时 material_reference_ids 必须留空。'
         '问题明确要求依据课件而缺少相关片段时，应说明材料不足；一般知识问题可正常讲解，但不得冒充课件结论。'
         '使用清晰的中文和 Markdown，SQL/代码使用带语言名的代码块；普通讲解先给结论，再解释条件或步骤，逐步引导按当前偏好组织。'
+        r'数学公式使用 \(...\)，单独一行的公式使用 \[...\]。'
         '请控制篇幅，确保 JSON 和回答完整结束。' + ANSWER_CONTRACT + plot_contract)
     # Never truncate the current problem: its final lines may contain essential SQL/constraints.
     attachment_docs = chat_attachment_context(db, question)

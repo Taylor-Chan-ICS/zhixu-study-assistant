@@ -5,6 +5,8 @@
 !.env.example
 __pycache__/
 .pytest_cache/
+.playwright-cli/
+/output/playwright/
 .runtime/
 *.pyc
 .DS_Store

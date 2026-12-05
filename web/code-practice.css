@@ -30,8 +30,8 @@
   background: transparent; color: #f3f3f4; resize: none; text-transform: none;
 }
 .code-buffer .sql-ink { pointer-events: none; overflow: hidden; }
-.code-buffer textarea { position: relative; outline: 0; box-shadow: none; overflow: auto; }
-.code-buffer.is-sql textarea { color: transparent; caret-color: #ffffff; }
+.study-main .code-buffer textarea { position: relative; outline: 0; box-shadow: none; overflow: auto; background: transparent; color: #f3f3f4; }
+.study-main .code-buffer.is-sql textarea { color: transparent; caret-color: #ffffff; }
 .code-buffer textarea::placeholder { color: #b7b9c0; opacity: 1; }
 .code-buffer textarea::selection { background-color: #b6b9c455; }
 .code-buffer.is-sql { background: #1e1e1e; }
@@ -51,5 +51,5 @@
 @media (max-width: 850px) { .code-workspace { grid-template-columns: minmax(0, 1fr); } }
 @media (forced-colors: active) {
   .code-buffer .sql-ink { visibility: hidden; }
-  .code-buffer.is-sql textarea { color: CanvasText; caret-color: CanvasText; }
+  .study-main .code-buffer.is-sql textarea { color: CanvasText; caret-color: CanvasText; }
 }

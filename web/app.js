@@ -7,6 +7,10 @@ const answerStyles={basic:{label:'基础讲解',description:'解释概念和条�
 function answerStyleInfo(value=state.user?.answer_style){return answerStyles[value]||answerStyles.basic;}
 function answerStyleOptions(){return Object.entries(answerStyles).map(([value,style])=>`<option value="${value}" ${state.user?.answer_style===value?'selected':''}>${style.label}</option>`).join('');}
 const iconPaths={growth:'M4 19h16 M6 15l5-5 3 3 6-8 M15 5h5v5',calendar:'M3 6h18v15H3z M3 10h18 M7 3v5 M17 3v5',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 6v6l4 2',target:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0 M12 12h.01',chat:'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z',materials:'M4 4h6l2 3h8v13H4z',notebook:'M4 4h7a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4z M14 7a3 3 0 0 1 3-3h3v15h-2a4 4 0 0 0-4 2',history:'M3 11a9 9 0 1 1 2.7 7 M3 4v7h7 M12 7v5l3 2',assessments:'M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 12l2 2 5-5 M8 18h7',banks:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5',menu:'M4 6h16 M4 12h16 M4 18h16',plus:'M12 5v14 M5 12h14',arrow:'M5 12h14 M13 6l6 6-6 6',upload:'M12 16V4 M7 9l5-5 5 5 M4 16v4h16v-4',copy:'M9 9h12v12H9z M5 15H3V3h12v2',dialogue:'M14 13H9l-4 3v-3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2z M18.5 8H20a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v3l-4-3h-3a2 2 0 0 1-2-2v-1 M6.5 8.5h5',chevron:'M9 5l7 7-7 7',close:'M6 6l12 12 M6 18L18 6',check:'M5 12l4 4L19 6',search:'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',logout:'M9 4H4v16h5 M13 8l4 4-4 4 M8 12h13','practice-center':'M9 4H5v17h14V4h-4 M9 3h6v4H9z M8 12l2 2 5-5 M8 18h7',paperclip:'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',file:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6',image:'M3 5h18v14H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 16l-5-5L5 21',sheet:'M4 4h16v16H4z M4 10h16 M4 15h16 M10 4v16'};
+Object.assign(iconPaths, {
+  home: 'M3 11l9-8 9 8 M5 9v11h14V9 M10 20v-6h4v6',
+  account: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z M4 21v-3a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v3',
+});
 function attachmentIcon(name){
   const n=(name||'').toLowerCase();
   if(/\.(png|jpg|jpeg|gif|webp)$/.test(n))return icon('image');
@@ -18,21 +22,41 @@ function modelName(){return (state.aiStatus?.mode||state.health?.ai_mode)==='moc
 function modelBadgeClass(){return (state.aiStatus?.mode||state.health?.ai_mode)==='mock'?'mock':state.aiStatus?.status==='verified'?'verified':'unverified';}
 function updateModelBadge(){const badge=$('.topbar [data-action="ai-info"]');if(badge){badge.className='model-badge '+modelBadgeClass();badge.innerHTML='<span class="dot"></span>'+esc(modelName());}}
 function inlineMarkdown(value){
-  const source=String(value),parts=source.split(/(`[^`\n]+`|\[[^\]\n]+\]\([^\s)]+\))/g);
+  const source=String(value),parts=source.split(/(`[^`\n]+`|\[[^\]\n]+\]\([^\s)]+\)|\\\([^\n]+?\\\)|\$(?![$\s])(?:\\.|[^\\$\n])+?\$(?![$\d]))/g);
   return parts.map((part,i)=>{
     if(i%2&&part.startsWith('`'))return '<code>'+esc(part.slice(1,-1))+'</code>';
     if(i%2&&part.startsWith('[')){const m=part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);if(m&&/^https?:\/\//i.test(m[2]))return `<a href="${esc(m[2])}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a>`;}
+    if(i%2&&part.startsWith('\\('))return globalThis.studyMath?.render(part.slice(2,-2))||esc(part);
+    if(i%2&&part.startsWith('$')&&!/[\\$]$/.test(parts[i-1])&&!/\s\$$/.test(part))return globalThis.studyMath?.render(part.slice(1,-1))||esc(part);
     return esc(part).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/__([^_\n]+)__/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>').replace(/~~([^~\n]+)~~/g,'<del>$1</del>');
   }).join('');
+}
+function markdownFormula(lines,index){
+  const line=lines[index].trim();
+  const opening=line.startsWith('$$')?'$$':line.startsWith('\\[')?'\\[':'';
+  if(!opening||!globalThis.studyMath)return null;
+  const closing=opening==='$$'?'$$':'\\]';
+  let end=index,source;
+  if(line.length>4&&line.endsWith(closing))source=line.slice(2,-2);
+  else if(line===opening){
+    const offset=lines.slice(index+1,index+61).findIndex(value=>value.trim()===closing);
+    if(offset<0)return null;
+    end=index+offset+1;
+    source=lines.slice(index+1,end).join('\n');
+  }else return null;
+  const html=globalThis.studyMath.render(source,true);
+  return html?{html,end}:null;
 }
 // A deliberately small Markdown renderer: raw HTML and executable URLs stay text.
 function markdown(value){
   const lines=String(value??'').replace(/\r\n?/g,'\n').split('\n'),out=[];
-  const isBlock=s=>/^\s*(```|#{1,4}\s|[-*+]\s|\d+[.)]\s|>\s?)/.test(s);
+  const isBlock=s=>/^\s*(```|#{1,4}\s|[-*+]\s|\d+[.)]\s|>\s?|\$\$|\\\[)/.test(s);
   for(let i=0;i<lines.length;){const line=lines[i];
     if(!line.trim()){i++;continue;}
     const fence=line.match(/^\s*```([\w+-]*)\s*$/);
     if(fence){const code=[];i++;while(i<lines.length&&!/^\s*```\s*$/.test(lines[i]))code.push(lines[i++]);if(i<lines.length)i++;const text=code.join('\n');out.push(`<figure class="code-block"><figcaption><span>${esc(fence[1]||'代码')}</span><button type="button" data-action="copy-code" data-copy="${esc(encodeURIComponent(text))}">${icon('copy')}复制代码</button></figcaption><pre><code>${esc(text)}</code></pre></figure>`);continue;}
+    const formula=markdownFormula(lines,i);
+    if(formula){out.push(formula.html);i=formula.end+1;continue;}
     const heading=line.match(/^\s*(#{1,4})\s+(.+)$/);
     if(heading){const n=Math.min(4,heading[1].length+1);out.push(`<h${n}>${inlineMarkdown(heading[2])}</h${n}>`);i++;continue;}
     if(/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)){out.push('<hr>');i++;continue;}
@@ -124,13 +148,51 @@ async function api(path, {responseType, ...options}={}){
     path+=(path.includes('?')?'&':'?')+'course_id='+state.course.id;
   }
   const headers={'X-Requested-With':'StudyAssistant',...(options.body instanceof FormData?{}:{'Content-Type':'application/json'})};
-  const res=await fetch('/api/v1'+path,{credentials:'same-origin',...options,headers:{...headers,...options.headers}});
-  let data;if(res.status===204){data=null;}else if(res.ok&&responseType==='blob'){data=await res.blob();}else{try{data=await res.json();}catch{throw new Error('服务暂时不可用，请稍后重试。');}}
+  const res=await fetch('/api/v1'+path,{credentials:'same-origin',...options,headers:{...headers,...options.headers}})
+    .catch(()=>{throw new Error('无法连接服务，请检查网络后重试。');});
+  let data;
+  if(res.status===204)data=null;
+  else if(res.ok&&responseType==='blob')data=await res.blob();
+  else if(res.ok&&responseType==='chat-stream'&&res.headers.get('content-type')?.startsWith('application/x-ndjson'))data=await readChatStream(res);
+  else{try{data=await res.json();}catch{throw new Error('服务暂时不可用，请稍后重试。');}}
   if(!res.ok){if(res.status===401 && !/^\/auth\/(login|register)$/.test(path)){state.user=null;renderLogin();}throw new Error(data.error?.message || '请求失败');}
   if(epoch!==(state.courseEpoch||0) && !/^\/(health|me|auth)/.test(path))throw new Error('课程已切换。');
   return data;
 }
 const post=(path,data)=>api(path,{method:'POST',body:data===undefined?undefined:JSON.stringify(data)});
+function postChat(path,data){
+  if(!globalThis.mobileStudy?.enabled()||!globalThis.ReadableStream||!globalThis.TextDecoder)return post(path,data);
+  return api(path,{
+    method:'POST',
+    body:data===undefined?undefined:JSON.stringify(data),
+    headers:{Accept:'application/x-ndjson'},
+    responseType:'chat-stream',
+  });
+}
+async function readChatStream(response){
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let buffer='';
+  const interrupted='回答连接已中断，可在历史会话中查看已保存的问题。';
+  try{
+    while(true){
+      const {value,done}=await reader.read().catch(()=>{throw new Error(interrupted);});
+      if(done)throw new Error(interrupted);
+      buffer+=decoder.decode(value,{stream:true});
+      const lines=buffer.split('\n');
+      buffer=lines.pop();
+      for(const line of lines){
+        if(!line.trim())continue;
+        const event=JSON.parse(line);
+        if(event.type==='preview')showChatPreview(event.text);
+        if(event.type==='result')return event.data;
+        if(event.type==='error')throw new Error(event.message);
+      }
+    }
+  }finally{
+    reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
+}
 const tags = pts => (pts||[]).map(p=>`<span class="tag">${esc(p.name)}</span>`).join('');
 function pointOptions(selected=[],counts=false){return state.points.map(p=>`<option value="${p.id}" ${selected.includes(p.id)?'selected':''}>${esc(p.name)}${counts?'（'+(p.history_count||0)+' 条）':''}</option>`).join('');}
 function chatDraftKey(){return `study:draft:${state.user?.id}:course:${state.course?.id}:chat:${state.cid||'new'}`;}
@@ -200,7 +262,15 @@ async function checkAiConnection(){
   catch(err){if(!aiInfoCurrent(panel))return;panel.error=err.message;state.aiStatus={...panel.data,status:'failed'};updateModelBadge();}
   finally{panel.checking=false;syncPreferenceControls();renderAiInfo(panel);}
 }
-function syncPreferenceControls(){const style=$('#style-select');if(style){style.value=state.user?.answer_style||'basic';style.disabled=state.busy||!!state.preferencePending||!!state.aiInfo?.checking;style.title=answerStyleInfo().description;}}
+function syncPreferenceControls(){
+  for(const selector of ['#style-select','#mobile-style-select']){
+    const style=$(selector);
+    if(!style)continue;
+    style.value=state.user?.answer_style||'basic';
+    style.disabled=state.busy||!!state.preferencePending||!!state.aiInfo?.checking;
+    style.title=answerStyleInfo().description;
+  }
+}
 async function savePreference(field,value,control){
   const user=state.user,panel=state.aiInfo,previous=field==='answer_style'?user?.answer_style||'basic':user?.ai_model||panel?.data?.model||'';
   if(!user)return;
@@ -236,6 +306,7 @@ function renderLogin(mode='login',loginName=''){
       <div class="lamp-scene"><div class="lamp-glow" aria-hidden="true"></div><div class="lamp-art" aria-hidden="true"><div class="lamp-shade"></div><div class="lamp-neck"></div><div class="lamp-arm"></div><div class="lamp-base"></div></div><div class="lamp-caption"><span>LIGHT FOR THOUGHT</span><strong>让每一个问题，都遇见光亮。</strong></div><study-demo class="lamp-demo" role="region" aria-label="学习助手跨课程功能演示"></study-demo><div class="desk-line" aria-hidden="true"></div></div>
     </div>
     <section class="entry-access">
+      <p class="mobile-offline" role="status">网络已断开，请连接后重试。</p>
       <form class="login-form ${register?'registration-form':''}" id="${register?'register-form':'login-form'}">
         <h2>${register?'创建账号':'登录账号'}</h2>
         <label for="auth-login-name">账号</label><input id="auth-login-name" name="login_name" value="${esc(loginName)}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="${register?32:64}" ${register?'minlength="3" pattern="[A-Za-z][A-Za-z0-9_]{2,31}" aria-describedby="auth-name-hint"':''} placeholder="${register?'例如：study_2026':'输入你的账号'}" required>${register?'<p class="auth-field-hint" id="auth-name-hint">3–32 位字母、数字或下划线，以字母开头；字母不区分大小写。</p>':''}<label for="auth-password">密码</label><div class="auth-password-field"><input id="auth-password" name="password" type="password" autocomplete="${register?'new-password':'current-password'}" maxlength="200" ${register?'minlength="8" aria-describedby="auth-password-hint"':''} placeholder="${register?'设置登录密码':'输入密码'}" required><button type="button" data-action="toggle-auth-password" data-target="auth-password" aria-label="显示密码" aria-pressed="false">显示</button></div>${register?'<p class="auth-field-hint" id="auth-password-hint">8–200 个字符，至少包含一个英文字母和一个数字。</p><label for="auth-confirm-password">确认密码</label><div class="auth-password-field"><input id="auth-confirm-password" name="confirm_password" type="password" autocomplete="new-password" maxlength="200" placeholder="再次输入密码" required><button type="button" data-action="toggle-auth-password" data-target="auth-confirm-password" aria-label="显示确认密码" aria-pressed="false">显示</button></div>':''}<div id="login-error" data-auth-error role="alert" aria-live="polite"></div><button class="btn login-submit" type="submit">${register?'注册':'登录'} ${icon('arrow')}</button>
@@ -246,6 +317,7 @@ function renderLogin(mode='login',loginName=''){
       </form>
     </section>
   </main>`;
+  globalThis.studyPwa?.mountUpdate($('.entry-access'));
 }
 async function enterStudySpace(){
   if(!globalThis.matchMedia || !document.createElement || globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches){await initialize(true);return;}
@@ -308,16 +380,20 @@ function shell(){
           <button data-action="ai-info" class="model-badge ${modelBadgeClass()}" title="AI 设置"><span class="dot"></span>${esc(modelName())}</button>
         </div>
         <div class="masthead-account"><span>${esc(state.user.login_name)}</span><button data-action="logout" class="icon-button" title="退出登录" aria-label="退出登录">${icon('logout')}</button></div>
+        <button type="button" class="mobile-account-toggle" data-action="mobile-settings" aria-label="账号与设置">${icon('account')}</button>
       </div>
+      <p class="mobile-offline" role="status">网络已断开，连接后可继续学习。</p>
     </header>
     <main class="study-main"><div class="workspace" id="workspace"></div></main>
+    ${globalThis.mobileStudy?.navigation(state.view)||''}
   </div>`;
+  globalThis.studyPwa?.mountUpdate($('.study-header'));
 }
 function heading(number,title,subtitle,extra=''){return `<div class="page-heading"><div><h1>${title}</h1>${subtitle?`<p>${subtitle}</p>`:''}</div>${extra}</div>`;}
 function practiceTabs(active){
   return `<div class="sub-tabs" role="tablist" aria-label="题库练习分类"><button role="tab" data-action="practice-tab" data-tab="assessments" class="${active==='assessments'?'active':''}" aria-selected="${active==='assessments'}">${icon('assessments')}<span>考察练习</span></button><button role="tab" data-action="practice-tab" data-tab="banks" class="${active==='banks'?'active':''}" aria-selected="${active==='banks'}">${icon('banks')}<span>我的题库</span></button></div>`;
 }
-function directory(openBranches=new Set()){
+function directory(openBranches=new Set(),open=false){
   function branch(path,label,items,count){
     const key=JSON.stringify(path);
     return `<details data-branch="${esc(key)}"${openBranches.has(key)?' open':''}><summary><span>${esc(label)}</span><small>${count} 项</small></summary><ul>${items}</ul></details>`;
@@ -334,7 +410,7 @@ function directory(openBranches=new Set()){
     }
     tree+=branch([chapter],chapter,items,count);
   }
-  return `<aside class="right-panel"><section class="panel directory" id="chat-directory" data-course="${state.course.id}"><div class="directory-heading">${icon('notebook')}<h3>课程知识点</h3><span>${state.points.length}</span></div>${tree?`<div class="directory-tree">${tree}</div>`:'<div class="directory-empty">暂无课程知识点。</div>'}</section></aside>`;
+  return `<aside class="right-panel" id="chat-directory-panel"${open?' data-open':''}><section class="panel directory" id="chat-directory" data-course="${state.course.id}"><div class="directory-heading">${icon('notebook')}<h3>课程知识点</h3><span>${state.points.length}</span></div>${tree?`<div class="directory-tree">${tree}</div>`:'<div class="directory-empty">暂无课程知识点。</div>'}</section></aside>`;
 }
 function welcome(){return courseWelcome();}
 function historyBackButton(){
@@ -390,14 +466,34 @@ function chatHistory(open){
       <button type="button" class="chat-history-close" id="chat-history-close" data-action="toggle-chat-history" aria-label="收起历史会话">${icon('close')}</button>
     </div>
     <button type="button" class="chat-new" data-action="new-chat" ${state.busy?'disabled':''}>${icon('plus')}新讨论</button>
+    <button type="button" class="mobile-history-search" data-action="navigate" data-view="history">${icon('search')}搜索学习记忆</button>
     <div class="chat-history-scroll" id="chat-history-scroll">${conversations?`<ul>${conversations}</ul>`:'<p class="small muted">暂无历史会话</p>'}</div>
   </aside>`;
 }
 function setChatHistoryOpen(open){
   const toggle=$('#chat-history-toggle');
+  if(open&&$('#chat-directory-panel')?.hasAttribute('data-open'))setChatDirectoryOpen(false);
   $('#chat-history').toggleAttribute('data-open',open);
   toggle.setAttribute('aria-expanded',String(open));
   (open?$('#chat-history-close'):toggle).focus({preventScroll:true});
+}
+function setChatDirectoryOpen(open){
+  if(open&&$('#chat-history')?.hasAttribute('data-open'))setChatHistoryOpen(false);
+  $('#chat-directory-panel').toggleAttribute('data-open',open);
+  const toggle=$('#chat-directory-toggle');
+  toggle.setAttribute('aria-expanded',String(open));
+  toggle.focus({preventScroll:true});
+}
+function nearChatEnd(messages){
+  return messages.scrollHeight-messages.clientHeight-messages.scrollTop<64;
+}
+function showChatPreview(text){
+  const preview=$('#chat-preview'),messages=$('#chat-messages');
+  if(!preview||!messages)return;
+  const stickToEnd=nearChatEnd(messages);
+  preview.querySelector('.stream-preview').textContent=text;
+  preview.hidden=!text;
+  if(stickToEnd)messages.scrollTop=messages.scrollHeight;
 }
 function renderChat({loading=false,error=''}={}){
   syncPreferenceControls();
@@ -405,6 +501,10 @@ function renderChat({loading=false,error=''}={}){
   const sameDirectory=previous?.dataset?.course===String(state.course.id);
   const openBranches=new Set(sameDirectory?Array.from(previous.querySelectorAll('details[open]'),el=>el.dataset.branch):[]);
   const directoryScroll=sameDirectory?previous.scrollTop:0;
+  const directoryOpen=sameDirectory&&$('#chat-directory-panel')?.hasAttribute('data-open');
+  const mobile=globalThis.mobileStudy?.enabled();
+  const priorMessages=mobile&&$('#chat-messages');
+  const priorScroll=priorMessages&&!nearChatEnd(priorMessages)?priorMessages.scrollTop:null;
   const previousHistory=$('#chat-history');
   const sameHistory=previousHistory?.dataset?.course===String(state.course.id);
   const historyOpen=sameHistory&&previousHistory.hasAttribute('data-open');
@@ -414,9 +514,10 @@ function renderChat({loading=false,error=''}={}){
   const currentTitle=state.conversations.find(c=>c.id===state.cid)?.title||'当前讨论';
   const unavailable=state.busy||loading||Boolean(error);
   const pending=state.pendingMessage?messageHTML(state.pendingMessage):'';
+  const preview=state.busy&&mobile?'<article class="message assistant" id="chat-preview" hidden aria-hidden="true"><div class="avatar">'+icon('dialogue')+'</div><div class="message-body"><div class="message-name"><strong>知无不言</strong></div><div class="message-content stream-preview"></div></div></article>':'';
   const thinking=state.busy?`<div class="thinking" role="status" aria-live="polite"><span class="thinking-symbol">${icon('dialogue')}</span><div><strong>正在回答…</strong></div><span class="thinking-dots"><i></i><i></i><i></i></span></div>`:'';
   const notice=loading?`<p class="loading" role="status">${state.anchorId?'正在定位原消息…':'正在读取讨论…'}</p>`:error?`<p class="error" role="alert">${esc(error)}</p>`:'';
-  const messages=notice||`${state.messages.length?state.messages.map(messageHTML).join(''):state.busy?'':welcome()}${pending}${thinking}${state.messageTotal>50?pagination(state.messageTotal,state.messagePage,50,'message-page'):''}`;
+  const messages=notice||`${state.messages.length?state.messages.map(messageHTML).join(''):state.busy?'':welcome()}${pending}${preview}${thinking}${state.messageTotal>50?pagination(state.messageTotal,state.messagePage,50,'message-page'):''}`;
   $('#workspace').innerHTML=heading('01','学习问答','',historyBackButton())+`
     <div class="chat-layout">
       ${chatHistory(historyOpen)}
@@ -424,6 +525,7 @@ function renderChat({loading=false,error=''}={}){
         <div class="chat-toolbar${state.cid?'':' chat-toolbar-empty'}">
           <button type="button" class="chat-history-toggle" id="chat-history-toggle" data-action="toggle-chat-history" aria-expanded="${historyOpen}" aria-controls="chat-history">${icon('menu')}历史会话</button>
           ${state.cid?`<span class="chat-current-title" title="${esc(currentTitle)}">${esc(currentTitle)}</span><button type="button" class="btn quiet muted" data-action="delete-chat" aria-label="删除当前讨论" ${unavailable?'disabled':''}>删除</button>`:''}
+          <button type="button" class="mobile-directory-toggle" id="chat-directory-toggle" data-action="toggle-chat-directory" aria-expanded="${Boolean(directoryOpen)}" aria-controls="chat-directory-panel">${icon('notebook')}知识点</button>
         </div>
         <div class="chat-messages" id="chat-messages" aria-busy="${state.busy||loading}">${messages}</div>
         <form id="chat-form" class="composer">
@@ -437,7 +539,7 @@ function renderChat({loading=false,error=''}={}){
           </div>
         </form>
       </section>
-      ${directory(openBranches)}
+      ${directory(openBranches,directoryOpen)}
     </div>`;
   $('#chat-directory').scrollTop=directoryScroll;
   $('#chat-history-scroll').scrollTop=historyScroll;
@@ -448,6 +550,7 @@ function renderChat({loading=false,error=''}={}){
     button?.focus({preventScroll:true});
   }
   if(state.anchorId&&!notice){const target=$('#message-'+state.anchorId);if(target){target.classList.add('message-target');target.scrollIntoView({block:'center'});}}
+  else if(mobile&&!notice&&(state.messages.length||state.pendingMessage)){const messages=$('#chat-messages');messages.scrollTop=priorScroll??messages.scrollHeight;}
 }
 
 async function loadMessages(last=true){
@@ -1036,6 +1139,7 @@ async function send(text){
   if(state.busy)return;
   if(state.preferencePending){toast('请等待设置保存完成');return;}
   const originalKey=chatDraftKey(),scope=viewScope();
+  let accepted=false;
   state.busy=true;state.pendingMessage={id:'sending',role:'user',content:text,status:'sending',knowledge_points:[]};writeDraft(text);renderChat();
   $('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
   try{
@@ -1043,12 +1147,14 @@ async function send(text){
     if(state.draftText!==text){state.draftText=text;state.draftKey=crypto.randomUUID();}
     const messageBody={content:text,request_id:state.draftKey};
     if(state.pendingAttachments.length)messageBody.attachment_ids=state.pendingAttachments.map(a=>a.id);
-    const result=await post(`/conversations/${state.cid}/messages`,messageBody);
+    const result=await postChat(`/conversations/${state.cid}/messages`,messageBody);
+    accepted=true;
     state.draftKey=null;state.draftText=null;state.pendingAttachments=[];writeDraft('');state.anchorId=null;state.messagePage=1;updateChatHistory();
-    await loadMessages();state.busy=false;state.pendingMessage=null;if(!sameView(scope))return;renderChat();$('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
+    await loadMessages();state.busy=false;state.pendingMessage=null;if(!sameView(scope))return;renderChat();
+    if(!globalThis.mobileStudy?.enabled())$('#chat-messages').scrollTop=$('#chat-messages').scrollHeight;
     if(result.question.status==='failed')toast('问题已保存。回答未完成，可在消息下方重试。');
-    else $('#chat-input').focus();
-  }catch(e){state.busy=false;state.pendingMessage=null;writeDraft(text);if(sameView(scope)){renderChat();$('#chat-input').value=text;toast(e.message);}}
+    else if(!globalThis.mobileStudy?.enabled())$('#chat-input').focus();
+  }catch(e){state.busy=false;state.pendingMessage=null;if(!accepted)writeDraft(text);if(sameView(scope)){renderChat();toast(e.message);}}
   finally{await resumePageNavigation();}
 }
 
@@ -1090,7 +1196,7 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b||b.disabled)return;const a=b.dataset.action,scope=viewScope();
-  if(state.busy && !['close-modal','copy-message','copy-code','ai-info','ai-check','view-diagram','download-diagram-png','retry-diagram','toggle-chat-history'].includes(a)){toast('请等待当前回答完成');return;}
+  if(state.busy && !['close-modal','copy-message','copy-code','ai-info','ai-check','view-diagram','download-diagram-png','retry-diagram','toggle-chat-history','toggle-chat-directory','mobile-settings'].includes(a)){toast('请等待当前回答完成');return;}
   try{
     if(a==='auth-mode')switchAuthMode(b.dataset.mode);
     if(a==='toggle-auth-password')toggleAuthPassword(b);
@@ -1105,12 +1211,14 @@ document.addEventListener('click',async e=>{
       figure.querySelector('.chen-diagram-error').hidden=true;image.hidden=false;image.src=url+'?reload='+Date.now();
     }
     if(a==='ai-info')await openAiInfo();
+    if(a==='mobile-settings')globalThis.mobileStudy?.settings();
     if(a==='ai-check')await checkAiConnection();
     if(a==='ai-models')await loadAiModels();
     if(a==='navigate'){if(state.busy){toast('请等待当前回答完成');return;}if(b.classList?.contains('room-hotspot')){await enterRoomObject(b);return;}await navigate(b.dataset.view);}
     if(a==='close-modal'){viewRequest('source-modal');viewRequest('ai-modal');$('#modal').close();}
-    if(a==='logout'){stopStudyPolling();await globalThis.growthPresence?.stop();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;renderLogin();}
+    if(a==='logout'){stopStudyPolling();await globalThis.growthPresence?.stop();await post('/auth/logout');clearUserDrafts();state.historySearches.clear();state.historyReturnCourse=null;state.user=null;state.aiStatus=null;state.aiInfo=null;state.preferencePending=null;state.cid=null;state.anchorId=null;state.messages=[];state.course=null;state.courses=[];state.courseEpoch=(state.courseEpoch||0)+1;if($('#modal')?.open)$('#modal').close();renderLogin();}
     if(a==='toggle-chat-history')setChatHistoryOpen(!$('#chat-history').hasAttribute('data-open'));
+    if(a==='toggle-chat-directory')setChatDirectoryOpen(!$('#chat-directory-panel').hasAttribute('data-open'));
     if(a==='new-chat')await navigate('chat',{
       cid:null,anchorId:null,fromHistory:state.historyReturnCourse===state.course?.id
     },'replace');
@@ -1120,7 +1228,20 @@ document.addEventListener('click',async e=>{
     if(a==='prompt'){$('#chat-input').value=b.dataset.text;saveChatDraft();$('#chat-input').focus();}
     if(a==='delete-chat')modal('删除这次讨论？','<p>将删除讨论和其中的消息。</p><br><button class="btn danger" data-action="confirm-delete-chat">确认删除</button>');
     if(a==='confirm-delete-chat'){await api('/conversations/'+state.cid,{method:'DELETE'});if(!sameView(scope))return;state.cid=null;state.anchorId=null;state.messages=[];state.messageTotal=0;updateChatHistory();await refreshConversations();if(sameView(scope)){$('#modal').close();renderChat();}}
-    if(a==='retry'){state.busy=true;b.disabled=true;saveChatDraft();try{const m=await api('/messages/'+b.dataset.id);if(m.status==='pending'&&m.retry_after_seconds>0){toast('回答仍在生成。');}else{await post(`/messages/${b.dataset.id}/retry`);}await loadMessages(false);}finally{state.busy=false;if(state.user&&state.view==='chat')renderChat();await resumePageNavigation();}}
+    if(a==='retry'){
+      state.busy=true;b.disabled=true;saveChatDraft();
+      if(globalThis.mobileStudy?.enabled())renderChat();
+      try{
+        const m=await api('/messages/'+b.dataset.id);
+        if(m.status==='pending'&&m.retry_after_seconds>0)toast('回答仍在生成。');
+        else await postChat(`/messages/${b.dataset.id}/retry`);
+        await loadMessages(false);
+      }finally{
+        state.busy=false;
+        if(state.user&&state.view==='chat')renderChat();
+        await resumePageNavigation();
+      }
+    }
     if(a==='reference'){const request=viewRequest('source-modal');const m=await api('/messages/'+b.dataset.id);if(!currentRequest(request))return;modal('历史消息 #'+m.id,`<p class="small muted">${fmt(m.created_at)} · ${m.role==='user'?'我的提问':'助手回答'}</p><div class="message-content ${m.role==='assistant'?'markdown':''}">${m.role==='assistant'?markdown(m.content)+diagramHTML(m):esc(m.content)}</div><div class="message-footer">${tags(m.knowledge_points)}</div><br><button class="btn" data-action="open-conversation" data-id="${m.conversation_id}" data-message-id="${m.id}">打开原讨论 ↗</button>`);}
     if(a==='open-conversation'){
       const anchorId=Number(b.dataset.messageId)||null;
@@ -1231,7 +1352,7 @@ document.addEventListener('change',async e=>{try{if(e.target.id==='chat-file-inp
   const scope=viewScope(),input=e.target,files=Array.from(input.files||[]);input.value='';if(!files.length)return;
   for(const file of files){await uploadAttachment(file);if(!sameView(scope))return;}
   if(state.view==='chat')renderChat();return;
-}if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(e.target.id==='style-select')await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);}catch(err){toast(err.message);}});
+}if(e.target.name==='file'&&e.target.closest('#upload-form')){state.preview=null;$('#upload-preview').innerHTML='';}if(['style-select','mobile-style-select'].includes(e.target.id))await savePreference('answer_style',e.target.value,e.target);if(e.target.id==='ai-model-select')await savePreference('ai_model',e.target.value,e.target);}catch(err){toast(err.message);}});
 document.addEventListener('error',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=true;error.hidden=false;}},true);
 document.addEventListener('load',e=>{const image=e.target;if(!image.matches?.('.chen-diagram-image'))return;const error=image.closest('.chen-diagram')?.querySelector('.chen-diagram-error');if(error){image.hidden=false;error.hidden=true;}},true);
 document.addEventListener('input',e=>{
@@ -1242,6 +1363,9 @@ document.addEventListener('input',e=>{
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&!$('#modal')?.open&&$('#chat-history')?.hasAttribute?.('data-open')){
     e.preventDefault();setChatHistoryOpen(false);
+  }
+  if(e.key==='Escape'&&!$('#modal')?.open&&$('#chat-directory-panel')?.hasAttribute?.('data-open')){
+    e.preventDefault();setChatDirectoryOpen(false);
   }
   if(e.target.id==='chat-input'&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){
     e.preventDefault();$('#chat-form').requestSubmit();

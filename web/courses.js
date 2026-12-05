@@ -24,22 +24,23 @@ async function enterRoomObject(button){
   if(world.isConnected&&state.view==='room')await navigate(view);
 }
 function renderRoomHome(){
+  const imageLoading=globalThis.mobileStudy?.enabled()?' loading="lazy"':'';
   $('#workspace').innerHTML=`<section class="room-home" aria-labelledby="room-home-title">
     <header class="room-home-heading"><div><span>欢迎来到你的学习空间</span><h1 id="room-home-title">${esc(state.course?.name||'我的书房')}</h1><p>点选书房中的物件，继续你的学习。</p></div></header>
     <div class="room-world" role="group" aria-label="书房互动场景">
       <div class="room-art">
-      <img src="/static/study-room-illustration.png" alt="暖色木质书房：书架、书桌、画架与镜子" width="1672" height="941">
+      <img src="/static/study-room-illustration.png" alt="暖色木质书房：书架、书桌、画架与镜子" width="1672" height="941"${imageLoading}>
       <div class="room-open-background" aria-hidden="true"></div>
       <button type="button" class="room-hotspot hotspot-books" data-action="navigate" data-view="materials" aria-label="打开书架：课程资料"><span>课程资料</span></button>
       <button type="button" class="room-hotspot hotspot-desk" data-action="navigate" data-view="chat" aria-label="打开窗户：学习问答"><i class="room-window-leaf room-window-left" aria-hidden="true"></i><i class="room-window-leaf room-window-right" aria-hidden="true"></i><span>学习问答</span></button>
-      <button type="button" class="room-hotspot hotspot-notebook" data-action="navigate" data-view="notebook" aria-label="翻开书房里的笔记：知识整理"><img src="/static/room-notebook.png" alt=""><span>知识整理</span></button>
+      <button type="button" class="room-hotspot hotspot-notebook" data-action="navigate" data-view="notebook" aria-label="翻开书房里的笔记：知识整理"><img src="/static/room-notebook.png" alt=""${imageLoading}><span>知识整理</span></button>
       <button type="button" class="room-hotspot hotspot-growth" data-action="navigate" data-view="growth" aria-label="查看画架上的成长记录：成长中心"><svg class="room-growth-ink" viewBox="0 0 100 100" aria-hidden="true"><path d="M15 18H72 M15 26H53 M15 79H83 M19 73V42"/><path d="M22 70 Q34 64 43 59 T60 48 T78 35"/><circle cx="22" cy="70" r="2"/><circle cx="43" cy="59" r="2"/><circle cx="60" cy="48" r="2"/><circle cx="78" cy="35" r="2"/></svg><span>成长中心</span></button>
       <button type="button" class="room-hotspot hotspot-easel" data-action="navigate" data-view="practice-center" aria-label="查看书桌上的白纸：题库练习"><span>题库练习</span></button>
       <button type="button" class="room-hotspot hotspot-mirror" data-action="navigate" data-view="history" aria-label="走近镜子：学习记忆"><i class="mirror-vortex" aria-hidden="true"></i><span>学习记忆</span></button>
       </div>
     </div>
     <div class="room-accessible-links" aria-label="书房快捷入口"><button data-action="navigate" data-view="chat">学习问答</button><button data-action="navigate" data-view="materials">课程资料</button><button data-action="navigate" data-view="notebook">知识整理</button><button data-action="navigate" data-view="growth">成长中心</button><button data-action="navigate" data-view="practice-center">题库练习</button><button data-action="navigate" data-view="history">学习记忆</button></div>
-  </section>`;
+  </section>${globalThis.mobileStudy?.room()||''}`;
 }
 async function switchCourse(id,view='chat',params={},mode='push'){
   if(state.busy){if($('#course-select'))$('#course-select').value=state.course?.id||'';toast('请等待当前回答完成');return;}

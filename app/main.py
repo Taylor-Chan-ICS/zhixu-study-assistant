@@ -15,12 +15,13 @@ from sqlalchemy import Integer, select, func, delete, update, or_, and_, literal
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
-from . import config, ai, imports, study, material_attachments, diagrams, question_topics, grading, question_pdf
+from . import config, ai, chat_stream, imports, study, material_attachments, diagrams, question_topics, grading, question_pdf
 from .growth import router as growth_router
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
+from .pwa import router as pwa_router
 from .drafts import clear_submitted_draft, router as draft_router
-from .db import get_db
+from .db import Session as DatabaseSession, get_db
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
                      MessageReference, Question, QuestionBank, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, ChatAttachment, now)
 from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs, QuestionExport, QuestionPDF
@@ -56,6 +57,7 @@ app.include_router(draft_router)
 app.include_router(growth_router)
 app.include_router(study_router)
 app.include_router(ai_status_router)
+app.include_router(pwa_router)
 
 @app.middleware('http')
 async def same_origin(request, call_next):
@@ -403,6 +405,25 @@ def do_generate(db, user, c, q):
             logging.getLogger(__name__).error('Generation failed: %s', type(e).__name__)
     return generation_result(db, q)
 
+def reply_to_message(request, db, user, conversation, question):
+    if request.headers.get('accept') != chat_stream.MIME:
+        return do_generate(db, user, conversation, question)
+    user_id, cid, mid, token = user.id, conversation.id, question.id, question.generation_token
+
+    def generate():
+        # A stream has its own session. FastAPI closes request dependencies
+        # before a StreamingResponse starts on the project's pinned version.
+        with DatabaseSession() as session:
+            saved = session.get(Message, mid)
+            if saved is None:
+                raise HTTPException(404, '问题已不存在')
+            if saved.generation_token != token:
+                return generation_result(session, saved)
+            return do_generate(session, session.get(User, user_id), session.get(Conversation, cid), saved)
+
+    return chat_stream.response(generate)
+
+
 def staged_attachments(db, cid, attachment_ids):
     """Validate reference files before any message row is created, so a rejected
     request never leaves a pending message that blocks the conversation."""
@@ -425,7 +446,7 @@ def link_attachments(db, q, staged):
     db.commit()
 
 @app.post(API + '/conversations/{cid}/messages')
-def send_message(cid: int, body: SendMessage, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+def send_message(cid: int, body: SendMessage, request: Request, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     c = own_conv(db, user, cid, lock=True)
     expire_stale_generations(db, cid)
     old = db.scalar(select(Message).where(Message.conversation_id == cid, Message.request_id == body.request_id))
@@ -441,7 +462,7 @@ def send_message(cid: int, body: SendMessage, user: User = Depends(current_user)
     db.add(q)
     db.commit()
     link_attachments(db, q, staged)
-    return do_generate(db, user, c, q)
+    return reply_to_message(request, db, user, c, q)
 
 @app.post(API + '/conversations/{cid}/attachments', status_code=201)
 async def upload_chat_attachment(cid: int, file: UploadFile = File(...),
@@ -501,7 +522,7 @@ def download_chat_attachment(aid: int, user: User = Depends(current_user),
                         media_type=material_attachments.MIME_TYPES.get(ext))
 
 @app.post(API + '/messages/{mid}/retry')
-def retry_message(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+def retry_message(mid: int, request: Request, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     q = own_message(db, user, mid)
     c = own_conv(db, user, q.conversation_id, lock=True)
     expire_stale_generations(db, c.id)
@@ -517,7 +538,7 @@ def retry_message(mid: int, user: User = Depends(current_user), db: DBSession = 
     q.mode = config.MODE
     q.status, q.error, q.generation_token, q.updated_at = 'pending', None, uuid.uuid4().hex, now()
     db.commit()
-    return do_generate(db, user, c, q)
+    return reply_to_message(request, db, user, c, q)
 
 @app.get(API + '/history')
 def search_history(course_id: Optional[int] = None, keyword: Optional[str] = Query(None, max_length=200),
