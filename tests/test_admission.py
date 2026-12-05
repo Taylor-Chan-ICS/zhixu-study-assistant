@@ -110,3 +110,24 @@ def test_chat_releases_transactions_for_tool_and_format_retry(client, db, monkey
     assert first['answer']['content'] == '主键唯一标识一条记录。'
     assert client.post(path, json=body).json()['answer']['id'] == first['answer']['id']
     assert steps == ['model', 'search', 'model', 'model']
+
+
+def test_chat_queue_private_ticket_and_timeout():
+    async def run():
+        async def endpoint(scope, receive, send):
+            await JSONResponse({})(scope, receive, send)
+
+        gate = ApiAdmission(endpoint, chat=1, chat_timeout=.25)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(gate), base_url='http://test') as c:
+            headers = {'X-Chat-Ticket': uuid.uuid4().hex, 'Cookie': 'study_session=one'}
+            assert await gate.chat.enter()
+            waiting = asyncio.create_task(c.post('/api/v1/messages/1/retry', headers=headers))
+            await asyncio.sleep(0)
+            path = '/api/v1/chat-queue'
+            assert (await c.get(path, headers=headers)).json() == {'queued': True}
+            other = {**headers, 'Cookie': 'study_session=two'}
+            assert (await c.get(path, headers=other)).json() == {'queued': False}
+            assert (await waiting).status_code == 503
+            assert not gate.queued
+            gate.chat.slots.release()
+    asyncio.run(run())
