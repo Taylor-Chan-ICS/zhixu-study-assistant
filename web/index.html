@@ -1,9 +1,14 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>知无不言 · 个人学习助手</title>
+  <meta name="theme-color" content="#3a2419" media="(max-width: 800px)">
   <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="知无不言">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/pwa/apple-touch-icon.png">
   <link rel="icon" type="image/svg+xml" href="/static/book-mark.svg">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/premium.css">
@@ -12,6 +17,11 @@
   <link rel="stylesheet" href="/static/growth.css">
   <link rel="stylesheet" href="/static/question-export.css">
   <link rel="stylesheet" href="/static/study-room.css">
+  <link rel="stylesheet" href="/static/mobile.css">
+  <script defer src="/static/pwa.js"></script>
+  <script defer src="/static/mobile.js"></script>
+  <script defer src="/static/vendor/katex.min.js"></script>
+  <script defer src="/static/math.js"></script>
   <script defer src="/static/growth.js"></script>
   <script defer src="/static/app.js"></script>
   <script defer src="/static/study-demo.js"></script>
@@ -21,6 +31,11 @@
 <body>
   <div id="root"><div class="initial" role="status">正在加载「知无不言」…</div></div>
   <div id="toast" role="status"></div>
+  <aside id="pwa-update" hidden aria-label="应用更新">
+    <span role="status">有可用更新</span>
+    <button type="button" id="pwa-apply">刷新到新版</button>
+    <button type="button" id="pwa-later">稍后</button>
+  </aside>
   <dialog id="modal"><div id="modal-content"></div></dialog>
 </body>
 </html>

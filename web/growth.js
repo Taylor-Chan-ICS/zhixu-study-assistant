@@ -84,7 +84,7 @@ function growthStats(data){
   const metric=(label,symbol,value)=>`<article class="growth-metric">
     <div class="growth-metric-label">${icon(symbol)}<span>${label}</span></div><div class="growth-value">${value}</div></article>`;
   return metric('已刷题数','banks',`<span>${data.practiced}<small>题</small></span>`)+
-    `<article class="growth-metric growth-ring-metric"><div class="growth-metric-label"><span>答题正确率</span></div><div class="growth-ring" style="--percent:${data.graded?Math.min(100,100*data.correct/data.graded):0}%" role="img" aria-label="${data.graded?`已判定 ${data.graded} 题，正确 ${data.correct} 题`:'当天没有已判定的作答'}"><span>${data.graded?Number((100*data.correct/data.graded).toFixed(1))+'%':'—'}</span></div><small>正确 ${data.correct} / 已判定 ${data.graded} 题</small></article>`+
+    `<article class="growth-metric growth-ring-metric"><div class="growth-metric-label"><span>答题正确率</span></div><div class="growth-ring" role="img" aria-label="${data.graded?`已判定 ${data.graded} 题，正确 ${data.correct} 题`:'当天没有已判定的作答'}"><span>${data.graded?Number((100*data.correct/data.graded).toFixed(1))+'%':'—'}</span></div><small>正确 ${data.correct} / 已判定 ${data.graded} 题</small></article>`+
     metric('累计在线时长','clock',growthDuration(data.online_seconds));
 }
 function growthShiftDay(day,delta){const d=growthDate(day);d.setUTCDate(d.getUTCDate()+delta);return d.toISOString().slice(0,10);}
@@ -112,7 +112,7 @@ async function loadGrowthDistribution(page){
     const selected=page.distSelection??'full', values={full:d.full,zero:d.zero,unanswered:d.unanswered,custom:d.custom,ungraded:d.ungraded,other:d.other};
     const keys=['full','zero','unanswered','ungraded','other'];
     let offset=0;const arcs=parts.map(([label,n,color])=>{const length=d.total?n/d.total*100:0;const arc=`<circle cx="50" cy="50" r="42" pathLength="100" fill="none" stroke="${color}" stroke-width="10" stroke-dasharray="${length} ${100-length}" stroke-dashoffset="${-offset}"><title>${label} ${n} 题</title></circle>`;offset+=length;return arc;}).join('');
-    container.innerHTML=`<div class="growth-distribution-layout"><div class="growth-donut" role="img" aria-label="题目分布圆环图"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="#ede6df" stroke-width="10"/>${arcs}</svg><div><strong>${values[selected]}/${d.total}</strong><span>题目 / 总题数</span></div></div><div class="growth-legend">${parts.map(([label,n,c],i)=>`<button type="button" data-dist="${keys[i]}" aria-pressed="${selected===keys[i]}"><i style="background:${c}"></i><span>${label}</span><b>${d.total?(n/d.total*100).toFixed(1):'0.0'}%</b></button>`).join('')}<button type="button" data-dist="custom" aria-pressed="${selected==='custom'}"><i class="growth-custom-dot"></i><span>自选 ${low}–${high} 分</span><b>${d.total?(d.custom/d.total*100).toFixed(1):'0.0'}%</b></button><form id="growth-score-form"><label>最低分<input name="min" type="number" min="0" max="100" value="${low}" required></label><label>最高分<input name="max" type="number" min="0" max="100" value="${high}" required></label><button type="submit">查询</button></form></div></div><p class="growth-chart-note">当前课程题目，按每题最近一次作答统计。自选区间可与其他类别重叠，不计入圆环分段。</p>`;
+    container.innerHTML=`<div class="growth-distribution-layout"><div class="growth-donut" role="img" aria-label="题目分布圆环图"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="#ede6df" stroke-width="10"/>${arcs}</svg><div><strong>${values[selected]}/${d.total}</strong><span>题目 / 总题数</span></div></div><div class="growth-legend">${parts.map(([label,n,c],i)=>`<button type="button" data-dist="${keys[i]}" aria-pressed="${selected===keys[i]}"><svg viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill="${c}"/></svg><span>${label}</span><b>${d.total?(n/d.total*100).toFixed(1):'0.0'}%</b></button>`).join('')}<button type="button" data-dist="custom" aria-pressed="${selected==='custom'}"><i class="growth-custom-dot"></i><span>自选 ${low}–${high} 分</span><b>${d.total?(d.custom/d.total*100).toFixed(1):'0.0'}%</b></button><form id="growth-score-form"><label>最低分<input name="min" type="number" min="0" max="100" value="${low}" required></label><label>最高分<input name="max" type="number" min="0" max="100" value="${high}" required></label><button type="submit">查询</button></form></div></div><p class="growth-chart-note">当前课程题目，按每题最近一次作答统计。自选区间可与其他类别重叠，不计入圆环分段。</p>`;
   }catch(e){if(growthCurrent(page))growthError('#growth-distribution',e.message,'distribution-retry');}
 }
 async function refreshGrowthStats(page,background=false){
@@ -125,7 +125,12 @@ async function refreshGrowthStats(page,background=false){
   }
   try{
     const data=await api('/growth/daily-summary?day='+day);
-    if(growthCurrent(page)&&request===page.statsRequest)$('#growth-stats').innerHTML=growthStats(data);
+    if(growthCurrent(page)&&request===page.statsRequest){
+      const stats=$('#growth-stats');
+      stats.innerHTML=growthStats(data);
+      const percent=data.graded?Math.min(100,100*data.correct/data.graded):0;
+      stats.querySelector('.growth-ring').style.setProperty('--percent', percent+'%');
+    }
   }catch(e){
     if(!background&&growthCurrent(page)&&request===page.statsRequest)growthError('#growth-stats',e.message,'stats-retry');
   }finally{

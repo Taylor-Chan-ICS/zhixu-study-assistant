@@ -137,7 +137,7 @@
 .growth-legend { flex:1; min-width:0; }
 .growth-legend > button { display:flex; align-items:center; gap:7px; width:100%; padding:5px 3px; border:0; background:transparent; text-align:left; color:#615247; font-size:12px; }
 .growth-legend > button[aria-pressed=true] { color:#a9542d; font-weight:700; }
-.growth-legend > button i { width:8px; height:8px; border-radius:50%; flex:none; }
+.growth-legend > button :is(i,svg) { width:8px; height:8px; border-radius:50%; flex:none; }
 .growth-legend > button b { margin-left:auto; font-variant-numeric:tabular-nums; }
 .growth-custom-dot { border:1px solid #bd6b40; }
 #growth-score-form input { width:62px; }
