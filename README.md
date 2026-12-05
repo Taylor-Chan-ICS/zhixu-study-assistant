@@ -4,6 +4,8 @@
 
 源码仓库：[Taylor-Chan-ICS/zhixu-study-assistant](https://github.com/Taylor-Chan-ICS/zhixu-study-assistant)。克隆后按本文配置开发环境，分支与Pull Request操作见[协作说明](CONTRIBUTING.md)。
 
+手机端使用同一网站和学习账号。安装到桌面、HTTPS 部署与验收步骤见[移动端 PWA 指南](docs/MOBILE-PWA.md)。
+
 仓库可直接浏览[前端](web/)、[后端](app/)、[31 份课程原附件](data/course_attachments/)、[便携 PostgreSQL](vendor/postgresql/pgsql/)和 [Windows Python 离线依赖](vendor/wheels-win-py312/)。扫描版教材通过 Git LFS 随克隆获取。
 
 Windows 同学安装 Git（含 Git LFS）及 Python 3.12 x64，克隆后双击 **`双击启动_同学版.cmd`**。第一次运行会安装随仓库提供的依赖并初始化本机演示数据库。操作见[同学运行说明](先看这里_同学运行说明.md)。
