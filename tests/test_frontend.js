@@ -116,6 +116,43 @@ test('history restores the selected assessment question and discards an obsolete
   assert.equal(h.historyWrites.length,3);
 });
 
+test('quiz polling keeps the waiting page mounted until questions or an error arrive',async()=>{
+  for(const terminal of ['success','failed']){
+    const timers=[];
+    const h=harness({setTimeout(callback,delay){timers.push({callback,delay});return timers.length;}});
+    const workspace=h.node('#workspace');
+    const writes=[];
+    Object.defineProperty(workspace,'innerHTML',{get:()=>writes.at(-1)||'',set:value=>writes.push(value)});
+    h.run("state.view='assessment'");
+    const nextPoll=()=>{
+      assert.equal(timers.length,1);
+      const timer=timers.shift();
+      assert.equal(timer.delay,1000);
+      return timer.callback();
+    };
+    const reply=(status,items=[])=>h.requests.at(-1).resolve({task:{id:7,kind:'quiz',status,progress:0},items});
+    const first=h.run('renderAssessment(7)');
+    reply('pending');
+    await first;
+    assert.match(workspace.innerHTML,/等待处理/);
+    const initialWrites=writes.length;
+    for(const status of ['pending','running','running']){
+      const poll=nextPoll();
+      assert.equal(writes.length,initialWrites);
+      reply(status);
+      await poll;
+      assert.equal(writes.length,initialWrites);
+    }
+    assert.match(h.node('#assessment-wait-status').innerHTML,/正在生成题目/);
+    assert.doesNotMatch(h.node('#assessment-wait-status').innerHTML,/0%/);
+    const poll=nextPoll();
+    reply(terminal,terminal==='success'?[{id:1,stem:'第一道题',question_type:'true_false',knowledge_points:[],attempts:[]}]:[]);
+    await poll;
+    assert.match(workspace.innerHTML,terminal==='success'?/第一道题/:/retry-task/);
+    assert.equal(timers.length,0);
+  }
+});
+
 test('going back while an answer is pending restores the target after the answer finishes',async()=>{
   const h=navigationHarness();
   h.node('#chat-input').focus=()=>{};
