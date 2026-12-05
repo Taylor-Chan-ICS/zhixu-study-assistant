@@ -1,0 +1,43 @@
+[Unit]
+Description=Zhixu Office preview worker
+After=local-fs.target
+
+[Service]
+Type=simple
+# Match these paths and identity to the installed web application before enabling.
+User=zhixu
+Group=zhixu
+WorkingDirectory=/opt/zhixu
+ExecStart=/opt/zhixu/.venv/bin/python -m app.office_queue
+Environment=OFFICE_WORKDIR=/tmp
+Environment=SAL_USE_VCLPLUGIN=svp
+Restart=on-failure
+RestartSec=4
+KillMode=control-group
+TimeoutStopSec=8
+MemoryHigh=480M
+MemoryMax=640M
+MemorySwapMax=0
+CPUQuota=65%
+Nice=10
+IOWeight=20
+TasksMax=48
+LimitFSIZE=120M
+OOMPolicy=kill
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=320M,mode=1777
+ReadWritePaths=/opt/zhixu/.runtime/material_office_previews
+InaccessiblePaths=-/opt/zhixu/.env -/opt/zhixu/.runtime/secret
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

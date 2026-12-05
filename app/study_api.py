@@ -1,3 +1,5 @@
+import sqlite3
+import logging
 import uuid
 from pathlib import Path
 from typing import Optional, Literal, List
@@ -10,7 +12,7 @@ from sqlalchemy import select, func, delete, update, or_
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.dialects.postgresql import insert
 from . import config, study, materials, material_preview, material_attachments as attachments
-from . import material_office_preview, material_table_preview, textbook
+from . import office_queue, material_office_preview, material_table_preview, textbook
 from .drafts import clear_submitted_draft
 from .db import get_db
 from . import grading
@@ -454,6 +456,10 @@ def delete_material(mid: int, user: User = Depends(current_user), db: DBSession 
     db.flush()
     with attachments.remove_owned_file(material.storage_key):
         db.commit()
+    try:
+        office_queue.forget(mid)
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).exception('Preview cleanup failed for material %s', mid)
     return Response(status_code=204)
 
 @router.get('/materials/{mid}/file')
@@ -509,21 +515,36 @@ def preview_material(mid: int, file: bool = Query(False), prepare: bool = Query(
     if suffix in material_preview.TEXT_EXTENSIONS:
         return material_preview.render_text(path, display_name, download_url)
     if suffix in material_office_preview.OFFICE_EXTENSIONS:
-        try:
-            if not file and not prepare and not material_office_preview.is_cached(filename, metadata['sha256']):
-                if not material_office_preview.available():
-                    return material_preview.preview_error(
-                        display_name, '本机尚未安装用于预览的 LibreOffice。', download_url, status_code=503)
-                file_url = f'/api/v1/materials/{mid}/preview?file=true'
-                return material_preview.preparing_office(display_name, file_url, download_url)
-            pdf = material_office_preview.preview(path, filename, metadata['sha256'])
-        except material_office_preview.PreviewError as exc:
-            return material_preview.preview_error(display_name, str(exc), download_url, status_code=exc.status_code)
-        if prepare:
-            return Response(status_code=204, headers={'Cache-Control': 'private, no-store'})
-        return FileResponse(pdf, filename=Path(display_name).stem + '.pdf', media_type='application/pdf',
-                            content_disposition_type='inline', headers={'Cache-Control': 'private, no-store'})
+        pdf = material_office_preview.cache_target(filename, metadata['sha256'])
+        if (file or prepare or suffix != '.pptx') and material_office_preview.is_pdf(pdf):
+            if prepare:
+                return Response(status_code=204)
+            return FileResponse(pdf, filename=Path(display_name).stem + '.pdf', media_type='application/pdf',
+                                content_disposition_type='inline', headers={'Cache-Control': 'private, no-store',
+                                'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'"})
+        if file or prepare:
+            return material_preview.preview_error(display_name, '预览尚未就绪，请重新打开课件。', download_url, status_code=409)
+        return material_preview.office_reader(display_name, mid, download_url, slides=suffix == '.pptx')
     return material_preview.preview_error(display_name, '该文件类型无法在线打开。', download_url, status_code=415)
+
+
+@router.post('/materials/{mid}/preview/status')
+def office_preview_status(mid: int, retry: bool = False, user: User = Depends(current_user),
+                          db: DBSession = Depends(get_db)):
+    material = own_material(db, user, mid, lock=True)
+    task = material_task(db, mid)
+    parameters = task.parameters or {} if task else {}
+    metadata = attachments.original_metadata(material, parameters)
+    path = attachments.available_path(metadata, builtin=parameters.get('builtin') is True)
+    if path is None:
+        raise HTTPException(404, '原文件已移除或暂不可用。')
+    try:
+        result = office_queue.request(mid, path, metadata['filename'], metadata['sha256'], retry=retry)
+    except material_office_preview.PreviewError as exc:
+        raise HTTPException(exc.status_code, str(exc))
+    except (OSError, sqlite3.Error):
+        raise HTTPException(503, '无法读取预览任务，请稍后重试。')
+    return result
 
 
 @router.get('/study-tasks/{tid}')

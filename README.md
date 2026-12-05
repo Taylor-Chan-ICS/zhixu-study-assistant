@@ -98,7 +98,7 @@ AI_MODE=auto
 
 在任意课程把 PDF 归入「教材」，可在知识整理页按目录查看章节。点击「逐章整理」后，在线 AI 按书里的顺序读取各章和小节正文，并保存知识点与原页出处。点击「教材原文」可打开 PDF 原页。系统优先读取 PDF 文字层；目录页码可定位的扫描件可逐页读图。通用页面渲染需要将 Poppler 的 `pdftoppm` 加入服务进程的 PATH，部分扫描页可直接读取原图。
 
-   Word 和 PowerPoint 预览需要在运行后端的电脑上安装 [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/)。服务会查找系统安装，亦可在本机 `.env` 设置 `LIBREOFFICE_PATH` 为可执行文件的完整路径，再重启服务。转换在本机进行。
+   Word 和 PowerPoint 预览需要在运行后端的电脑上安装 [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/)。服务会查找系统安装，亦可在本机 `.env` 设置 `LIBREOFFICE_PATH` 为可执行文件的完整路径，再重启服务。转换在本机进行。Linux 服务端需启动独立的预览 worker，安装中文字体并设置资源配额，详见[部署与回滚说明](docs/OFFICE_PREVIEW.md)。
 3. 在“知识整理”按章节浏览知识点。普通课程通过课件整理和手动添加收录知识点，支持修正或合并。默认数据库课程使用预置清单。
 4. 在“学习问答”讨论课件和概念；问答可以关联已有知识点。本课程内可跨会话检索历史；课件答疑附真实片段引用。
    可要求“画一个学生选课的陈氏 ER 图示例”，回答直接显示标准图形，支持查看大图、下载 SVG 和 PNG，刷新后仍可查看。支持范围与实现见 [陈氏图绘制](docs/CHEN-DIAGRAMS.md)。

@@ -136,11 +136,15 @@ function materialTabs(active,counts){
 }
 function materialCard(m){
   const name=materialName(m),category=materialCategory(m);
+  const file=materialFiles(m);
+  const title=file.extension==='pptx'&&file.preview
+    ? `<a href="${esc(file.preview)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`
+    : esc(name);
   const label=m.classification_pending
     ? (category.key==='other'?'正在归档':`${category.label} · 正在归档`) : category.label;
   return `<article class="catalog-entry">
     <div class="catalog-icon">${attachmentIcon(name)}</div>
-    <div class="catalog-description"><h3>${esc(name)}</h3><p>${label} · ${materialFileSummary(m)} · ${fmt(m.created_at)}</p></div>
+    <div class="catalog-description"><h3>${title}</h3><p>${label} · ${materialFileSummary(m)} · ${fmt(m.created_at)}</p></div>
     <button type="button" class="btn quiet danger-text catalog-delete" data-action="material-delete" data-id="${m.id}" aria-label="删除 ${esc(name)}">删除</button>
     <div class="row wrap material-actions">
       <button class="btn quiet" data-action="material-detail" data-id="${m.id}">${m.attachment_only?'查看附件详情':'查看文字'}</button>
