@@ -29,6 +29,88 @@ function navigationHarness(browser={}){
   };
 }
 
+test('database textbook hides chapter creation and retry even for legacy server responses',async()=>{
+  const h=navigationHarness();
+  h.run(`state.course.name='数据库系统概论';beginView('notebook');
+    const textbook={material_id:53,status:'success',chapter_notes_enabled:true,
+      original_url:'/api/v1/materials/53/original?inline=true',
+      entries:[{title:'第一章',page:1,children:[]}],chapters:[{path:'0',status:'ready',units:[]}]};`);
+  for(const status of ['ready','failed']){
+    const html=h.run(`textbook.chapters[0].status='${status}';notebookTextbookOutline(textbook)`);
+    assert.doesNotMatch(html,/organize-textbook|逐章整理|重试未完成章节/);
+    assert.match(html,/打开教材/);
+    assert.match(html,/第一章/);
+  }
+  await h.click({action:'organize-textbook',id:'53'});
+  assert.equal(h.requests.length,0);
+  assert.match(h.run("state.course.name='国际金融学';notebookTextbookOutline(textbook)"),/重试未完成章节/);
+});
+
+test('module entry resets document scroll; both detail return and browser back restore the filtered bank',async()=>{
+  const h=navigationHarness();
+  await h.run(`globalThis.scrollY=253;globalThis.scrollTo=({top})=>globalThis.scrollY=top;
+    state.navigationReady=true;
+    renderBanks=async()=>{};renderAssessment=async()=>{};
+    navigate('banks')`);
+  assert.equal(h.run('scrollY'),0);
+  h.run(`state.page=3;state.myQuestionFilterCourse=1;state.myQuestionFilters='source=system';
+    scrollY=690;$('.bank-table-scroll').scrollLeft=310`);
+  const entries=[];
+  const replace=h.history.replaceState.bind(h.history);
+  h.history.replaceState=entry=>{entries.push(entry);replace(entry);};
+  await h.click({action:'bank-question',source:'system',task:'4',id:'5'});
+  await h.run('openAssessment(4,1)');
+  h.run("$('.bank-table-scroll').scrollLeft=0;state.myQuestionFilters=''");
+  await h.click({action:'back-question-library'});
+  assert.equal(h.run('state.page'),3);
+  assert.equal(h.run('state.myQuestionFilters'),'source=system');
+  assert.equal(h.run('scrollY'),690);
+  assert.equal(h.node('.bank-table-scroll').scrollLeft,310);
+  await h.run("navigate('room')");
+  await h.pop(entries[0]);
+  assert.equal(h.run('state.page'),3);
+  assert.equal(h.run('scrollY'),690);
+  await h.run("navigate('room');navigate('banks')");
+  assert.equal(h.run('state.page'),1);
+  assert.equal(h.run('scrollY'),0);
+});
+
+test('uploaded question return restores the mobile scrolling pane and bank filters',async()=>{
+  const h=navigationHarness({getComputedStyle:()=>({overflowY:'auto'})});
+  await h.run(`renderBank=async(id,filters)=>{state.bank={id};state.questionFilters=filters;};
+    renderPractice=async(id,bankId)=>state.practiceBankId=bankId;openBank(17)`);
+  h.run("state.page=2;state.questionFilters='keyword=SQL';$('.study-main').scrollTop=1100");
+  await h.run('practice(11)');
+  assert.equal(h.node('.study-main').scrollTop,0);
+  await h.click({action:'back-bank'});
+  assert.equal(h.node('.study-main').scrollTop,1100);
+  assert.equal(h.run('state.page'),2);
+  assert.equal(h.run('state.bank.id'),17);
+  assert.equal(h.run('state.questionFilters'),'keyword=SQL');
+});
+
+test('only successful, current pagination scrolls to the returned list',async()=>{
+  const h=navigationHarness();
+  h.run("beginView('banks')");
+  const scrolls=[];
+  h.node('.bank-table-scroll').scrollIntoView=opts=>scrolls.push(opts.block);
+  const next=h.click({action:'page',page:'2'});
+  assert.equal(scrolls.length,0);
+  h.requests[0].resolve({items:[{id:2,source:'upload',stem:'第二页'}],total:60,page_size:20});
+  await next;
+  assert.match(h.node('#workspace').innerHTML,/第二页/);
+  assert.deepEqual(scrolls,['start']);
+  const failed=h.run('turnQuestionPage(3)');
+  h.requests.at(-1).reject(new Error('network'));
+  await assert.rejects(failed,/network/);
+  assert.equal(h.run('state.page'),2);
+  const late=h.run('turnQuestionPage(1)');
+  await h.run("navigate('room')");
+  h.requests.at(-1).resolve({items:[],total:0,page_size:20});
+  await late;
+  assert.deepEqual(scrolls,['start']);
+});
+
 test('main navigation seeds history once and restores views without adding entries',async()=>{
   const h=navigationHarness();
   await h.run(`
@@ -414,7 +496,7 @@ test('textbook preview keeps its image and PDF jump in sync when turning pages',
 });
 test('chapter notes appear under the textbook section and open their cited PDF page',async()=>{
   const h=harness();
-  h.run(`state.course.name='数据库系统概论'; beginView('notebook'); state.notebook={textbook_outline:{
+  h.run(`state.course.name='数据库原理选修'; beginView('notebook'); state.notebook={textbook_outline:{
     material_id:53, title:'通用数据库教材', status:'success', last_page:12, chapter_notes_enabled:true,
     original_url:'/api/v1/materials/53/original?inline=true',
     entries:[{title:'第1章 关系数据库',page:2,children:[{title:'1.1 关系',page:4,children:[]}]},{title:'第2章 查询',page:8,children:[]}],
