@@ -6,12 +6,36 @@ import math
 import os
 import resource
 import secrets
+import socket
+import threading
+from contextlib import contextmanager
+import uvicorn
 import time
 
 import httpx
 from sqlalchemy import func, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import aliased
+
+
+@contextmanager
+def loopback(app):
+    """Exercise the real HTTP server without exposing fixture users to the network."""
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level='warning'))
+        worker = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 20
+            while not server.started:
+                if not worker.is_alive() or time.monotonic() > deadline:
+                    raise RuntimeError('Test HTTP server failed to start')
+                time.sleep(.02)
+            yield f'http://127.0.0.1:{sock.getsockname()[1]}/api/v1/'
+        finally:
+            server.should_exit = True
+            worker.join(timeout=10)
 
 
 def main():
@@ -90,7 +114,8 @@ def main():
                 data = json.loads(r.text.splitlines()[-1])['data'] if stream else r.json()
                 assert data['answer']['content'] == '主键唯一标识记录。'
         except Exception as exc:
-            error = type(exc).__name__
+            error = (str(exc.response.status_code) if isinstance(exc, httpx.HTTPStatusError)
+                     else type(exc).__name__)
         return op, time.monotonic() - start, error
 
     async def stage(clients, label, ops):
@@ -121,9 +146,9 @@ def main():
         if any(e for _, _, e in rows) or not all(report[op].get('verified', True) for op in set(ops)):
             raise SystemExit('Failed. Stopping before the next stage.')
 
-    async def run():
-        clients = [httpx.AsyncClient(transport=httpx.ASGITransport(app),
-                   base_url='http://testserver/api/v1/', headers={'X-Requested-With': 'StudyAssistant'})
+    async def run(base_url):
+        clients = [httpx.AsyncClient(trust_env=False, timeout=180,
+                   base_url=base_url, headers={'X-Requested-With': 'StudyAssistant'})
                    for _ in accounts]
         try:
             for n in (20, 50, 100):
@@ -131,6 +156,7 @@ def main():
                     await stage(clients, f'{op}{n}', [op] * n)
             for k in (1, 2):
                 await stage(clients, f'repeat{k}', ['save'] * 100)
+            await stage(clients, 'authmix', ['login'] * 75 + ['save'] * 25)
             await stage(clients, 'mixed100', ['chat'] * 25 + ['save'] * 75)
             await stage(clients, 'chat100', ['chat'] * 100)
         finally:
@@ -138,7 +164,8 @@ def main():
                 await client.aclose()
             engine.dispose()
 
-    asyncio.run(run())
+    with loopback(app) as base_url:
+        asyncio.run(run(base_url))
 
 
 if __name__ == '__main__':

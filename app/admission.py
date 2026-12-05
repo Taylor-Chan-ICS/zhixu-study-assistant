@@ -36,6 +36,7 @@ class ApiAdmission:
         self.app = app
         self.regular = Lane(regular, max_waiters, timeout)
         self.chat = Lane(chat, max_waiters, chat_timeout)
+        self.login = Lane(2, max_waiters, 45)
         self.queued = Counter()
 
     @staticmethod
@@ -52,6 +53,8 @@ class ApiAdmission:
             return await self.app(scope, receive, send)
         is_chat = scope['method'] == 'POST' and CHAT_POST.fullmatch(scope['path'])
         lane = self.chat if is_chat else self.regular
+        if scope['method'] == 'POST' and scope['path'].rstrip('/') == '/api/v1/auth/login':
+            lane = self.login
         # Status checks require the same cookie and ticket, and no DB connection.
         if scope['method'] == 'GET' and scope['path'] == '/api/v1/chat-queue':
             response = JSONResponse({'queued': self.queue_key(scope) in self.queued},

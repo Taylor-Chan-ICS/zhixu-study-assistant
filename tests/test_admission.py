@@ -131,3 +131,20 @@ def test_chat_queue_private_ticket_and_timeout():
             assert not gate.queued
             gate.chat.slots.release()
     asyncio.run(run())
+
+
+def test_login_burst_cannot_take_save_slots():
+    async def run():
+        async def endpoint(scope, receive, send):
+            await JSONResponse({})(scope, receive, send)
+
+        gate = ApiAdmission(endpoint, max_waiters=0)
+        assert gate.login.timeout == 45
+        assert await gate.login.enter() and await gate.login.enter()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(gate), base_url='http://test') as client:
+            assert (await client.post('/api/v1/auth/login')).status_code == 503
+            assert (await client.post('/api/v1/assessment-questions/1/attempts')).is_success
+            gate.login.slots.release()
+            gate.login.slots.release()
+            assert (await client.post('/api/v1/auth/login')).is_success
+    asyncio.run(run())
