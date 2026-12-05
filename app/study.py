@@ -11,6 +11,8 @@ from typing import List, Dict, Literal, Optional
 from pydantic import Field, model_validator
 from sqlalchemy import select, or_, and_, func, update
 from . import ai, config, grading, materials, material_attachments, question_topics
+from .courses import uses_preset_catalog
+from .course_defaults import DEFAULT_KNOWLEDGE_POINTS
 from .db import Session
 from .material_categories import CLASSIFICATION_PROMPT, Classification, infer_category
 from .model_catalog import effective_model
@@ -51,6 +53,14 @@ TEXTBOOK_EXTRACTION_PROMPT = MATERIAL_EXTRACTION_PROMPT + (
     '来源 page 是 PDF 的物理页码；仅通过 source_ids 引用，正文不要猜测页码或补充其他章节的知识。'
     '扫描页的图片按附带的 source id 对应。若本页混有前后小节，用 section 标题和 next_heading 限定范围，只整理该节正文。'
     '看不清的内容、目录和章节标题本身不构成知识点。'
+)
+
+PRESET_NOTES_NOTICE = '本课程使用预置知识点，可直接查看清单及教材原页。'
+PRESET_MATERIAL_PROMPT = (
+    '根据 sources 为课件关联 catalog 中原文确实讲解的预置知识点。name 必须逐字使用目录名称。'
+    '仅返回有直接依据的条目，无匹配时 points 为空。按以下结构返回 JSON：'
+    '{"summary":"课件概要","points":[{"name":"目录名称","description":"原文依据",'
+    '"keywords":["原文术语"],"source_ids":["本批来源id"]}]}'
 )
 
 RETIRED_MEMORY = '已停用从聊天整理知识点，请上传课件或手动添加知识点。'
@@ -101,14 +111,17 @@ def json_model(instruction, payload, schema, *, images=()):
         raise ai.AIError('AI 返回结构不完整或字段不合法，请重试；没有保存无效整理或题目。')
 
 
-def extract_batch(sources, *, textbook_context=None, images=()):
+def extract_batch(sources, *, textbook_context=None, images=(), preset=False):
     if config.MODE == 'mock':
-        return MaterialExtraction(summary='离线流程示例：以下为原文摘录，未执行 AI 知识理解。', points=[Point(
+        return MaterialExtraction(summary='离线流程示例：以下为原文摘录，未执行 AI 知识理解。', points=[] if preset else [Point(
             name='示例摘录 ' + s['id'], description=s['content'][:500], keywords=['离线示例'], source_ids=[s['id']]) for s in sources[:18]])
     payload = {'sources': sources}
     if textbook_context:
         payload.update(textbook_context)
     instruction = TEXTBOOK_EXTRACTION_PROMPT if textbook_context else MATERIAL_EXTRACTION_PROMPT
+    if preset:
+        payload['catalog'] = [p.name for p in DEFAULT_KNOWLEDGE_POINTS]
+        instruction = PRESET_MATERIAL_PROMPT
     result = (json_model(instruction, payload, MaterialExtraction, images=images) if images
               else json_model(instruction, payload, MaterialExtraction))
     allowed = {s['id'] for s in sources}
@@ -215,12 +228,20 @@ def heartbeat(db, task_id, token, result, progress):
     db.commit()
 
 
+def preset_material_points(points, lookup):
+    return [{**point, 'name': lookup[point['name'].casefold()].name}
+            for point in points if point['name'].casefold() in lookup]
+
+
 def save_evidence(db, task, batches, source_map):
     if task.kind != 'material':
         raise ai.AIError(RETIRED_MEMORY)
     catalog = db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == task.course_id)).all()
     fixed_catalog = any(p.catalog_number is not None for p in catalog)
-    by_name = {name.casefold(): p for p in catalog for name in [p.name] + p.aliases}
+    if fixed_catalog:
+        by_name = {p.name.casefold(): p for p in catalog if p.catalog_number is not None}
+    else:
+        by_name = {name.casefold(): p for p in catalog for name in [p.name] + p.aliases}
     for batch in batches:
         for raw in batch['points']:
             point=Point.model_validate(raw)
@@ -254,6 +275,7 @@ def generate_quiz(db, task, sources, batches):
     if not selected:
         raise ai.AIError('没有可用于出题的内容')
     catalog = question_topics.catalog(db, task.course_id)
+    fixed_catalog = any(p.catalog_number is not None for p in catalog)
     topic_lookup = question_topics.aliases(catalog)
     recommendation = task.parameters.get('recommendation') if task.parameters.get('basis') == 'recommendation' else None
     course_name = db.get(Course, task.course_id).name if task.parameters.get('question_type') == 'code' else ''
@@ -285,8 +307,10 @@ def generate_quiz(db, task, sources, batches):
                                      explanation=explanation, knowledge_points=[], source_ids=[selected[0]['id']])
         output=QuizOutput(title='离线考察流程示例',questions=[question])
     else:
+        fallback = '只允许标注目录中的条目。' if fixed_catalog else '如果目录中没有对应条目，可以用 recommendation.topic 中的名称。'
         focus_instruction=('本次是依据真实作答统计推荐的专项练习。只围绕 recommendation.topic 出题，'
-            '每题须标注与该主题对应的课程知识点。如果目录中没有对应条目，可以用 recommendation.topic 中的名称。'
+            '每题须标注与该主题对应的课程知识点。'
+            + fallback +
             '依据提供的教学来源设计不同情境的新题，不要重复 prior_question_stems 中旧题。'
             '优先使用单选和判断题以便客观反馈，可适当搭配简答。' if recommendation else '')
         output=json_model('你是课程考察助手。依据本次提供的学习历史或课件自主选择考点并生成新题，不能只复述用户疑问当结论。'
@@ -326,7 +350,7 @@ def generate_quiz(db, task, sources, batches):
             if normalized in prior:
                 raise ai.AIError('推荐练习与已有题目重复，未保存，请重试以生成新题。')
             if not any(matches_recommendation(name) for name in knowledge_points):
-                if not recommended_identity or not any(
+                if fixed_catalog or not recommended_identity or not any(
                     normalized_topic(name) == normalized_topic(recommended_title) for name in q.knowledge_points
                 ):
                     raise ai.AIError('生成题目没有标注本次推荐的知识主题，未保存，请重试。')
@@ -424,6 +448,8 @@ def organize_book_notes(db, task):
     from .textbook_notes import chapter_units, unit_sources
 
     task_id, token = task.id, task.token
+    if uses_preset_catalog(db, task.course_id):
+        raise ai.AIError(PRESET_NOTES_NOTICE)
     if config.MODE != 'openai':
         raise ai.AIError('在线 AI 可用后可重试教材整理。')
     selection = course_textbook(db, task.course_id, task.material_id)
@@ -543,11 +569,21 @@ def _process_task(db, task):
         batches=list(result.get('batches',[]))
         # Quizzes use a bounded explicit source selection, not a redundant extraction pass.
         if task.kind!='quiz':
+            preset = uses_preset_catalog(db, course_id)
+            if preset:
+                # Canonicalize both new results and batches checkpointed by older workers.
+                numbered = [p for p in question_topics.catalog(db, course_id) if p.catalog_number is not None]
+                lookup = {name.casefold(): p for name, p in question_topics.aliases(numbered).items()}
+                for batch in batches:
+                    batch['points'] = preset_material_points(batch['points'], lookup)
             groups=list(source_batches(sources))
             for i,group in enumerate(groups):
                 if i<len(batches):continue
                 db.commit()
-                batches.append(extract_batch(group).model_dump())
+                batch = (extract_batch(group, preset=True) if preset else extract_batch(group)).model_dump()
+                if preset:
+                    batch['points'] = preset_material_points(batch['points'], lookup)
+                batches.append(batch)
                 result['batches']=batches
                 heartbeat(db,task_id,token,result,int(85*(i+1)/len(groups)))
         if task.kind=='material':
@@ -564,6 +600,7 @@ def _process_task(db, task):
                 raise ai.AIError('考察生成已被接管')
             result.update(output)
         else:
+            result['batches'] = batches
             save_evidence(db,task,batches,source_map)
             result['summaries']=[b['summary'] for b in batches]
         result['covered_source_ids']=[s['id'] for s in sources]

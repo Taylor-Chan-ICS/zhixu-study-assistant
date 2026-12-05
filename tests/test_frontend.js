@@ -317,12 +317,16 @@ test('course notebook ends at the chapter tree even when background jobs have re
   h.run("beginView('notebook')");
   Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
   const loading=h.run('renderNotebook()');
-  h.requests[0].resolve({points:[point],keywords:[],tasks:[{kind:'material',mode:'local',status:'success',summaries:['后台收录记录'],covered_source_ids:['c99']}]});
+  h.requests[0].resolve({points:[point],keywords:[],tasks:[{kind:'material',mode:'local',status:'success',summaries:['后台收录记录'],covered_source_ids:['c99']}],textbook_outline:{
+    material_id:53,title:'数据库教材',status:'success',entries:[{title:'目录条目',page:2}],
+    chapter_notes_enabled:true,chapters:[{path:'0',status:'ready',units:[]}]
+  }});
   h.requests[1].resolve([point]);
   await loading;
   const html=h.node('#workspace').innerHTML;
   assert.match(html,/第1章 绪论/);
-  assert.doesNotMatch(html,/整理任务与覆盖范围|预置资料|来源编号|后台收录记录|c99/);
+  assert.match(html,/目录条目/);
+  assert.doesNotMatch(html,/逐章整理|organize-textbook|point-add|整理任务与覆盖范围|预置资料|来源编号|后台收录记录|c99/);
   assert.ok(html.endsWith('</details></div>'));
 });
 test('custom notebook groups chapter spacing variants without showing the material job panel',async()=>{
@@ -414,7 +418,7 @@ test('textbook preview keeps its image and PDF jump in sync when turning pages',
 });
 test('chapter notes appear under the textbook section and open their cited PDF page',async()=>{
   const h=harness();
-  h.run(`state.course.name='数据库系统概论'; beginView('notebook'); state.notebook={textbook_outline:{
+  h.run(`state.course.name='数据库原理选修'; beginView('notebook'); state.notebook={textbook_outline:{
     material_id:53, title:'通用数据库教材', status:'success', last_page:12, chapter_notes_enabled:true,
     original_url:'/api/v1/materials/53/original?inline=true',
     entries:[{title:'第1章 关系数据库',page:2,children:[{title:'1.1 关系',page:4,children:[]}]},{title:'第2章 查询',page:8,children:[]}],

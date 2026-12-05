@@ -18,7 +18,7 @@ from .db import get_db
 from . import grading
 from .security import current_user
 from .course_defaults import DEFAULT_COURSE_NAME
-from .courses import add_preset_points, own_course
+from .courses import add_preset_points, own_course, uses_preset_catalog
 from .history import valid_tags
 from .model_catalog import effective_model
 from .material_categories import CategoryChoice, infer_category
@@ -124,7 +124,7 @@ def course_textbook(db, cid, mid=None):
     return indexed_edition
 
 
-def notebook_textbook_outline(db, cid):
+def notebook_textbook_outline(db, cid, *, preset):
     available = course_textbook(db, cid)
     if available is None:
         return None
@@ -139,7 +139,7 @@ def notebook_textbook_outline(db, cid):
         except (OSError, ValueError, KeyError, TypeError, PdfReadError, RecursionError):
             pass
     chapters = []
-    if entries and is_pdf:
+    if entries and is_pdf and not preset:
         notes = book_notes_tasks(db, material)
         for index in range(len(entries)):
             job = notes.get(index)
@@ -151,7 +151,7 @@ def notebook_textbook_outline(db, cid):
         'status': task.status if task else 'ready',
         'error': task.error if task else None,
         'entries': entries,
-        'chapter_notes_enabled': bool(is_pdf and entries and config.MODE == 'openai'),
+        'chapter_notes_enabled': bool(chapters and config.MODE == 'openai'),
         'chapters': chapters,
         'original_url': f'/api/v1/materials/{material.id}/original?inline=true' if is_pdf else None,
         'last_page': last_page,
@@ -390,6 +390,8 @@ def request_textbook_outline(mid: int, user: User = Depends(current_user), db: D
 @router.post('/materials/{mid}/textbook-notes', status_code=202)
 def request_textbook_notes(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     cid = lock_material_course(db, user, mid)
+    if uses_preset_catalog(db, cid):
+        raise HTTPException(409, study.PRESET_NOTES_NOTICE)
     selection = course_textbook(db, cid, mid)
     outline = book_outline_task(db, cid, mid)
     if selection is None or Path(selection[1]).suffix.lower() != '.pdf':
@@ -629,7 +631,7 @@ def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
     return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,catalog_number=p.catalog_number,manually_edited=p.manually_edited,
                     evidence_count=sum(e.knowledge_point_id==p.id for e in evidence)) for p in points],
         keywords=[dict(name=k,knowledge_point_ids=sorted(v)) for k,v in keywords.items()],
-        textbook_outline=notebook_textbook_outline(db,cid),
+        textbook_outline=notebook_textbook_outline(db, cid, preset=any(p.catalog_number is not None for p in points)),
         tasks=[dict(task_data(t),material_name=display_name or attachments.filename_basename(filename or ''))
                for t,display_name,filename in tasks])
 

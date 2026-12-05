@@ -484,6 +484,8 @@ function notebookChapterKey(title){
   return `chapter${number+Number(current)}:${label}`;
 }
 function notebookSections(notebook,book,filter,openChapters=new Set(),openOutline=new Set()){
+  const preset=notebook.points.some(p=>p.catalog_number!=null);
+  if(preset && book) book={...book,chapter_notes_enabled:false,chapters:[]};
   const chapterPaths=new Map();
   for(const [index,entry] of (book?.entries||[]).entries()){
     const key=notebookChapterKey(entry.title);
@@ -499,7 +501,7 @@ function notebookSections(notebook,book,filter,openChapters=new Set(),openOutlin
   }
   if(filter)for(const path of matched.keys())openOutline.add(path);
   const outline=book?notebookTextbookOutline(book,openOutline,matched):'';
-  const notes=outline&&remaining.length?`<h2 class="knowledge-part">${notebook.points.some(p=>p.catalog_number!=null)?'预置知识点':'补充知识点'}</h2>`:'';
+  const notes=outline&&remaining.length?`<h2 class="knowledge-part">${preset?'预置知识点':'补充知识点'}</h2>`:'';
   const pointsHTML=outline&&!remaining.length?'':notes+notebookPoints(remaining,openChapters,Boolean(filter));
   return {outline,pointsHTML};
 }

@@ -180,9 +180,10 @@ def test_non_macro_course_locates_sections_from_printed_contents(client, db):
             assert image.format == 'JPEG'
 
 
-def test_uploaded_pdf_organizes_two_chapters_in_database_course(client, db, monkeypatch):
+@pytest.mark.parametrize('preset', [False, True])
+def test_textbook_chapter_notes_follow_course_catalog(client, db, course_id, monkeypatch, preset):
     courses = client.get(API + '/courses').json()
-    course = next(course for course in courses if course['name'] == '数据库系统概论')
+    course = next(c for c in courses if c['name'] == '数据库系统概论') if preset else {'id': course_id}
     archive = BytesIO()
     pdf = canvas.Canvas(archive)
     pages = (
@@ -206,6 +207,12 @@ def test_uploaded_pdf_organizes_two_chapters_in_database_course(client, db, monk
     study.process_task(db, study.claim(db, outline['id']))
     assert client.post(url).status_code == 409
     monkeypatch.setattr(config, 'MODE', 'openai')
+    if preset:
+        assert client.post(url).status_code == 409
+        book = client.get(notebook_url).json()['textbook_outline']
+        assert book['entries'] and not book['chapter_notes_enabled'] and not book['chapters']
+        assert db.scalar(select(StudyTask.id).where(StudyTask.kind == 'book_notes', StudyTask.material_id == row['id'])) is None
+        return
     calls = []
     failure = True
 
@@ -242,7 +249,7 @@ def test_uploaded_pdf_organizes_two_chapters_in_database_course(client, db, monk
     assert [chapter['status'] for chapter in chapters] == ['success', 'success']
     assert chapters[1]['units'][1]['points'][0]['pages'] == [4]
     assert calls == ['Chapter 1 Databases', '1.1 Relations', 'Chapter 2 Queries', '2.1 Selection', '2.1 Selection']
-    assert any(point['catalog_number'] is not None for point in complete['points'])
+    assert not any(point['catalog_number'] is not None for point in complete['points'])
     assert client.delete(API + f"/materials/{row['id']}").status_code == 204
     assert all(db.get(StudyTask, tid) is None for tid in ids)
 
