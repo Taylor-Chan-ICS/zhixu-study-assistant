@@ -167,6 +167,10 @@ def _page(filename, download_url, sheets=(), message='', status_code=200):
     th:first-child {{ position: sticky; left: 0; }}
     thead th:first-child {{ z-index: 3; }}
     td {{ min-width: 100px; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }}
+    @media (max-width: 800px) {{
+      header a, nav a {{ display: inline-flex; align-items: center; min-height: 44px; }}
+      .grid {{ overscroll-behavior-inline: contain; }}
+    }}
   </style>
 </head>
 <body><main>
