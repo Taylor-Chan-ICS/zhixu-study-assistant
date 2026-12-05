@@ -2,7 +2,15 @@
 let studyPoll;
 const statuses={pending:'等待处理',running:'正在处理',success:'已完成',failed:'处理失败'};
 function stopStudyPolling(){clearTimeout(studyPoll);}
-function pollStudy(callback){stopStudyPolling();const scope=viewScope();studyPoll=setTimeout(async()=>{if(!state.user||!sameView(scope))return;try{await callback();}catch(e){if(sameView(scope))toast(e.message);}},3000);}
+function pollStudy(callback,delayMs=3000){
+  stopStudyPolling();
+  const scope=viewScope();
+  studyPoll=setTimeout(async()=>{
+    if(!state.user||!sameView(scope))return;
+    try{await callback();}
+    catch(e){if(sameView(scope))toast(e.message);}
+  },delayMs);
+}
 function renderNoCourse(){$('#workspace').innerHTML=heading('01','我的课程','')+'<section class="panel empty"><strong>暂无课程</strong><button class="btn" data-action="new-course">＋ 创建课程</button></section>';}
 async function enterRoomObject(button){
   const world=button.closest('.room-world'),view=button.dataset.view;
@@ -247,7 +255,15 @@ async function uploadMaterialBatch(form,scope){
     render();
   }
 }
-function taskStatus(task,attachmentOnly=false){if(attachmentOnly||task?.parameters?.attachment_only)return '<span class="pill status-attachment">仅附件</span>';if(!task)return '';return `<span class="pill status-${task.status} ${task.mode==='mock'?'mock':''}">${task.mode==='local'?'本地文字已收录':statuses[task.status]}${task.status==='running'?' · '+task.progress+'%':''}${task.mode==='mock'?' · 离线示例':''}</span>${task.error?`<p class="error">${esc(task.error)}</p>`:''}${task.status==='failed'?`<button class="btn secondary" data-action="retry-task" data-id="${task.id}">重试</button>`:''}`;}
+function taskStatus(task,attachmentOnly=false){
+  if(attachmentOnly||task?.parameters?.attachment_only)return '<span class="pill status-attachment">仅附件</span>';
+  if(!task)return '';
+  let label=task.mode==='local'?'本地文字已收录':statuses[task.status];
+  if(task.status==='running'){
+    label=task.kind==='quiz'?'正在生成题目…':label+' · '+task.progress+'%';
+  }
+  return `<span class="pill status-${task.status} ${task.mode==='mock'?'mock':''}">${label}${task.mode==='mock'?' · 离线示例':''}</span>${task.error?`<p class="error">${esc(task.error)}</p>`:''}${task.status==='failed'?`<button class="btn secondary" data-action="retry-task" data-id="${task.id}">重试</button>`:''}`;
+}
 function recommendationCount(value){const n=Number(value);return Number.isSafeInteger(n)&&n>=0?n:0;}
 function recommendationPercent(value){const n=Number(value);return value!=null&&Number.isFinite(n)&&n>=0&&n<=1?Math.round(n*100)+'%':'暂无';}
 function recommendationSnapshotHTML(task){
@@ -705,13 +721,21 @@ function turnTextbookPage(button){
   image.src=`${pagePath}?page=${next}`;
 }
 async function pointSources(id,page=1){const scope=viewRequest('source-modal');const r=await api(`/knowledge-points/${id}/sources?page=${page}`);if(!currentRequest(scope))return;modal('知识点来源',r.items.map(s=>`<article class="source-chunk"><div class="small muted">${esc(s.location)} · 整理任务 #${s.task_id}</div><p class="message-content">${esc(s.content)}</p>${s.message_id?`<button class="btn quiet" data-action="open-conversation" data-id="${s.conversation_id}" data-message-id="${s.message_id}">定位原聊天 ↗</button>`:''}${s.material_id?`<button class="btn quiet" data-action="material-detail" data-id="${s.material_id}">查看课件 ↗</button>`:''}</article>`).join('')+`<p class="small muted">${r.total} 条来源 · 第 ${page} 页</p>${page>1?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page-1}">上一页</button>`:''}${page*20<r.total?`<button class="btn secondary" data-action="source-page" data-id="${id}" data-page="${page+1}">下一页</button>`:''}`);}
-async function loadAssessments(){const scope=viewRequest('assessments');const r=await api(`/courses/${state.course.id}/assessments?page=${state.page}`);if(!currentRequest(scope)||state.view!=='assessments')return;$('#assessment-list').innerHTML=r.items.map(t=>`<article class="panel study-card"><div class="row between wrap"><h3>${esc(t.title||'课程历史考察')}</h3>${taskStatus(t)}</div><p class="small muted">${fmt(t.created_at)} · ${t.parameters?.basis==='recommendation'?'推荐练习':t.parameters?.basis==='materials'?'根据课件':'根据历史'} · ${(t.status==='success'?t.question_count:t.parameters?.count)??0} 题</p>${recommendationSnapshotHTML(t)}<div class="row wrap"><button class="btn secondary" data-action="open-assessment" data-id="${t.id}">打开考察 ↗</button>${t.status==='success'?`<button class="btn quiet" data-export-context="assessment" data-export-id="${t.id}">导出本次考察</button>`:''}</div></article>`).join('')||'<div class="panel empty">还没有考察记录</div>';$('#assessment-list').innerHTML+=pagination(r.total,state.page,20,'study-page');if(r.items.some(t=>['pending','running'].includes(t.status)))pollStudy(loadAssessments);}
+async function loadAssessments(previousHTML=null){
+  const scope=viewRequest('assessments');
+  const r=await api(`/courses/${state.course.id}/assessments?page=${state.page}`);
+  if(!currentRequest(scope)||state.view!=='assessments')return;
+  const cards=r.items.map(t=>`<article class="panel study-card"><div class="row between wrap"><h3>${esc(t.title||'课程历史考察')}</h3>${taskStatus(t)}</div><p class="small muted">${fmt(t.created_at)} · ${t.parameters?.basis==='recommendation'?'推荐练习':t.parameters?.basis==='materials'?'根据课件':'根据历史'} · ${(t.status==='success'?t.question_count:t.parameters?.count)??0} 题</p>${recommendationSnapshotHTML(t)}<div class="row wrap"><button class="btn secondary" data-action="open-assessment" data-id="${t.id}">打开考察 ↗</button>${t.status==='success'?`<button class="btn quiet" data-export-context="assessment" data-export-id="${t.id}">导出本次考察</button>`:''}</div></article>`).join('')||'<div class="panel empty">还没有考察记录</div>';
+  const html=cards+pagination(r.total,state.page,20,'study-page');
+  if(html!==previousHTML)$('#assessment-list').innerHTML=html;
+  if(r.items.some(t=>['pending','running'].includes(t.status)))pollStudy(()=>loadAssessments(html));
+}
 function openAssessment(id,index=0,questionId=null){
   return navigate('assessment',{id,index,questionId});
 }
-async function renderAssessment(id,index=0,questionId=null){
+async function renderAssessment(id,index=0,questionId=null,previousStatus=null){
   const scope=viewRequest('assessment');
-  $('#workspace').innerHTML='<div class="loading"><span class="loading-mark"></span><strong>正在读取考察…</strong></div>';
+  if(previousStatus===null)$('#workspace').innerHTML='<div class="loading"><span class="loading-mark"></span><strong>正在读取考察…</strong></div>';
   let r;
   try{r=await api(`/assessments/${id}/questions`);}
   catch(error){
@@ -724,12 +748,19 @@ async function renderAssessment(id,index=0,questionId=null){
   const evidenceIndex=questionId==null?-1:r.items.findIndex(question=>question.id===Number(questionId));
   state.assessment=r;state.quizIndex=evidenceIndex>=0?evidenceIndex:Math.min(index,Math.max(0,r.items.length-1));
   const t=r.task,q=r.items[state.quizIndex];
-  const showStatus=['pending','running','failed'].includes(t.status);
+  const waiting=['pending','running'].includes(t.status)&&!q;
+  if(waiting){
+    pollStudy(()=>renderAssessment(id,index,questionId,t.status),1000);
+    if(previousStatus!==null){
+      if(t.status!==previousStatus)$('#assessment-wait-status').innerHTML=taskStatus(t);
+      return;
+    }
+  }
+  const showStatus=waiting||t.status==='failed';
   const exportAction=t.status==='success'&&r.items.length?`<button class="btn" data-export-context="assessment" data-export-id="${t.id}">导出本次考察</button>`:'';
-  $('#workspace').innerHTML=heading('04',esc(t.title||'考察准备中'),' ',`${exportAction}<button class="btn secondary" data-action="navigate" data-view="assessments">← 考察列表</button>`)+`${showStatus||t.recommendation?`<section class="panel study-card">${showStatus?taskStatus(t):''}${recommendationSnapshotHTML(t)}</section>`:''}`;
+  $('#workspace').innerHTML=heading('04',esc(t.title||'考察准备中'),' ',`${exportAction}<button class="btn secondary" data-action="navigate" data-view="assessments">← 考察列表</button>`)+`${showStatus||t.recommendation?`<section class="panel study-card">${waiting?`<span id="assessment-wait-status" role="status">${taskStatus(t)}</span>`:showStatus?taskStatus(t):''}${recommendationSnapshotHTML(t)}</section>`:''}`;
   if(!q){
-    if(['pending','running'].includes(t.status))pollStudy(()=>renderAssessment(id,index,questionId));
-    else if(t.status==='success')$('#workspace').innerHTML+='<div class="empty">本次考察暂无题目。</div>';
+    if(t.status==='success')$('#workspace').innerHTML+='<div class="empty">本次考察暂无题目。</div>';
     return;
   }
   if(q.question_type==='code'){
