@@ -241,6 +241,8 @@ def test_textbook_chapter_notes_follow_course_catalog(client, db, course_id, mon
     assert partial['chapters'][0]['units'][1]['points'][0]['pages'] == [2]
     assert 'Queries retrieve data' not in partial['chapters'][0]['units'][1]['points'][0]['description']
     failure = False
+    assert client.post(url, params={'retry_failed': 'false'}).status_code == 202
+    assert study.claim(db, ids[1]) is None
     assert client.post(url).status_code == 202
     assert study.claim(db, ids[0]) is None
     study.process_task(db, study.claim(db, ids[1]))

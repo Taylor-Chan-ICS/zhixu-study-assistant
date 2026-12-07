@@ -474,6 +474,26 @@ async function renderNotebook(){
       }
     }
   }
+  if(!preset&&n.knowledge_source==='textbook'&&state.course?.name!=='数据库系统概论'&&
+    textbook?.chapter_notes_enabled&&textbook.chapters?.length&&
+    textbook.chapters.every(chapter=>chapter.status==='ready')){
+    const id=textbook.material_id;
+    let attempt=state.textbookNotesStart;
+    if(Number.isSafeInteger(id)&&id>0&&(!attempt||!sameView(attempt.scope)||attempt.id!==id)){
+      attempt={scope,id};
+      state.textbookNotesStart=attempt;
+      attempt.promise=post(`/materials/${id}/textbook-notes?retry_failed=false`).catch(error=>{
+        attempt.error=error.message||'暂时无法开始整理教材';
+      });
+    }
+    if(attempt&&attempt.id===id&&sameView(attempt.scope)){
+      await attempt.promise;
+      if(!currentRequest(scope))return;
+      textbook=attempt.error?{...textbook,notes_start_error:attempt.error}
+        :{...textbook,chapters:textbook.chapters.map(chapter=>({...chapter,status:'pending'}))};
+    }
+  }
+  state.notebook={...n,textbook_outline:textbook};
   const {outline,pointsHTML}=notebookSections(n,textbook,filter,openChapters,openNotebookOutline(textbook));
   $('#workspace').innerHTML=heading('03',title,intro,action)+keywords+`<div id="notebook-outline-content">${outline}</div><div id="knowledge-list" data-keyword="${esc(filter?.name)}">${pointsHTML}</div>`;
   if(['pending','running'].includes(textbook?.status)||textbook?.chapters?.some(t=>['pending','running'].includes(t.status))||n.tasks.some(t=>['pending','running'].includes(t.status)))pollStudy(renderNotebook);
@@ -528,6 +548,9 @@ function outlineBookUrl(book){
   const expected=`/api/v1/materials/${id}/original?inline=true`;
   return Number.isSafeInteger(id)&&id>0&&book.original_url===expected?expected:'';
 }
+function textbookChapterNoteCount(chapter){
+  return (chapter?.units||[]).reduce((count,unit)=>count+(unit.points?.length||0),0);
+}
 function notebookTextbookOutline(book,open=new Set(),matched=new Map()){
   const id=book.material_id,original=outlineBookUrl(book);
   const pdf=original?`<a class="btn secondary" href="${original}" target="_blank" rel="noopener noreferrer">打开教材 ↗</a>`:'';
@@ -538,17 +561,27 @@ function notebookTextbookOutline(book,open=new Set(),matched=new Map()){
   const chapters=book.chapters||[];
   const byPath=new Map(chapters.map(chapter=>[chapter.path,chapter]));
   const units=new Map(chapters.flatMap(chapter=>chapter.units.map(unit=>[unit.path,unit])));
+  const processingNotes=chapters.some(chapter=>['pending','running'].includes(chapter.status));
   const failedNotes=chapters.some(chapter=>chapter.status==='failed');
-  const canOrganize=state.course?.name!=='数据库系统概论'&&book.chapter_notes_enabled&&chapters.some(chapter=>['ready','failed'].includes(chapter.status));
-  const organize=canOrganize&&Number.isSafeInteger(id)&&id>0?`<button class="btn" data-action="organize-textbook" data-id="${id}">${failedNotes?'重试未完成章节':'逐章整理'}</button>`:'';
+  const canOrganize=state.course?.name!=='数据库系统概论'&&book.chapter_notes_enabled&&
+    (failedNotes||!processingNotes&&chapters.some(chapter=>chapter.status==='ready'));
+  const buttonName=book.notes_start_error?'重试整理教材':failedNotes?'重试未完成章节':'逐章整理';
+  const organize=canOrganize&&Number.isSafeInteger(id)&&id>0?`<button class="btn" data-action="organize-textbook" data-id="${id}">${buttonName}</button>`:'';
   const status=pending?'<p role="status" class="small muted">正在整理教材目录…</p>'
     :failed?`<p class="error">${esc(book.error||'教材目录整理失败')}</p>`
     :entries.length?'':'<p class="small muted">未读取到教材目录</p>';
+  const done=chapters.filter(chapter=>chapter.status==='success').length;
+  const count=chapters.reduce((total,chapter)=>total+textbookChapterNoteCount(chapter),0);
+  const progress=book.notes_start_error?`<p class="error" role="alert">${esc(book.notes_start_error)}</p>`
+    :processingNotes?`<p class="small muted" role="status">正在从教材提炼知识点。已整理 ${done} / ${chapters.length} 章，已有 ${count} 个知识点。</p>`
+    :count?`<p class="small muted">${count} 个教材知识点</p>`
+    :done===chapters.length&&done>0?'<p class="small muted">教材整理完成，未提取到知识点。</p>'
+    :chapters.length&&!book.chapter_notes_enabled?'<p class="small muted">连接在线 AI 后可整理教材正文。</p>':'';
   const items=notebookOutlineEntries(entries,original,open,'',byPath,units,matched);
   return `<section id="notebook-textbook" aria-labelledby="notebook-textbook-title" data-material-id="${Number.isSafeInteger(id)?id:''}">
     <div class="panel study-card">
       <div class="row between wrap"><h2 id="notebook-textbook-title">教材目录</h2><div class="row wrap">${pdf}${retry}${organize}</div></div>
-      <p class="small muted">${esc(book.title)}</p>${status}
+      <p class="small muted">${esc(book.title)}</p>${status}${progress}
     </div>${items}</section>`;
 }
 function notebookOutlineNotes(unit,original,path){
@@ -575,17 +608,19 @@ function notebookOutlineEntries(entries,original,open,prefix='',chapters=new Map
     const right=`<small>${linkLabel}</small>`;
     const label=preview?`<button ${preview}><span>${title}</span>${right}</button>`:`<div>${title}</div>`;
     const chapter=chapters.get(path);
+    const noteCount=textbookChapterNoteCount(chapter);
     const activity=chapter?.status==='failed'?`<p class="error">${esc(chapter.error||'本章整理失败')}</p>`
       :chapter?.status==='running'?'<p class="small muted" role="status">本章正在整理</p>'
       :chapter?.status==='pending'?'<p class="small muted">等待整理</p>':'';
     const notes=activity+notebookOutlineNotes(units.get(path),original,path);
     const coursePoints=(matched.get(path)||[]).map(notebookLeaf).join('');
-    if(!entry.children?.length&&!coursePoints){
+    if(!entry.children?.length&&!coursePoints&&!noteCount){
       return prefix?`<li class="knowledge-leaf">${label}${notes}</li>`:`<div class="panel study-card knowledge-leaf">${label}${notes}</div>`;
     }
     const source=preview?`<li class="knowledge-leaf"><button ${preview}><span>${pageLabel||'本章'}</span>${right}</button></li>`:'';
+    const labelParts=[pageLabel,noteCount?`${noteCount} 个知识点`:''].filter(Boolean).join(' · ');
     const branch=`<details class="knowledge-chapter" data-outline-path="${path}"${open.has(path)?' open':''}>
-      <summary><span>${title}</span>${pageLabel?`<small>${pageLabel}</small>`:''}</summary>
+      <summary><span>${title}</span>${labelParts?`<small>${labelParts}</small>`:''}</summary>
       <ul class="knowledge-branches">${source}${notes?`<li>${notes}</li>`:''}${notebookOutlineEntries(entry.children||[],original,open,path+'.',chapters,units,matched)}${coursePoints}</ul>
     </details>`;
     return prefix?`<li>${branch}</li>`:branch;
@@ -889,7 +924,10 @@ document.addEventListener('click',async e=>{
       b.disabled=true;
       try{
         await post(`/materials/${Number(b.dataset.id)}/textbook-notes`);
-        if(sameView(scope))await renderNotebook();
+        if(sameView(scope)){
+          state.textbookNotesStart={scope,id:Number(b.dataset.id),promise:Promise.resolve()};
+          await renderNotebook();
+        }
       }finally{b.disabled=false;}
     }
     if(a==='outline-textbook')openOutlineTextbook(b.dataset.outlinePath,b.dataset.notePage?Number(b.dataset.notePage):null);

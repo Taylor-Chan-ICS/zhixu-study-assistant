@@ -522,6 +522,61 @@ test('textbook priority keeps courseware points out while the textbook is pendin
     assert.doesNotMatch(html,/课件术语/);
   }
 });
+function textbookNotebook(status='ready'){
+  return {knowledge_source:'textbook',points:[],keywords:[],tasks:[],textbook_outline:{
+    material_id:53,title:'宏观经济学',status:'success',chapter_notes_enabled:true,
+    original_url:'/api/v1/materials/53/original?inline=true',
+    entries:[{title:'第1章 经济模型',page:1,children:[{title:'1.1 模型与变量',page:2}]}],
+    chapters:[{path:'0',status,units:[]}],
+  }};
+}
+function startTextbookNotebookRender(h,notebook){
+  const next=h.requests.length;
+  const render=h.run('renderNotebook()');
+  h.requests[next].resolve(notebook);
+  h.requests[next+1].resolve([]);
+  return render;
+}
+test('opening a ready textbook starts notes once and displays partial results on polling',async()=>{
+  const h=harness();
+  h.run("state.course.name='中级宏观经济学';beginView('notebook');globalThis.nextPoll=null;pollStudy=fn=>{nextPoll=fn}");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const first=startTextbookNotebookRender(h,textbookNotebook());
+  await new Promise(setImmediate);
+  assert.equal(h.requests[2].url,'/materials/53/textbook-notes?retry_failed=false');
+  assert.equal(h.requests[2].options.method,'POST');
+  const concurrent=startTextbookNotebookRender(h,textbookNotebook());
+  await new Promise(setImmediate);
+  assert.equal(h.requests.length,5);
+  h.requests[2].resolve({material_id:53,chapters:1});
+  await Promise.all([first,concurrent]);
+  assert.match(h.node('#workspace').innerHTML,/正在从教材提炼知识点。已整理 0 \/ 1 章/);
+  assert.doesNotMatch(h.node('#workspace').innerHTML,/逐章整理/);
+
+  const next=h.requests.length;
+  const partial=h.run('nextPoll()');
+  const payload=textbookNotebook('running');
+  payload.textbook_outline.chapters[0].units=[{path:'0.0',start:2,end:3,status:'success',points:[
+    {name:'内生变量',description:'在模型内部决定的变量。',pages:[2]},
+  ]}];
+  h.requests[next].resolve(payload);
+  h.requests[next+1].resolve([]);
+  await partial;
+  assert.match(h.node('#workspace').innerHTML,/已有 1 个知识点[\s\S]*第1章 经济模型[\s\S]*1\.1 模型与变量[\s\S]*内生变量/);
+  assert.match(h.node('#workspace').innerHTML,/data-note-page="2"/);
+});
+test('a textbook auto-start error offers a retry without submitting again on rerender',async()=>{
+  const h=harness();
+  h.run("state.course.name='中级宏观经济学';beginView('notebook')");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const render=startTextbookNotebookRender(h,textbookNotebook());
+  await new Promise(setImmediate);
+  h.requests[2].reject(new Error('暂时无法连接'));
+  await render;
+  await startTextbookNotebookRender(h,textbookNotebook());
+  assert.equal(h.requests.filter(request=>request.options?.method==='POST').length,1);
+  assert.match(h.node('#workspace').innerHTML,/重试整理教材[\s\S]*暂时无法连接/);
+});
 test('notebook keeps knowledge points and keywords supplied by the active DOCX textbook',async()=>{
   const h=harness();
   h.run("state.course.name='国际金融学';beginView('notebook')");

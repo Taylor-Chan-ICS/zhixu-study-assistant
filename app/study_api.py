@@ -391,7 +391,8 @@ def request_textbook_outline(mid: int, user: User = Depends(current_user), db: D
 
 
 @router.post('/materials/{mid}/textbook-notes', status_code=202)
-def request_textbook_notes(mid: int, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+def request_textbook_notes(mid: int, retry_failed: bool = True, user: User = Depends(current_user),
+                           db: DBSession = Depends(get_db)):
     cid = lock_material_course(db, user, mid)
     if uses_preset_catalog(db, cid):
         raise HTTPException(409, study.PRESET_NOTES_NOTICE)
@@ -409,7 +410,7 @@ def request_textbook_notes(mid: int, user: User = Depends(current_user), db: DBS
         if task is None:
             study.create_task(db, cid, 'book_notes', f'book-notes-{mid}-{index}',
                               parameters={'chapter_index': index}, material_id=mid)
-        elif task.status == 'failed':
+        elif task.status == 'failed' and retry_failed:
             task.mode, task.status, task.error, task.token = config.MODE, 'pending', None, None
             task.parameters = {**task.parameters, 'ai_model': effective_model(user.ai_model)}
             task.updated_at = now()

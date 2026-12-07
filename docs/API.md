@@ -109,7 +109,7 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 | GET /materials/{id} | 原文片段分页、整理概要和归档状态 |
 | PATCH /materials/{id}/category | 设置 `category`，选择具体分类或使用 `auto` 重新归档 |
 | POST /materials/{id}/textbook-outline | 为 PDF 或 DOCX 教材创建或重试目录任务，按资料 ID 去重 |
-| POST /materials/{id}/textbook-notes | 在线 AI 模式下，为已读取目录的 PDF 教材逐章创建或重试整理任务。已完成章节和小节保留 |
+| POST /materials/{id}/textbook-notes | 在线 AI 模式下，为已读取目录的 PDF 教材逐章创建或重试整理任务。`retry_failed=false` 仅创建尚未开始的章节。已完成章节和小节保留 |
 | GET /materials/{id}/textbook-outline/page?page=N | 返回当前账号已整理的课程教材 PDF 原页图，`N` 从 1 开始，使用 PDF 的物理页码 |
 | GET /materials/{id}/file | 受登录权限保护的下载；上传资料为原文件，系统预置资料为明确命名的文字提取版 |
 | GET /materials/{id}/original | 当前用户私有原附件下载；inline=true 仅让 PDF 内联打开，支持 Range；其他格式下载 |
