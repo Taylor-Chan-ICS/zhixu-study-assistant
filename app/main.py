@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from . import config, ai, chat_stream, imports, study, material_attachments, diagrams, question_topics, grading, question_pdf
+from .admission import ApiAdmission
 from .growth import router as growth_router
 from .study_api import router as study_router
 from .ai_status import router as ai_status_router
@@ -53,6 +54,7 @@ async def lifespan(app):
 
 app = FastAPI(title='知序 · 个人学习助手', version='0.2.0', description='自建课程、课件知识整理、学习记忆与历史考察。', lifespan=lifespan)
 API = '/api/v1'
+app.add_middleware(ApiAdmission)
 app.include_router(draft_router)
 app.include_router(growth_router)
 app.include_router(study_router)
@@ -421,7 +423,7 @@ def reply_to_message(request, db, user, conversation, question):
                 return generation_result(session, saved)
             return do_generate(session, session.get(User, user_id), session.get(Conversation, cid), saved)
 
-    return chat_stream.response(generate)
+    return chat_stream.response(generate, request.state)
 
 
 def staged_attachments(db, cid, attachment_ids):

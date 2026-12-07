@@ -160,14 +160,31 @@ async function api(path, {responseType, ...options}={}){
   return data;
 }
 const post=(path,data)=>api(path,{method:'POST',body:data===undefined?undefined:JSON.stringify(data)});
-function postChat(path,data){
-  if(!globalThis.mobileStudy?.enabled()||!globalThis.ReadableStream||!globalThis.TextDecoder)return post(path,data);
-  return api(path,{
-    method:'POST',
-    body:data===undefined?undefined:JSON.stringify(data),
-    headers:{Accept:'application/x-ndjson'},
-    responseType:'chat-stream',
-  });
+async function postChat(path,data){
+  const stream=globalThis.mobileStudy?.enabled()&&globalThis.ReadableStream&&globalThis.TextDecoder;
+  const headers={'X-Chat-Ticket':crypto.randomUUID()};
+  let finished=false,timer;
+  async function checkQueue(){
+    try{
+      const {queued}=await api('/chat-queue',{headers});
+      if(finished)return;
+      const label=$('.thinking strong');
+      if(label)label.textContent=queued?'正在排队，最长等待 2 分钟…':'正在回答…';
+      if(queued)timer=setTimeout(checkQueue,5000);
+    }catch{/* A status check must not interrupt the answer. */}
+  }
+  timer=setTimeout(checkQueue,1500);
+  try{
+    return await api(path,{
+      method:'POST',
+      body:data===undefined?undefined:JSON.stringify(data),
+      headers:stream?{...headers,Accept:'application/x-ndjson'}:headers,
+      responseType:stream?'chat-stream':'json',
+    });
+  }finally{
+    finished=true;
+    clearTimeout(timer);
+  }
 }
 async function readChatStream(response){
   const reader=response.body.getReader(),decoder=new TextDecoder();

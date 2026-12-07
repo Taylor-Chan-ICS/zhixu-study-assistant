@@ -68,13 +68,13 @@ def provider_response(response, preview):
     raise httpx.ReadError('OpenAI stream ended before completion')
 
 
-def response(generate):
+def response(generate, state):
     # The FastAPI route runs in AnyIO's thread pool. Start generation before
     # returning the response so an early disconnect cannot cancel the write.
-    return run_sync(_start_response, generate)
+    return run_sync(_start_response, generate, state)
 
 
-def _start_response(generate):
+def _start_response(generate, state):
     loop = asyncio.get_running_loop()
     outgoing = asyncio.Queue(maxsize=1)
     listening = True
@@ -106,6 +106,7 @@ def _start_response(generate):
             publish({'type': 'error', 'message': '回答读取失败，请在历史会话中刷新。'})
 
     task = asyncio.create_task(complete())
+    state.chat_generation = task
     _generations.add(task)
     task.add_done_callback(_generations.discard)
 

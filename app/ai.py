@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 import httpx
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 from fastapi import HTTPException
 from . import config, materials, material_attachments, spreadsheets
 from .chat_stream import preview_sink, provider_response
@@ -568,6 +569,12 @@ def _generate(db, user, conv, question, context):
     for _ in range(3):
         if message_size(messages) > PROMPT_MAX_CHARS:
             raise AIError('本轮上下文超过处理上限，请缩小问题或检索范围后重试。')
+        # The pending question is already durable. Catalog, attachments and
+        # history tools only read, but each SELECT starts another transaction.
+        # End it before every network round. Format recovery below does no SQL.
+        # do_generate re-locks the message and verifies its lease before saving.
+        if isinstance(db, Session) and db.in_transaction():
+            db.rollback()
         result = completion(messages, used < 2)
         calls = result.get('tool_calls') or []
         if calls:
