@@ -118,28 +118,32 @@ def test_textbook_points_link_existing_and_new_questions_in_their_own_course(cli
         db.commit()
         return question, answer
 
-    old_question, old_answer = saved_pair('给我这张示意图。', '这是蒙代尔–弗莱明基本模型的示意图。')
+    old_question, old_answer = saved_pair('给我这张示意图。', '这是蒙代尔–弗莱明基本模型的示意图。短期物价固定，产品市场与货币市场同时均衡。')
     cleared, _ = saved_pair('解释蒙代尔—弗莱明模型', '这个问题是关于开放经济的。', manual=True)
     point_name = '蒙代尔-弗莱明模型的外生变量与两市场共同均衡'
     note = {'name': point_name, 'description': '小型开放经济的短期模型。'}
     generic = {'name': '模型', 'description': '用简化假设研究经济问题。'}
     broad_point = KnowledgePoint(course_id=course, name='模型', chapter='第一章', description=generic['description'])
-    db.add(broad_point)
+    specific_wrong = {'name': '固定汇率下的蒙代尔-弗莱明模型：固定名义汇率，货币供给调整',
+                      'description': '固定名义汇率时，货币供给调整。'}
+    wrong_point = KnowledgePoint(course_id=course, name=specific_wrong['name'], chapter='第一章',
+                                 description=specific_wrong['description'], textbook_generated=True)
+    db.add_all([broad_point, wrong_point])
     db.flush()
-    db.add_all([MessageKnowledgePoint(message_id=message.id, knowledge_point_id=broad_point.id, source='ai')
-                for message in (old_question, old_answer)])
+    db.add_all([MessageKnowledgePoint(message_id=message.id, knowledge_point_id=point.id, source='ai')
+                for message in (old_question, old_answer) for point in (broad_point, wrong_point)])
     task = StudyTask(course_id=course, material_id=book['id'], kind='book_notes', request_id='old-book-notes',
                      status='failed', mode='openai', parameters={'chapter_index': 0},
-                     result={'units': [], 'current_unit': {'path': '0', 'batches': 1, 'points': [generic, note]},
-                             'chat_catalog_indexed': True})
+                     result={'units': [], 'current_unit': {'path': '0', 'batches': 1, 'points': [generic, note, specific_wrong]},
+                             'chat_match_revision': 2})
     db.add(task)
     db.commit()
 
     assert study.index_legacy_book_notes(db)
     assert not study.index_legacy_book_notes(db)
     tags = client.get(f'{API}/knowledge-points', params={'course_id': course}).json()
-    assert [(tag['name'], tag['history_count']) for tag in tags] == [('模型', 0), (point_name, 2)]
-    point_id = tags[1]['id']
+    assert {tag['name']: tag['history_count'] for tag in tags} == {'模型': 0, point_name: 2, specific_wrong['name']: 0}
+    point_id = next(tag['id'] for tag in tags if tag['name'] == point_name)
     point_ref = {'id': point_id, 'name': point_name}
     for message in (old_question, old_answer):
         assert client.get(f'{API}/messages/{message.id}').json()['knowledge_points'] == [point_ref]
@@ -155,7 +159,7 @@ def test_textbook_points_link_existing_and_new_questions_in_their_own_course(cli
                        if message['role'] == 'user' and '"course_context"' in message['content'])
         assert point_name in context
         assert unrelated.name not in context
-        return {'content': '{"content":"这个模型用于小型开放经济。","knowledge_point_ids":[]}'}
+        return {'content': '{"content":"这个模型用于小型开放经济。","knowledge_point_ids":[' + str(wrong_point.id) + ']}'}
 
     monkeypatch.setattr(ai, 'completion', complete)
     opened = client.post(f'{API}/conversations/{conv}/messages', json={
@@ -171,7 +175,7 @@ def test_textbook_points_link_existing_and_new_questions_in_their_own_course(cli
     assert result['total'] == 6
     notebook = client.get(f'{API}/courses/{course}/notebook').json()
     assert notebook['points'] == []
-    assert notebook['textbook_outline']['chapters'][0]['units'][0]['points'] == [generic, note]
+    assert notebook['textbook_outline']['chapters'][0]['units'][0]['points'] == [generic, note, specific_wrong]
     assert client.delete(f"{API}/materials/{book['id']}").status_code == 204
     assert [point['name'] for point in client.get(f'{API}/courses/{course}/notebook').json()['points']] == [broad_point.name, unrelated.name]
     assert client.get(f'{API}/messages/{old_answer.id}').json()['knowledge_points'] == [point_ref]

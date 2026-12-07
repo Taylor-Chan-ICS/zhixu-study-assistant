@@ -239,7 +239,7 @@ def courses(user: User = Depends(current_user), db: DBSession = Depends(get_db))
 
 @app.get(API + '/knowledge-points')
 def knowledge_points(course_id: Optional[int] = None, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
-    """List course topics available for tagging and filtering saved messages."""
+    """List organized course topics and existing message tags for history filters."""
     course_id = own_course(db, user, course_id).id
     counts = (select(MessageKnowledgePoint.knowledge_point_id.label('point_id'), func.count().label('message_count'))
               .join(Message, Message.id == MessageKnowledgePoint.message_id).join(Conversation)
