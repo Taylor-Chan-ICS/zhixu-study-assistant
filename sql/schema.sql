@@ -341,7 +341,8 @@ CREATE TABLE public.knowledge_points (
     aliases jsonb NOT NULL,
     description text NOT NULL,
     catalog_number integer,
-    manually_edited boolean DEFAULT false NOT NULL
+    manually_edited boolean DEFAULT false NOT NULL,
+    textbook_generated boolean DEFAULT false NOT NULL
 );
 
 

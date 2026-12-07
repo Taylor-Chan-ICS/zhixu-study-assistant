@@ -15,7 +15,7 @@ from sqlalchemy import Integer, select, func, delete, update, or_, and_, literal
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
-from . import config, ai, chat_stream, imports, study, material_attachments, diagrams, question_topics, grading, question_pdf
+from . import config, ai, chat_stream, course_knowledge, imports, study, material_attachments, diagrams, question_topics, grading, question_pdf
 from .admission import ApiAdmission
 from .growth import router as growth_router
 from .study_api import router as study_router
@@ -28,7 +28,7 @@ from .models import (User, Course, Conversation, Message, KnowledgePoint, Messag
 from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs, QuestionExport, QuestionPDF
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_excerpt, history_excerpt_pattern, history_keyword_plan, history_query, valid_tags
-from .courses import own_course, ensure_default_course
+from .courses import own_course, ensure_default_course, uses_preset_catalog
 from .model_catalog import effective_model, validate_model_selection
 
 from contextlib import asynccontextmanager
@@ -239,6 +239,7 @@ def courses(user: User = Depends(current_user), db: DBSession = Depends(get_db))
 
 @app.get(API + '/knowledge-points')
 def knowledge_points(course_id: Optional[int] = None, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    """List current course topics and topics already linked to saved messages."""
     course_id = own_course(db, user, course_id).id
     counts = (select(MessageKnowledgePoint.knowledge_point_id.label('point_id'), func.count().label('message_count'))
               .join(Message, Message.id == MessageKnowledgePoint.message_id).join(Conversation)
@@ -247,7 +248,9 @@ def knowledge_points(course_id: Optional[int] = None, user: User = Depends(curre
     rows = db.execute(select(KnowledgePoint, func.coalesce(counts.c.message_count, 0))
                       .outerjoin(counts, counts.c.point_id == KnowledgePoint.id)
                       .where(KnowledgePoint.course_id == course_id).order_by(KnowledgePoint.catalog_number, KnowledgePoint.id)).all()
-    return [dict(id=p.id, name=p.name, chapter=p.chapter, aliases=p.aliases, description=p.description, catalog_number=p.catalog_number, history_count=count) for p, count in rows]
+    active_ids = {point.id for point in course_knowledge.active_points(db, course_id, [p for p, _ in rows])}
+    return [dict(id=p.id, name=p.name, chapter=p.chapter, aliases=p.aliases, description=p.description,
+                 catalog_number=p.catalog_number, history_count=count) for p, count in rows if p.id in active_ids or count]
 
 def expire_stale_generations(db, cid):
     db.execute(update(Message).where(Message.conversation_id == cid, Message.status == 'pending',
@@ -314,9 +317,11 @@ def message_diagram(mid: int, download: bool = Query(False), user: User = Depend
 @app.put(API + '/messages/{mid}/knowledge-points')
 def update_tags(mid: int, body: Tags, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     m = own_message(db, user, mid)
+    c = own_conv(db, user, m.conversation_id)
+    db.scalar(select(Course.id).where(Course.id == c.course_id).with_for_update())
+    db.refresh(m)
     if m.status == 'pending':
         raise HTTPException(409, '生成完成后可修改知识点')
-    c = own_conv(db, user, m.conversation_id)
     ids = valid_tags(db, c.course_id, body.knowledge_point_ids)
     db.execute(delete(MessageKnowledgePoint).where(MessageKnowledgePoint.message_id == mid))
     db.add_all([MessageKnowledgePoint(message_id=mid, knowledge_point_id=i, source='manual') for i in ids])
@@ -365,7 +370,13 @@ def do_generate(db, user, c, q):
         if current.status != 'pending' or current.generation_token != token:
             db.rollback()
             raise HTTPException(409, '生成任务已被其他请求接管，请刷新')
-        ids = valid_tags(db, c.course_id, answer.knowledge_point_ids)
+        ids = answer.knowledge_point_ids
+        if not uses_preset_catalog(db, c.course_id) and not any(
+            entry.get('tool') in {'assessment', 'search_history', 'learning_recommendation'} for entry in trace
+        ):
+            points = course_knowledge.active_points(db, c.course_id)
+            ids = course_knowledge.automatic_ids(points, q.content, answer.content, ids)
+        ids = valid_tags(db, c.course_id, ids)
         refs = set(answer.reference_ids)
         if not refs.issubset(allowed):
             raise ai.AIError('引用不属于本轮工具结果')

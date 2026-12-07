@@ -61,6 +61,7 @@ class KnowledgePoint(Base):
     __tablename__ = 'knowledge_points'
     catalog_number = Column(Integer)
     manually_edited = Column(Boolean, nullable=False, default=False)
+    textbook_generated = Column(Boolean, nullable=False, default=False, server_default='false')
     id = Column(Integer, primary_key=True)
     course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
     name = Column(String(100), nullable=False)

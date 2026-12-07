@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import List, Dict, Literal, Optional
 from pydantic import Field, model_validator
 from sqlalchemy import select, or_, and_, func, update
-from . import ai, config, grading, materials, material_attachments, question_topics
+from . import ai, config, course_knowledge, grading, materials, material_attachments, question_topics
 from .courses import uses_preset_catalog
 from .course_defaults import DEFAULT_KNOWLEDGE_POINTS
 from .db import Session
@@ -240,10 +240,14 @@ def claim(db, task_id=None):
     return task
 
 
-def heartbeat(db, task_id, token, result, progress):
+def heartbeat(db, task_id, token, result, progress, *, textbook_course_id=None):
+    if textbook_course_id is not None:
+        db.scalar(select(Course.id).where(Course.id == textbook_course_id).with_for_update())
     task=db.scalar(select(StudyTask).where(StudyTask.id==task_id).with_for_update().execution_options(populate_existing=True))
     if not task or task.token!=token or task.status!='running':
         raise ai.AIError('处理任务已由其他进程接管')
+    if textbook_course_id is not None:
+        index_saved_book_notes(db, task, result)
     task.result,task.progress,task.updated_at=result,progress,now()
     db.commit()
 
@@ -553,6 +557,35 @@ def chapter_batch_points(batch, filename, chapter, render_page):
     return points
 
 
+def index_saved_book_notes(db, task, result):
+    if not uses_preset_catalog(db, task.course_id):
+        added = course_knowledge.index_textbook_points(db, task, result)
+        if added:
+            book = material_knowledge_book(db, task.course_id)
+            if book and book[0].id == task.material_id:
+                course_knowledge.backfill_message_points(db, task.course_id, added)
+    result['chat_catalog_indexed'] = True
+
+
+def index_legacy_book_notes(db):
+    pending = (StudyTask.kind == 'book_notes', StudyTask.status.in_(('success', 'failed', 'pending')),
+               or_(StudyTask.result.has_key('units'), StudyTask.result.has_key('current_unit')),
+               ~StudyTask.result.has_key('chat_catalog_indexed'))
+    candidate = db.execute(select(StudyTask.id, StudyTask.course_id).where(*pending)
+                           .order_by(StudyTask.id).limit(1)).first()
+    if candidate is None:
+        return False
+    task_id, course_id = candidate
+    db.scalar(select(Course.id).where(Course.id == course_id).with_for_update())
+    task = db.scalar(select(StudyTask).where(StudyTask.id == task_id, *pending).with_for_update())
+    if task is not None:
+        result = dict(task.result or {})
+        index_saved_book_notes(db, task, result)
+        task.result = result
+    db.commit()
+    return True
+
+
 def organize_book_notes(db, task):
     from pypdf import PdfReader
     from . import textbook
@@ -578,6 +611,7 @@ def organize_book_notes(db, task):
     completed = list(result.get('units', []))
     result['units'] = completed
     title = entries[chapter_index]['title']
+    result['chapter_title'] = title
     db.commit()
 
     with path.open('rb') as stream:
@@ -612,7 +646,8 @@ def organize_book_notes(db, task):
                 completed.append({**output, 'status': status, 'points': list(notes.values())})
                 notes = {}
                 result.pop('current_unit', None)
-            heartbeat(db, task_id, token, result, int(99 * len(completed) / len(units)))
+            heartbeat(db, task_id, token, result, int(99 * len(completed) / len(units)),
+                      textbook_course_id=task.course_id)
 
     current = db.scalar(select(StudyTask).where(StudyTask.id == task_id).with_for_update()
                         .execution_options(populate_existing=True))
@@ -735,6 +770,8 @@ def start_worker():
         while not stopped.is_set():
             try:
                 with Session() as db:
+                    if index_legacy_book_notes(db):
+                        continue
                     task=claim(db)
                     if task:process_task(db,task)
                     else:stopped.wait(2)

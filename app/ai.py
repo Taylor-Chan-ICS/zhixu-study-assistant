@@ -12,7 +12,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
-from . import config, materials, material_attachments, spreadsheets
+from . import config, course_knowledge, materials, material_attachments, spreadsheets
 from .chat_stream import preview_sink, provider_response
 from .history import TZ, last_week, history_keyword_plan, history_query, match_tags
 from .schemas import SearchArgs, AIAnswer
@@ -500,9 +500,21 @@ def _generate(db, user, conv, question, context):
     plot_contract = DIAGRAM_CONTRACTS.get(required_kind) or (
         '用户只问概念时无需生成图。用户明确要求绘图时，按图的类型选用以下格式。'
         + COORDINATE_CONTRACT + GRAPH_CONTRACT)
-    catalog = [{'id': p.id, 'name': p.name, 'aliases': p.aliases, 'description': p.description[:300]} for p in db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == conv.course_id).order_by(KnowledgePoint.id))]
-    query_text = question.content.casefold()
-    catalog.sort(key=lambda p: -sum(bool(name) and name.casefold() in query_text for name in [p['name']] + p['aliases']))
+    points = list(db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == conv.course_id)
+                            .order_by(KnowledgePoint.id)))
+    custom = isinstance(db, Session) and not any(point.catalog_number is not None for point in points)
+    if custom:
+        points = course_knowledge.active_points(db, conv.course_id, points)
+        previous = next((message.content for message in reversed(context)
+                         if message.id != question.id and message.role == 'user'), '')
+        points = course_knowledge.rank_points(points, question.content, previous)
+    catalog = [{'id': p.id, 'name': p.name, 'aliases': p.aliases, 'description': p.description[:300]} for p in points]
+    if custom:
+        for record, point in zip(catalog, points):
+            record['chapter'] = point.chapter
+    else:
+        query_text = question.content.casefold()
+        catalog.sort(key=lambda p: -sum(bool(name) and name.casefold() in query_text for name in [p['name']] + p['aliases']))
     catalog = bounded_records(catalog, 8000, text_field='description', max_text=300)
     week_start, week_end = last_week()
     course = db.get(Course, conv.course_id)
@@ -529,6 +541,9 @@ def _generate(db, user, conv, question, context):
         '使用清晰的中文和 Markdown，SQL/代码使用带语言名的代码块；普通讲解先给结论，再解释条件或步骤，逐步引导按当前偏好组织。'
         r'数学公式使用 \(...\)，单独一行的公式使用 \[...\]。'
         '请控制篇幅，确保 JSON 和回答完整结束。' + ANSWER_CONTRACT + plot_contract)
+    if custom:
+        instruction += ('\n回答课程问题时，从 knowledge_catalog 选择问题实际涉及的知识点 id。'
+                        '遇到别称或承接上一问的追问，也选对应主题。仅在没有匹配的课程知识点时返回空数组。')
     # Never truncate the current problem: its final lines may contain essential SQL/constraints.
     attachment_docs = chat_attachment_context(db, question)
     attachment_ids = {d['id'] for d in attachment_docs}

@@ -7,8 +7,8 @@ import pytest
 from pypdf import PdfWriter
 from sqlalchemy import select
 
-from app import study
-from app.models import KnowledgePoint, StudyTask
+from app import ai, config, study
+from app.models import KnowledgePoint, Message, StudyTask
 
 
 API = '/api/v1'
@@ -98,6 +98,76 @@ def test_custom_notebook_prefers_textbook_and_resumes_courseware_when_removed(cl
     assert fallback['knowledge_source'] == 'materials'
     assert {p['name'] for p in fallback['points']} == {'第一份课件.txt', '第二份课件.txt', '我的课堂笔记'}
     assert calls == ['第一份课件.txt', '第二份课件.txt']
+
+
+def test_textbook_points_link_existing_and_new_questions_in_their_own_course(client, db, monkeypatch):
+    course = client.post(f'{API}/courses', json={'name': '中级宏观经济学'}).json()['id']
+    book = upload_textbook(client, course)
+    outline = client.post(f"{API}/materials/{book['id']}/textbook-outline").json()
+    study.process_task(db, study.claim(db, outline['id']))
+    conv = client.post(f'{API}/conversations', json={'title': '开放经济', 'course_id': course}).json()['id']
+
+    def saved_pair(text, reply, *, manual=False):
+        question = Message(conversation_id=conv, role='user', content=text,
+                           tool_trace=[{'tool': 'manual_tags'}] if manual else None)
+        db.add(question)
+        db.flush()
+        answer = Message(conversation_id=conv, role='assistant', content=reply, reply_to_id=question.id,
+                         tool_trace=[{'tool': 'manual_tags'}] if manual else None)
+        db.add(answer)
+        db.commit()
+        return question, answer
+
+    old_question, old_answer = saved_pair('给我这张示意图。', '这是蒙代尔–弗莱明基本模型的示意图。')
+    cleared, _ = saved_pair('解释蒙代尔—弗莱明模型', '这个问题是关于开放经济的。', manual=True)
+    point_name = '蒙代尔-弗莱明模型'
+    note = {'name': point_name, 'description': '小型开放经济的短期模型。'}
+    task = StudyTask(course_id=course, material_id=book['id'], kind='book_notes', request_id='old-book-notes',
+                     status='failed', mode='openai', parameters={'chapter_index': 0},
+                     result={'units': [], 'current_unit': {'path': '0', 'batches': 1, 'points': [note]}})
+    db.add(task)
+    db.commit()
+
+    assert study.index_legacy_book_notes(db)
+    assert not study.index_legacy_book_notes(db)
+    tags = client.get(f'{API}/knowledge-points', params={'course_id': course}).json()
+    assert [(tag['name'], tag['history_count']) for tag in tags] == [(point_name, 2)]
+    point_id = tags[0]['id']
+    point_ref = {'id': point_id, 'name': point_name}
+    for message in (old_question, old_answer):
+        assert client.get(f'{API}/messages/{message.id}').json()['knowledge_points'] == [point_ref]
+    assert client.get(f'{API}/messages/{cleared.id}').json()['knowledge_points'] == []
+
+    unrelated = KnowledgePoint(course_id=course, name='旧课件独有主题', chapter='补充', description='旧笔记')
+    db.add(unrelated)
+    db.commit()
+    monkeypatch.setattr(config, 'MODE', 'openai')
+
+    def complete(messages, tools):
+        context = next(message['content'] for message in messages
+                       if message['role'] == 'user' and '"course_context"' in message['content'])
+        assert point_name in context
+        assert unrelated.name not in context
+        return {'content': '{"content":"这个模型用于小型开放经济。","knowledge_point_ids":[]}'}
+
+    monkeypatch.setattr(ai, 'completion', complete)
+    opened = client.post(f'{API}/conversations/{conv}/messages', json={
+        'content': '蒙代尔—弗莱明模型适用于什么经济体？', 'request_id': 'new-book-question',
+    }).json()
+    assert opened['question']['knowledge_points'] == opened['answer']['knowledge_points'] == [point_ref]
+    plotted = client.post(f'{API}/conversations/{conv}/messages', json={
+        'content': '请画蒙代尔–弗莱明模型示意图', 'request_id': 'new-book-diagram',
+    }).json()
+    assert plotted['answer']['diagram']
+    assert plotted['question']['knowledge_points'] == plotted['answer']['knowledge_points'] == [point_ref]
+    result = client.get(f'{API}/history', params={'course_id': course, 'knowledge_point_ids': point_id}).json()
+    assert result['total'] == 6
+    notebook = client.get(f'{API}/courses/{course}/notebook').json()
+    assert notebook['points'] == []
+    assert notebook['textbook_outline']['chapters'][0]['units'][0]['points'] == [note]
+    assert client.delete(f"{API}/materials/{book['id']}").status_code == 204
+    assert [point['name'] for point in client.get(f'{API}/courses/{course}/notebook').json()['points']] == [unrelated.name]
+    assert client.get(f'{API}/messages/{old_answer.id}').json()['knowledge_points'] == [point_ref]
 
 
 def test_database_preset_keeps_its_knowledge_points_and_existing_study_flow(client, db, monkeypatch):

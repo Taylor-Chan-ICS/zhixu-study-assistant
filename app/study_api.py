@@ -142,9 +142,14 @@ def notebook_textbook_outline(db, cid, *, preset, available):
         notes = book_notes_tasks(db, material)
         for index in range(len(entries)):
             job = notes.get(index)
+            result = (job.result or {}) if job else {}
+            units = list(result.get('units', []))
+            partial = result.get('current_unit', {})
+            if partial.get('points'):
+                units.append({'path': partial['path'], 'status': 'running', 'points': partial['points']})
             chapters.append({'path': str(index), 'status': job.status if job else 'ready',
                              'error': job.error if job else None,
-                             'units': (job.result or {}).get('units', []) if job else []})
+                             'units': units})
     return {
         'material_id': material.id, 'title': material_filename(material, filename),
         'status': task.status if task else 'ready',
@@ -640,6 +645,9 @@ def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
                 StudyTask.course_id == cid, StudyTask.material_id == book[0].id, StudyTask.kind == 'material')))
         supported_ids = {row.knowledge_point_id for row in evidence if row.task_id in book_task_ids}
         points = [point for point in points if point.manually_edited or point.id in supported_ids]
+    elif any(point.textbook_generated for point in points):
+        from .course_knowledge import active_points
+        points = active_points(db, cid, points)
     visible_ids = {point.id for point in points}
     keywords={}
     counts = {}
@@ -688,8 +696,12 @@ def point_sources(pid:int,page:int=Query(1,ge=1),user:User=Depends(current_user)
     for e in db.scalars(q.order_by(KnowledgeEvidence.id.desc()).offset((page-1)*20).limit(20)):
         chunk=db.get(MaterialChunk,e.chunk_id) if e.chunk_id else None
         message=db.get(Message,e.message_id) if e.message_id else None
+        task = db.get(StudyTask, e.task_id) if chunk is None and message is None else None
+        location = chunk.location if chunk else '历史消息快照'
+        if task is not None and task.kind == 'book_notes':
+            location = '教材知识卡片'
         items.append(dict(id=e.id,task_id=e.task_id,message_id=e.message_id,conversation_id=message.conversation_id if message else None,
-            material_id=chunk.material_id if chunk else None,location=chunk.location if chunk else '历史消息快照',
+            material_id=chunk.material_id if chunk else None,location=location,
             content=e.source_snapshot,keywords=e.keywords))
     return dict(items=items,page=page,page_size=20,total=db.scalar(select(func.count()).select_from(q.subquery())))
 
