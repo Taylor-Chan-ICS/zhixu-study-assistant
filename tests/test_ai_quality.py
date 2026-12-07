@@ -50,9 +50,12 @@ def test_only_textbook_extraction_extends_provider_read_timeout(monkeypatch, con
 
     def response(request):
         timeouts.append(request.extensions['timeout'])
-        output = json.dumps({'summary': '本批概要', 'points': []}, ensure_ascii=False)
+        payload = json.loads(json.loads(request.content)['input'][-1]['content'])
+        output = {'points': []}
+        if 'sections' not in payload:
+            output['summary'] = '本批概要'
         return httpx.Response(200, json={'status': 'completed', 'output': [
-            {'type': 'message', 'content': [{'type': 'output_text', 'text': output}]},
+            {'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(output)}]},
         ]})
 
     controlled_http(monkeypatch, response)
@@ -61,7 +64,9 @@ def test_only_textbook_extraction_extends_provider_read_timeout(monkeypatch, con
     sources = [{'id': 'p1', 'content': '教材正文', 'page': 1}]
 
     assert study.extract_batch(sources).summary == '本批概要'
-    assert study.extract_batch(sources, textbook_context={'section': '第一节'}).summary == '本批概要'
+    assert study.extract_book_note_batch('教材.pdf', '第一章', [
+        {'id': '0.0', 'title': '第一节', 'sources': [{'content': '教材正文'}]},
+    ]).points == []
 
     base_timeouts = dict.fromkeys(('connect', 'read', 'write', 'pool'), configured_timeout)
     assert timeouts == [base_timeouts, {**base_timeouts, 'read': max(configured_timeout, 90)}]
@@ -82,13 +87,28 @@ def test_provider_timeout_retries_are_bounded(monkeypatch, textbook, expected_de
 
     with pytest.raises(ai.AIError, match='连接失败或超时') as error:
         if textbook:
-            study.extract_batch([{'id': 'p1', 'content': '教材正文'}], textbook_context={'section': '第一节'})
+            study.extract_book_note_batch('教材.pdf', '第一章', [
+                {'id': '0.0', 'title': '第一节', 'sources': [{'content': '教材正文'}]},
+            ])
         else:
             ai.completion([{'role': 'user', 'content': 'test'}], False)
 
     assert 'private upstream detail' not in str(error.value)
     assert len(calls) == len(expected_delays) + 1
     assert sleeps == expected_delays
+
+
+def test_textbook_batch_rejects_points_for_sections_outside_the_batch(monkeypatch):
+    point = {'section_id': '0.1', 'name': '其他小节', 'description': '不属于本批资料。'}
+    controlled_http(monkeypatch, lambda request: httpx.Response(200, json={
+        'status': 'completed', 'output': [{'type': 'message', 'content': [
+            {'type': 'output_text', 'text': json.dumps({'points': [point]})},
+        ]}],
+    }))
+    with pytest.raises(ai.AIError, match='不属于本批'):
+        study.extract_book_note_batch('教材.pdf', '第一章', [
+            {'id': '0.0', 'title': '第一节', 'sources': [{'content': '教材正文'}]},
+        ])
 
 
 @pytest.mark.parametrize('body', [

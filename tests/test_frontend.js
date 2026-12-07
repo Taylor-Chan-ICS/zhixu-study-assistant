@@ -444,8 +444,7 @@ test('course notebook ends at the chapter tree even when background jobs have re
   await loading;
   const html=h.node('#workspace').innerHTML;
   assert.match(html,/第1章 绪论/);
-  assert.match(html,/目录条目/);
-  assert.doesNotMatch(html,/逐章整理|organize-textbook|point-add|整理任务与覆盖范围|预置资料|来源编号|后台收录记录|c99/);
+  assert.doesNotMatch(html,/目录条目|逐章整理|organize-textbook|point-add|整理任务与覆盖范围|预置资料|来源编号|后台收录记录|c99/);
   assert.ok(html.endsWith('</details></div>'));
 });
 test('custom notebook groups chapter spacing variants without showing the material job panel',async()=>{
@@ -563,7 +562,7 @@ test('opening a ready textbook starts notes once and displays partial results on
   h.requests[next+1].resolve([]);
   await partial;
   assert.match(h.node('#workspace').innerHTML,/已有 1 个知识点[\s\S]*第1章 经济模型[\s\S]*1\.1 模型与变量[\s\S]*内生变量/);
-  assert.match(h.node('#workspace').innerHTML,/data-note-page="2"/);
+  assert.doesNotMatch(h.node('#workspace').innerHTML,/data-note-page/);
 });
 test('a textbook auto-start error offers a retry without submitting again on rerender',async()=>{
   const h=harness();
@@ -597,14 +596,19 @@ test('database system notebook keeps its existing catalog when the textbook is p
   h.run("state.course.name='数据库系统概论';beginView('notebook')");
   Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
   const loading=h.run('renderNotebook()');
-  const points=[{id:1,catalog_number:1,chapter:'第1章 绪论',name:'数据库定义',description:'数据库基础'}];
-  h.requests[0].resolve({points,keywords:[{name:'数据库',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
-    material_id:12,title:'数据库教材',status:'success',entries:[{title:'第1章 绪论',page:5,children:[]}],
+  const points=[{id:1,catalog_number:1,chapter:'第1章 绪论',name:'数据库定义',description:'数据库基础'},
+    {id:2,chapter:'第1章 绪论',name:'旧版生成条目'}];
+  h.requests[0].resolve({knowledge_source:'preset',points,keywords:[{name:'数据库',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
+    material_id:12,title:'数据库教材',status:'ready',chapter_notes_enabled:true,
+    entries:[{title:'第1章 绪论',page:5,children:[]}],chapters:[{path:'0',status:'ready',units:[]}],
   }});
   h.requests[1].resolve(points);
   await loading;
   const html=h.node('#workspace').innerHTML;
-  assert.match(html,/数据库教材[\s\S]*预置知识点[\s\S]*数据库定义/);
+  assert.equal(h.requests.length,2);
+  assert.equal((html.match(/<span>第1章 绪论<\/span>/g)||[]).length,1);
+  assert.match(html,/data-action="point-textbook"[^>]*data-id="1"[\s\S]*数据库定义[\s\S]*教材原文/);
+  assert.doesNotMatch(html,/数据库教材|旧版生成条目|逐章整理/);
   assert.match(html,/data-action="keyword"[^>]+data-word="数据库"/);
 });
 test('textbook chapter merging keeps unrelated material and keyword results available',async()=>{
@@ -642,21 +646,24 @@ test('textbook preview keeps its image and PDF jump in sync when turning pages',
   assert.equal(h.node('[data-textbook-original]').hash,'page=36');
   assert.equal(h.node('[data-textbook-page]').textContent,'PDF 第 36 页');
 });
-test('chapter notes appear under the textbook section and open their cited PDF page',async()=>{
+test('chapter notes appear as separate cards while textbook sections keep their preview',async()=>{
   const h=harness();
   h.run(`state.course.name='数据库原理选修'; beginView('notebook'); state.notebook={textbook_outline:{
     material_id:53, title:'通用数据库教材', status:'success', last_page:12, chapter_notes_enabled:true,
     original_url:'/api/v1/materials/53/original?inline=true',
     entries:[{title:'第1章 关系数据库',page:2,children:[{title:'1.1 关系',page:4,children:[]}]},{title:'第2章 查询',page:8,children:[]}],
     chapters:[{path:'0',status:'success',units:[{path:'0.0',start:4,end:7,status:'success',points:[
-      {name:'关系的定义',description:'关系是元组的集合。',pages:[6]}]}]}, {path:'1',status:'ready',units:[]}]
+      {name:'关系的定义',description:'关系是元组的集合。',pages:[6]},
+      {name:'元组',description:'关系中的一行。'}]}]}, {path:'1',status:'ready',units:[]}]
   }};`);
   const html=h.run('notebookTextbookOutline(state.notebook.textbook_outline)');
-  assert.match(html,/1\.1 关系[\s\S]*关系的定义[\s\S]*教材原文 · PDF 第 6 页/);
+  assert.match(html,/1\.1 关系[\s\S]*textbook-note[^>]*>\s*<strong>关系的定义<\/strong><p[^>]*>关系是元组的集合。<\/p>[\s\S]*textbook-note[^>]*>\s*<strong>元组<\/strong>/);
+  assert.doesNotMatch(html,/data-note-page|教材原文 · PDF 第 6 页/);
+  assert.match(html,/打开教材/);
   assert.match(html,/data-action="organize-textbook" data-id="53">逐章整理/);
   h.node('[data-textbook-image]').addEventListener=()=>{};
-  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'0.0',notePage:'6'}})}});
-  assert.match(h.node('#modal-content').innerHTML,/textbook-outline\/page\?page=6/);
+  await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'0.0'}})}});
+  assert.match(h.node('#modal-content').innerHTML,/textbook-outline\/page\?page=4/);
 });
 test('textbook outline preview is available in any course and labels unresolved locations',()=>{
   const h=harness();

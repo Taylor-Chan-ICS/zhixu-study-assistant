@@ -191,6 +191,9 @@ def test_textbook_chapter_notes_follow_course_catalog(client, db, course_id, mon
         ('one-a', '1.1 Relations', 1, 'A relation is a set of tuples.'),
         ('two', 'Chapter 2 Queries', 0, 'Queries retrieve data.'),
         ('two-a', '2.1 Selection', 1, 'Selection filters rows by a predicate.'),
+        ('two-b', '2.2 Projection', 1, 'Projection selects columns.'),
+        ('two-c', '2.3 Sorting', 1, 'Sorting orders the selected rows.'),
+        ('two-d', '2.4 Aggregation', 1, 'Aggregation combines multiple values.'),
     )
     for key, title, depth, definition in pages:
         pdf.bookmarkPage(key)
@@ -215,18 +218,21 @@ def test_textbook_chapter_notes_follow_course_catalog(client, db, course_id, mon
         return
     calls = []
     failure = True
+    definitions = {title: definition for _, title, _, definition in pages}
 
-    def completion(messages, tools, **options):
+    def completion(messages, tools, *, read_timeout):
+        assert read_timeout == 90
         payload = json.loads(messages[-1]['content'])
-        section = payload['section']
-        calls.append(section)
-        if failure and section == '2.1 Selection':
+        sections = payload['sections']
+        titles = tuple(section['title'] for section in sections)
+        calls.append(titles)
+        if failure and '2.4 Aggregation' in titles:
             raise ai.AIError('test retry')
-        sources = payload['sources']
-        assert sources[0]['page'] == [title for _, title, _, _ in pages].index(section) + 1
-        return {'content': json.dumps({'summary': 'summary', 'points': [{
-            'name': section, 'description': sources[0]['content'], 'source_ids': [sources[0]['id']],
-        }]})}
+        for section in sections:
+            assert section['sources'] == [{'content': section['title'] + '\n' + definitions[section['title']]}]
+        return {'content': json.dumps({'points': [{
+            'section_id': section['id'], 'name': section['title'], 'description': definitions[section['title']],
+        } for section in sections]})}
 
     monkeypatch.setattr(ai, 'completion', completion)
     assert client.post(url).status_code == 202
@@ -238,8 +244,11 @@ def test_textbook_chapter_notes_follow_course_catalog(client, db, course_id, mon
         study.process_task(db, study.claim(db, tid))
     partial = client.get(notebook_url).json()['textbook_outline']
     assert [chapter['status'] for chapter in partial['chapters']] == ['success', 'failed']
-    assert partial['chapters'][0]['units'][1]['points'][0]['pages'] == [2]
-    assert 'Queries retrieve data' not in partial['chapters'][0]['units'][1]['points'][0]['description']
+    assert partial['chapters'][0]['units'][1]['points'] == [
+        {'name': '1.1 Relations', 'description': definitions['1.1 Relations']},
+    ]
+    saved = partial['chapters'][1]['units']
+    assert [unit['title'] for unit in saved] == ['Chapter 2 Queries', '2.1 Selection', '2.2 Projection', '2.3 Sorting']
     failure = False
     assert client.post(url, params={'retry_failed': 'false'}).status_code == 202
     assert study.claim(db, ids[1]) is None
@@ -249,14 +258,21 @@ def test_textbook_chapter_notes_follow_course_catalog(client, db, course_id, mon
     complete = client.get(notebook_url).json()
     chapters = complete['textbook_outline']['chapters']
     assert [chapter['status'] for chapter in chapters] == ['success', 'success']
-    assert chapters[1]['units'][1]['points'][0]['pages'] == [4]
-    assert calls == ['Chapter 1 Databases', '1.1 Relations', 'Chapter 2 Queries', '2.1 Selection', '2.1 Selection']
+    assert chapters[1]['units'][:-1] == saved
+    assert chapters[1]['units'][-1]['points'] == [
+        {'name': '2.4 Aggregation', 'description': definitions['2.4 Aggregation']},
+    ]
+    assert calls == [
+        ('Chapter 1 Databases', '1.1 Relations'),
+        ('Chapter 2 Queries', '2.1 Selection', '2.2 Projection', '2.3 Sorting'),
+        ('2.4 Aggregation',), ('2.4 Aggregation',),
+    ]
     assert not any(point['catalog_number'] is not None for point in complete['points'])
     assert client.delete(API + f"/materials/{row['id']}").status_code == 204
     assert all(db.get(StudyTask, tid) is None for tid in ids)
 
 
-def test_bookmarked_scanned_textbook_uses_only_cited_page_image(client, db, course_id, monkeypatch):
+def test_bookmarked_scanned_textbook_uses_page_image_for_the_section(client, db, course_id, monkeypatch):
     archive = BytesIO()
     Image.new('RGB', (200, 200), 'white').save(archive, 'PDF')
     pdf = PdfWriter(clone_from=BytesIO(archive.getvalue()))
@@ -274,13 +290,16 @@ def test_bookmarked_scanned_textbook_uses_only_cited_page_image(client, db, cour
         rendered.append(page)
         return b'\xff\xd8\xffsample'
 
-    def completion(messages, tools, **options):
+    def completion(messages, tools, *, read_timeout):
+        assert read_timeout == 90
         parts = messages[-1]['content']
-        sources = json.loads(parts[0]['text'])['sources']
-        assert sources == [{'id': 'p1-scan', 'page': 1, 'content': '', 'scan': True}]
+        sections = json.loads(parts[0]['text'])['sections']
+        assert sections == [{'id': '0', 'title': '第一章 导言', 'next_heading': None,
+                             'sources': [{'image': '0:p1-scan'}]}]
+        assert parts[1]['text'].endswith('0:p1-scan')
         assert parts[-1]['type'] == 'input_image'
-        return {'content': json.dumps({'summary': 'summary', 'points': [
-            {'name': '测试知识点', 'description': '扫描页测试。', 'source_ids': ['p1-scan']},
+        return {'content': json.dumps({'points': [
+            {'section_id': '0', 'name': '测试知识点', 'description': '扫描页测试。'},
         ]})}
 
     monkeypatch.setattr(textbook, 'outline_page_image', render)
@@ -289,8 +308,50 @@ def test_bookmarked_scanned_textbook_uses_only_cited_page_image(client, db, cour
     tid = db.scalar(select(StudyTask.id).where(StudyTask.kind == 'book_notes', StudyTask.material_id == row['id']))
     study.process_task(db, study.claim(db, tid))
     result = client.get(API + f'/courses/{course_id}/notebook').json()['textbook_outline']
-    assert result['chapters'][0]['units'][0]['points'][0]['pages'] == [1]
+    assert result['chapters'][0]['units'][0]['points'] == [{'name': '测试知识点', 'description': '扫描页测试。'}]
     assert rendered == [1]
+
+
+def test_textbook_notes_resume_a_checkpoint_made_before_sections_were_grouped(client, db, course_id, monkeypatch):
+    from app import textbook_notes
+
+    archive = BytesIO()
+    pdf = canvas.Canvas(archive)
+    pdf.bookmarkPage('first')
+    pdf.addOutlineEntry('Chapter 1 Markets', 'first')
+    pdf.drawString(50, 760, 'Chapter 1 Markets')
+    pdf.showPage()
+    pdf.save()
+    row = upload(client, course_id, 'Markets Textbook.pdf', body=archive.getvalue(), category='textbook')
+    base = API + f"/materials/{row['id']}"
+    outline = client.post(base + '/textbook-outline').json()
+    study.process_task(db, study.claim(db, outline['id']))
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    assert client.post(base + '/textbook-notes').status_code == 202
+    task = db.scalar(select(StudyTask).where(StudyTask.kind == 'book_notes', StudyTask.material_id == row['id']))
+    old_point = {'name': '已有知识点', 'description': '早先保存的说明。', 'pages': [1]}
+    task.result = {'units': [], 'current_unit': {'path': '0', 'batches': 1, 'points': [old_point]}}
+    db.commit()
+
+    skipped = '已处理正文' * 900
+    remaining = '尚未处理正文' * 750
+    monkeypatch.setattr(textbook_notes, 'unit_sources', lambda reader, unit: [
+        {'id': 'p1-1', 'page': 1, 'content': skipped},
+        {'id': 'p1-2', 'page': 1, 'content': remaining},
+    ])
+    new_point = {'name': '新增知识点', 'description': '续跑生成的说明。'}
+
+    def completion(messages, tools, *, read_timeout):
+        sections = json.loads(messages[-1]['content'])['sections']
+        assert len(sections) == 1
+        assert sections[0]['sources'] == [{'content': remaining}]
+        return {'content': json.dumps({'points': [{'section_id': sections[0]['id'], **new_point}]})}
+
+    monkeypatch.setattr(ai, 'completion', completion)
+    study.process_task(db, study.claim(db, task.id))
+    assert task.status == 'success', task.error
+    assert 'current_unit' not in task.result
+    assert task.result['units'][0]['points'] == [old_point, new_point]
 
 
 @pytest.mark.parametrize(('filename', 'category'), [

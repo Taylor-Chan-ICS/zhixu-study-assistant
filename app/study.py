@@ -37,6 +37,17 @@ class MaterialExtraction(Input):
     summary: str = Field(min_length=1, max_length=3000)
     points: List[Point] = Field(max_length=18)
 
+
+class BookPoint(Input):
+    section_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1, max_length=1800)
+
+
+class BookExtraction(Input):
+    points: List[BookPoint] = Field(max_length=24)
+
+
 MATERIAL_EXTRACTION_PROMPT = """你正在把一批课件原文整理成学生可以逐项复习的课程知识点。只依据本批 sources 中的教学内容，用中文写作，保留原文的专业术语、符号和单位。
 
 先通读本批片段，找出正文实际讲解的概念、原理、方法、判断依据或适用条件。一个知识点应能回答一个具体的学习问题。仅出现在封面、目录、教学目标、页眉页脚或参考书目中的词条跳过。例题中有明确讲解的规则可以提炼。孤立的题干、选项或例子不足以推出一般结论。
@@ -49,12 +60,11 @@ summary 用一至三句话概括本批实际讲清的内容。points 按知识�
 按以下结构返回 JSON。
 {"summary":"本批概要","points":[{"name":"知识点名称","chapter":"原文章名或学习要点","description":"原文支持的知识内容","keywords":["原文术语"],"source_ids":["本批来源id"]}]}"""
 
-TEXTBOOK_EXTRACTION_PROMPT = MATERIAL_EXTRACTION_PROMPT + (
-    '\n本次资料是教材中的一个目录条目。chapter 和 section 已从教材目录确定，只整理该条目正文。'
-    '来源 page 是 PDF 的物理页码；仅通过 source_ids 引用，正文不要猜测页码或补充其他章节的知识。'
-    '扫描页的图片按附带的 source id 对应。若本页混有前后小节，用 section 标题和 next_heading 限定范围，只整理该节正文。'
-    '看不清的内容、目录和章节标题本身不构成知识点。'
-)
+TEXTBOOK_EXTRACTION_PROMPT = """根据教材正文为学生整理可独立复习的知识点。sections 是本次读取的教材小节。
+分别阅读每节的 sources，只用该节正文讲解的概念、原理、条件或方法。扫描页用 image 对应的附件阅读，结合 title 和 next_heading 确定正文范围。
+一个知识点写一张卡片。name 使用原文术语，description 通常用一至三句中文写清定义、机制或步骤，保留关键条件、符号和单位。合并重复内容，跳过目录、复习提示和孤立例子。只输出原文支持的内容。
+按小节和正文顺序返回，优先选能独立考查的内容。本批最多 24 个知识点。没有正文支持的知识点时返回空数组。
+格式：{"points":[{"section_id":"对应 sections 中的 id","name":"知识点名称","description":"知识点讲解"}]}"""
 
 PRESET_NOTES_NOTICE = '本课程使用预置知识点，可直接查看清单及教材原页。'
 PRESET_MATERIAL_PROMPT = (
@@ -114,27 +124,31 @@ def json_model(instruction, payload, schema, *, images=(), read_timeout=None):
         raise ai.AIError('AI 返回结构不完整或字段不合法，请重试；没有保存无效整理或题目。')
 
 
-def extract_batch(sources, *, textbook_context=None, images=(), preset=False):
+def extract_batch(sources, *, preset=False):
     if config.MODE == 'mock':
         return MaterialExtraction(summary='离线流程示例：以下为原文摘录，未执行 AI 知识理解。', points=[] if preset else [Point(
             name='示例摘录 ' + s['id'], description=s['content'][:500], keywords=['离线示例'], source_ids=[s['id']]) for s in sources[:18]])
     payload = {'sources': sources}
-    options = {}
-    if textbook_context:
-        payload.update(textbook_context)
-        options['read_timeout'] = TEXTBOOK_READ_TIMEOUT
-    instruction = TEXTBOOK_EXTRACTION_PROMPT if textbook_context else MATERIAL_EXTRACTION_PROMPT
+    instruction = MATERIAL_EXTRACTION_PROMPT
     if preset:
         payload['catalog'] = [p.name for p in DEFAULT_KNOWLEDGE_POINTS]
         instruction = PRESET_MATERIAL_PROMPT
-    if images:
-        options['images'] = images
-    result = json_model(instruction, payload, MaterialExtraction, **options)
+    result = json_model(instruction, payload, MaterialExtraction)
     allowed = {s['id'] for s in sources}
     for point in result.points:
         if not set(point.source_ids).issubset(allowed) or any(not x.strip() or len(x) > 80 for x in point.keywords):
             raise ai.AIError('知识整理包含无效来源或关键词，未保存。')
     return result
+
+
+def extract_book_note_batch(filename, chapter, sections, *, images=()):
+    payload = {'textbook': filename, 'chapter': chapter, 'sections': sections}
+    extracted = json_model(TEXTBOOK_EXTRACTION_PROMPT, payload, BookExtraction,
+                           images=images, read_timeout=TEXTBOOK_READ_TIMEOUT)
+    allowed = {section['id'] for section in sections}
+    if any(point.section_id not in allowed for point in extracted.points):
+        raise ai.AIError('AI 返回了不属于本批的教材小节，请重试本章。')
+    return extracted
 
 
 def source_batches(sources, max_sources=12):
@@ -481,11 +495,69 @@ def organize_book_outline(db, task):
     db.commit()
 
 
+def chapter_note_parts(reader, units, completed, saved):
+    from .textbook_notes import unit_sources
+
+    for unit in units[completed:]:
+        sources = unit_sources(reader, unit) if unit['start'] is not None else []
+        max_sources = 2 if any(source.get('scan') for source in sources) else 12
+        # Keep the original part boundaries so existing chapter checkpoints still apply.
+        parts = list(source_batches(sources, max_sources))
+        consumed = saved['batches'] if saved.get('path') == unit['path'] else 0
+        if consumed >= len(parts):
+            yield unit, consumed, True, []
+        for number, part in enumerate(parts[consumed:], consumed + 1):
+            yield unit, number, number == len(parts), part
+
+
+def chapter_note_batches(parts):
+    batch, text_size, image_count = [], 0, 0
+    for part in parts:
+        sources = part[3]
+        size = sum(len(source['content']) for source in sources)
+        images = sum(bool(source.get('scan')) for source in sources)
+        if batch and (len(batch) >= 4 or text_size + size > 15000 or image_count + images > 2):
+            yield batch
+            batch, text_size, image_count = [], 0, 0
+        batch.append(part)
+        text_size += size
+        image_count += images
+    if batch:
+        yield batch
+
+
+def chapter_batch_points(batch, filename, chapter, render_page):
+    sections, images = {}, []
+    for unit, _, _, sources in batch:
+        if not sources:
+            continue
+        section_id = unit['path']
+        section = sections.setdefault(section_id, {
+            'id': section_id, 'title': unit['title'], 'next_heading': unit['stop_title'], 'sources': [],
+        })
+        for source in sources:
+            if source.get('scan'):
+                image_id = f"{section_id}:{source['id']}"
+                try:
+                    images.append((image_id, render_page(source['page'])))
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    raise ai.AIError('部分扫描页无法读取。请检查 PDF 原页预览后重试这一章。') from error
+                section['sources'].append({'image': image_id})
+            else:
+                section['sources'].append({'content': source['content']})
+    points = {}
+    if sections:
+        output = extract_book_note_batch(filename, chapter, list(sections.values()), images=images)
+        for point in output.points:
+            points.setdefault(point.section_id, []).append({'name': point.name, 'description': point.description})
+    return points
+
+
 def organize_book_notes(db, task):
     from pypdf import PdfReader
     from . import textbook
     from .study_api import book_outline_task, course_textbook
-    from .textbook_notes import chapter_units, unit_sources
+    from .textbook_notes import chapter_units
 
     task_id, token = task.id, task.token
     if uses_preset_catalog(db, task.course_id):
@@ -516,46 +588,31 @@ def organize_book_notes(db, task):
             page_count = min(page_count, textbook.CHAPTER_STARTS[12] + textbook.PAGE_OFFSET - 1)
         modified_ns = path.stat().st_mtime_ns
         units = chapter_units(entries, chapter_index, page_count)
-        for index, unit in enumerate(units):
-            if index < len(completed):
-                continue
-            output = {key: unit[key] for key in ('path', 'title', 'start', 'end')}
-            sources = unit_sources(reader, unit) if unit['start'] is not None else []
-            notes = {}
-            if sources:
-                saved = result.get('current_unit', {})
-                if saved.get('path') == unit['path']:
-                    notes = {point['name'].casefold(): point for point in saved['points']}
-                max_sources = 2 if any(source.get('scan') for source in sources) else 12
-                for batch_index, batch in enumerate(source_batches(sources, max_sources)):
-                    if saved.get('path') == unit['path'] and batch_index < saved['batches']:
-                        continue
-                    pages = {source['id']: source['page'] for source in batch}
-                    try:
-                        images = [(source['id'], textbook.outline_page_image(path, modified_ns, source['page']))
-                                  for source in batch if source.get('scan')]
-                    except (OSError, ValueError, KeyError, TypeError) as error:
-                        raise ai.AIError('部分扫描页无法读取。请检查 PDF 原页预览后重试这一章。') from error
-                    extracted = extract_batch(batch, textbook_context={
-                        'textbook': filename, 'chapter': title, 'section': unit['title'],
-                        'next_heading': unit['stop_title'],
-                    }, images=images)
-                    for point in extracted.points:
-                        note = {'name': point.name, 'description': point.description,
-                                'pages': sorted({pages[source_id] for source_id in point.source_ids})}
-                        previous = notes.get(point.name.casefold())
-                        if previous is None or len(point.description) > len(previous['description']):
-                            notes[point.name.casefold()] = note
-                    result['current_unit'] = {'path': unit['path'], 'batches': batch_index + 1,
-                                              'points': list(notes.values())}
-                    heartbeat(db, task_id, token, result, int(99 * index / len(units)))
-            if unit['start'] is None:
-                status = 'unresolved'
-            else:
-                status = 'success' if notes else 'unreadable'
-            completed.append({**output, 'status': status, 'points': list(notes.values())})
-            result.pop('current_unit', None)
-            heartbeat(db, task_id, token, result, int(99 * (index + 1) / len(units)))
+        saved = result.get('current_unit', {})
+        if len(completed) >= len(units) or saved.get('path') != units[len(completed)]['path']:
+            saved = {}
+        notes = {point['name'].casefold(): point for point in saved.get('points', [])}
+        parts = chapter_note_parts(reader, units, len(completed), saved)
+
+        def render_page(page):
+            return textbook.outline_page_image(path, modified_ns, page)
+
+        for batch in chapter_note_batches(parts):
+            points = chapter_batch_points(batch, filename, title, render_page)
+            for unit, number, finished, _ in batch:
+                for point in points.pop(unit['path'], []):
+                    key = point['name'].casefold()
+                    if key not in notes or len(point['description']) > len(notes[key]['description']):
+                        notes[key] = point
+                if not finished:
+                    result['current_unit'] = {'path': unit['path'], 'batches': number, 'points': list(notes.values())}
+                    continue
+                status = 'success' if notes else 'unresolved' if unit['start'] is None else 'unreadable'
+                output = {key: unit[key] for key in ('path', 'title', 'start', 'end')}
+                completed.append({**output, 'status': status, 'points': list(notes.values())})
+                notes = {}
+                result.pop('current_unit', None)
+            heartbeat(db, task_id, token, result, int(99 * len(completed) / len(units)))
 
     current = db.scalar(select(StudyTask).where(StudyTask.id == task_id).with_for_update()
                         .execution_options(populate_existing=True))

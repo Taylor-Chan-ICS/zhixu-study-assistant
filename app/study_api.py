@@ -631,8 +631,10 @@ def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
     book = course_textbook(db, cid)
     textbook_first = book is not None and not preset
     book_task_ids = set()
-    if textbook_first:
-        # PDF chapters have their own page-linked notes. A DOCX can use its extracted paragraphs.
+    if preset:
+        points = [point for point in points if point.catalog_number is not None]
+    elif textbook_first:
+        # PDF chapters have their own notes. A DOCX can use its extracted paragraphs.
         if Path(book[1]).suffix.lower() == '.docx':
             book_task_ids = set(db.scalars(select(StudyTask.id).where(
                 StudyTask.course_id == cid, StudyTask.material_id == book[0].id, StudyTask.kind == 'material')))

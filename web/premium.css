@@ -61,6 +61,8 @@ table{font-size:calc(13px + var(--workspace-font-step, 0px));line-height:1.7}.bt
 .knowledge-section>ul{margin-left:3px;padding-right:0}
 .knowledge-number{display:inline-block;margin-right:10px;font-variant-numeric:tabular-nums;font-size:calc(12px + var(--workspace-font-step, 0px));color:var(--muted)}
 .knowledge-leaf .message-content{margin:0 0 4px}
+.textbook-note{margin:6px 0;padding:10px 14px}
+.textbook-note .message-content{margin:2px 0 0}
 .textbook-point{display:flex;align-items:baseline;gap:.55rem;width:100%;text-align:left;border-radius:6px;color:var(--accent)}
 .textbook-point:hover,.textbook-point:focus-visible{background:var(--soft)}
 .textbook-point .knowledge-number,.textbook-point small{flex:none}

@@ -103,6 +103,11 @@ def test_custom_notebook_prefers_textbook_and_resumes_courseware_when_removed(cl
 def test_database_preset_keeps_its_knowledge_points_and_existing_study_flow(client, db, monkeypatch):
     courses = client.get(f'{API}/courses').json()
     cid = next(course['id'] for course in courses if course['name'] == '数据库系统概论')
+    notebook_url = f'{API}/courses/{cid}/notebook'
+    original = client.get(notebook_url).json()['points']
+    legacy = KnowledgePoint(course_id=cid, name='旧版自动整理的数据库定义', chapter=original[0]['chapter'])
+    db.add(legacy)
+    db.flush()
     book = upload_textbook(client, cid)
     assert client.post(f"{API}/materials/{book['id']}/textbook-notes").status_code == 409
     calls = []
@@ -114,8 +119,12 @@ def test_database_preset_keeps_its_knowledge_points_and_existing_study_flow(clie
     monkeypatch.setattr(study, 'extract_batch', extract)
     material = upload(client, cid, '课程课件.txt', '数据库完整性约束可以限制数据。'.encode())
     run_material_task(db, material)
-    notebook = client.get(f'{API}/courses/{cid}/notebook').json()
-    assert notebook['points'] and all(p['catalog_number'] is not None for p in notebook['points'])
+    notebook = client.get(notebook_url).json()
+    assert notebook['knowledge_source'] == 'preset'
+    assert [(p['id'], p['name'], p['chapter'], p['description']) for p in notebook['points']] == [
+        (p['id'], p['name'], p['chapter'], p['description']) for p in original
+    ]
+    assert db.get(KnowledgePoint, legacy.id) is not None
     assert calls == ['课程课件.txt']
 
 
