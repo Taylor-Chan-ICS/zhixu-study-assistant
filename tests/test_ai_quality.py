@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import httpx
 import pytest
 
-from app import ai, config
+from app import ai, config, study
 
 
 def controlled_http(monkeypatch, handler):
@@ -42,6 +42,53 @@ def test_rate_limit_waits_bounded_retry_after_then_recovers(monkeypatch):
     monkeypatch.setattr(ai.time, 'sleep', sleeps.append)
     assert ai.completion([{'role':'user', 'content':'test'}], False) == {'content':'{}'}
     assert len(calls) == 2 and sleeps == [1.0]
+
+
+@pytest.mark.parametrize('configured_timeout', [35, 120])
+def test_only_textbook_extraction_extends_provider_read_timeout(monkeypatch, configured_timeout):
+    timeouts = []
+
+    def response(request):
+        timeouts.append(request.extensions['timeout'])
+        output = json.dumps({'summary': '本批概要', 'points': []}, ensure_ascii=False)
+        return httpx.Response(200, json={'status': 'completed', 'output': [
+            {'type': 'message', 'content': [{'type': 'output_text', 'text': output}]},
+        ]})
+
+    controlled_http(monkeypatch, response)
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    monkeypatch.setattr(config, 'AI_TIMEOUT', configured_timeout)
+    sources = [{'id': 'p1', 'content': '教材正文', 'page': 1}]
+
+    assert study.extract_batch(sources).summary == '本批概要'
+    assert study.extract_batch(sources, textbook_context={'section': '第一节'}).summary == '本批概要'
+
+    base_timeouts = dict.fromkeys(('connect', 'read', 'write', 'pool'), configured_timeout)
+    assert timeouts == [base_timeouts, {**base_timeouts, 'read': max(configured_timeout, 90)}]
+
+
+@pytest.mark.parametrize(('textbook', 'expected_delays'), [(False, [0.5]), (True, [0.5, 1.0])])
+def test_provider_timeout_retries_are_bounded(monkeypatch, textbook, expected_delays):
+    calls = []
+    sleeps = []
+
+    def response(request):
+        calls.append(request)
+        raise httpx.ReadTimeout('private upstream detail', request=request)
+
+    controlled_http(monkeypatch, response)
+    monkeypatch.setattr(ai.time, 'sleep', sleeps.append)
+    monkeypatch.setattr(config, 'MODE', 'openai')
+
+    with pytest.raises(ai.AIError, match='连接失败或超时') as error:
+        if textbook:
+            study.extract_batch([{'id': 'p1', 'content': '教材正文'}], textbook_context={'section': '第一节'})
+        else:
+            ai.completion([{'role': 'user', 'content': 'test'}], False)
+
+    assert 'private upstream detail' not in str(error.value)
+    assert len(calls) == len(expected_delays) + 1
+    assert sleeps == expected_delays
 
 
 @pytest.mark.parametrize('body', [

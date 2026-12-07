@@ -357,7 +357,7 @@ def response_message(body, tools_enabled):
     return {'content': ''.join(texts)}
 
 
-def completion(messages, tools_enabled):
+def completion(messages, tools_enabled, *, read_timeout=None):
     if not config.API_KEY:
         raise AIError('尚未配置 OPENAI_API_KEY，请配置后重启服务。')
     model = _request_model.get() or config.MODEL
@@ -372,8 +372,14 @@ def completion(messages, tools_enabled):
         payload['stream'] = True
     request = dict(headers={'Authorization': 'Bearer ' + config.API_KEY}, json=payload)
     url = config.BASE_URL + '/responses'
-    with httpx.Client(timeout=config.AI_TIMEOUT) as client:
-        for attempt in range(2):
+    timeout = config.AI_TIMEOUT
+    attempts = 2
+    if read_timeout is not None:
+        timeout = httpx.Timeout(timeout, read=max(timeout, read_timeout))
+        attempts = 3
+    with httpx.Client(timeout=timeout) as client:
+        for attempt in range(attempts):
+            can_retry = attempt + 1 < attempts
             try:
                 if preview:
                     preview('')
@@ -396,7 +402,7 @@ def completion(messages, tools_enabled):
                         code = None
                     if code == 'insufficient_quota':
                         raise AIError('OpenAI 项目额度不足，请检查 API 账单或项目用量限制。')
-                    if status in (429, 500, 502, 503, 504) and attempt == 0:
+                    if status in (429, 500, 502, 503, 504) and can_retry:
                         try:
                             delay = max(0.25, float(response.headers.get('Retry-After', '0.5')))
                         except ValueError:
@@ -416,9 +422,9 @@ def completion(messages, tools_enabled):
                     reason = reasons.get(status, '模型服务暂时不可用，请稍后重试。')
                     raise AIError(f'OpenAI 请求失败（HTTP {status}）：{reason}')
             except (httpx.TimeoutException, httpx.TransportError):
-                if attempt:
+                if not can_retry:
                     raise AIError('OpenAI 连接失败或超时，请稍后重试。') from None
-                time.sleep(0.5)
+                time.sleep(0.5 * 2 ** attempt)
             except (AttributeError, ValueError, KeyError, IndexError, TypeError):
                 raise AIError('OpenAI 返回格式异常。') from None
 

@@ -216,7 +216,7 @@ def test_textbook_chapter_notes_follow_course_catalog(client, db, course_id, mon
     calls = []
     failure = True
 
-    def completion(messages, tools):
+    def completion(messages, tools, **options):
         payload = json.loads(messages[-1]['content'])
         section = payload['section']
         calls.append(section)
@@ -274,7 +274,7 @@ def test_bookmarked_scanned_textbook_uses_only_cited_page_image(client, db, cour
         rendered.append(page)
         return b'\xff\xd8\xffsample'
 
-    def completion(messages, tools):
+    def completion(messages, tools, **options):
         parts = messages[-1]['content']
         sources = json.loads(parts[0]['text'])['sources']
         assert sources == [{'id': 'p1-scan', 'page': 1, 'content': '', 'scan': True}]
