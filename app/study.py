@@ -559,18 +559,20 @@ def chapter_batch_points(batch, filename, chapter, render_page):
 
 def index_saved_book_notes(db, task, result):
     if not uses_preset_catalog(db, task.course_id):
-        added = course_knowledge.index_textbook_points(db, task, result)
-        if added:
+        indexed = course_knowledge.index_textbook_points(db, task, result,
+                                                         refresh_existing=result.get('chat_match_revision') != 2)
+        if indexed:
             book = material_knowledge_book(db, task.course_id)
             if book and book[0].id == task.material_id:
-                course_knowledge.backfill_message_points(db, task.course_id, added)
+                course_knowledge.backfill_message_points(db, task.course_id, indexed)
     result['chat_catalog_indexed'] = True
+    result['chat_match_revision'] = 2
 
 
 def index_legacy_book_notes(db):
     pending = (StudyTask.kind == 'book_notes', StudyTask.status.in_(('success', 'failed', 'pending')),
                or_(StudyTask.result.has_key('units'), StudyTask.result.has_key('current_unit')),
-               ~StudyTask.result.has_key('chat_catalog_indexed'))
+               ~StudyTask.result.contains({'chat_match_revision': 2}))
     candidate = db.execute(select(StudyTask.id, StudyTask.course_id).where(*pending)
                            .order_by(StudyTask.id).limit(1)).first()
     if candidate is None:

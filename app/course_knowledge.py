@@ -4,7 +4,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
@@ -13,8 +13,11 @@ from .models import Conversation, KnowledgeEvidence, KnowledgePoint, Message, Me
 
 IGNORED_PUNCTUATION = '\u002d\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uff0d·・ \t\r\n\u3000'
 TRANSLATION = str.maketrans('', '', IGNORED_PUNCTUATION)
-TOPIC_VARIANT = re.compile(r'(.{5,}?)(?:的(?:基本假设|基本框架|政策效应|均衡条件|定义|应用|图形)|基本模型图|模型示意图)$')
+TOPIC_VARIANT = re.compile(
+    r'(.{3,}?)(?:的(?:基本假设|基本框架|政策效应|均衡条件|定义|概念|分类|应用|图形)(?:与分类)?|基本模型图|模型示意图)$'
+)
 MODEL_VARIANT = re.compile(r'(.{5,}?)(?:基本|标准|一般)?模型$')
+MODEL_TOPIC = re.compile(r'([\u3400-\u9fff]{5,24}?)(?:基本|标准|一般)?模型')
 
 
 def normalized(text):
@@ -29,6 +32,18 @@ def labels(point):
         yield term
         if variant := TOPIC_VARIANT.fullmatch(term):
             yield variant[1]
+
+
+def model_topics(point):
+    for match in MODEL_TOPIC.finditer(normalized(point.name)):
+        subject = re.split('[的与和]', match[1])[-1]
+        if len(subject) >= 5:
+            yield subject
+
+
+def subject_score(point, text):
+    return max((len(term) + 2 for term in model_topics(point)
+                if re.search(re.escape(term) + r'(?:基本|标准|一般)?模型', text)), default=0)
 
 
 def exact_score(point, text):
@@ -62,25 +77,42 @@ def term_fragments(text):
 
 
 def rank_points(points, question, previous=''):
-    fragments = term_fragments(normalized(question))
+    compact = normalized(question)
+    fragments = term_fragments(compact)
 
     def score(point):
         terms = set().union(*(term_fragments(term) for term in labels(point)))
         details = term_fragments(normalized(point.chapter + ' ' + point.description[:300]))
-        return (-exact_score(point, question), -len(terms & fragments), -len(details & fragments),
+        return (-max(exact_score(point, question), subject_score(point, compact)), -len(terms & fragments), -len(details & fragments),
                 -exact_score(point, previous), point.id)
 
     return sorted(points, key=score)
 
 
 def automatic_ids(points, question, answer='', selected=()):
-    explicit = sorted(((exact_score(point, question), point.id) for point in points), reverse=True)
-    ids = [point_id for score, point_id in explicit if score]
-    available = {point.id for point in points}
+    explicit = {point.id: exact_score(point, question) for point in points}
+    ids = sorted((point_id for point_id, score in explicit.items() if score >= 3),
+                 key=lambda point_id: -explicit[point_id])
+    available = {point.id: point for point in points}
     ids.extend(point_id for point_id in selected if point_id in available)
+    compact = normalized(question + '\n' + answer)
+    fragments = term_fragments(compact)
+    candidates = []
+    for point in points:
+        subject = subject_score(point, compact)
+        if not subject or point.id in ids:
+            continue
+        title = term_fragments(normalized(point.name))
+        supporting = term_fragments(normalized(point.description[:400]))
+        candidates.append((subject, len(fragments & title), len(fragments & supporting), point.id))
+    if candidates and not any(subject_score(available[point_id], compact) for point_id in ids):
+        ids.insert(0, max(candidates)[-1])
+    if any(subject_score(available[point_id], compact) for point_id in ids):
+        ids = [point_id for point_id in ids if len(normalized(available[point_id].name)) > 3
+               or explicit[point_id] >= 3]
     if not ids and answer:
         matches = sorted(((exact_score(point, answer), point.id) for point in points), reverse=True)
-        ids.extend(point_id for score, point_id in matches if score >= 3)
+        ids.extend(point_id for score, point_id in matches if score >= 4)
     return list(dict.fromkeys(ids))[:6]
 
 
@@ -105,7 +137,7 @@ def active_points(db, course_id, points=None):
     return [point for point in points if point.manually_edited or point.id in supported_ids]
 
 
-def index_textbook_points(db, task, result):
+def index_textbook_points(db, task, result, *, refresh_existing=False):
     """Link saved cards once per task and reuse existing IDs for the same topic."""
     units = list(result.get('units', []))
     if current := result.get('current_unit'):
@@ -122,7 +154,7 @@ def index_textbook_points(db, task, result):
     linked = set(db.scalars(select(KnowledgeEvidence.knowledge_point_id)
                             .where(KnowledgeEvidence.task_id == task.id)))
     chapter = result.get('chapter_title') or units[0].get('title', '教材知识点')
-    added = []
+    indexed = {}
     for unit in units:
         for note in unit.get('points', []):
             key = normalized(note['name'])
@@ -137,14 +169,17 @@ def index_textbook_points(db, task, result):
                 db.add(KnowledgeEvidence(knowledge_point_id=point.id, task_id=task.id,
                                          source_snapshot=note['description'], keywords=[]))
                 linked.add(point.id)
-                added.append(point)
-    return added
+                indexed[point.id] = point
+            elif refresh_existing:
+                indexed[point.id] = point
+    return list(indexed.values())
 
 
-def backfill_message_points(db, course_id, points):
+def backfill_message_points(db, course_id, changed_points):
     """Recover explicit topic matches in saved Q&A without rerunning the model."""
     terms = set()
-    for point in points:
+    for point in changed_points:
+        terms.update(model_topics(point))
         for term in labels(point):
             if len(term) >= 3:
                 terms.add(term)
@@ -152,33 +187,43 @@ def backfill_message_points(db, course_id, points):
                 terms.add(model[1])
     if not terms:
         return
+    points = active_points(db, course_id)
+    broad_ids = {point.id for point in points if len(normalized(point.name)) <= 3}
     question, answer = aliased(Message), aliased(Message)
 
     def matches(message):
         content = func.translate(func.lower(message.content), IGNORED_PUNCTUATION, '')
         return or_(*(content.contains(term, autoescape=True) for term in sorted(terms)))
 
-    def missing_tags(message):
-        tags = exists().where(MessageKnowledgePoint.message_id == message.id)
+    def can_autofill(message):
+        human = exists().where(MessageKnowledgePoint.message_id == message.id, MessageKnowledgePoint.source == 'manual')
         manual = func.coalesce(message.tool_trace.contains([{'tool': 'manual_tags'}]), False)
-        return and_(~tags, ~manual)
+        return and_(~human, ~manual)
 
-    question_missing, answer_missing = missing_tags(question), missing_tags(answer)
-    pairs = db.execute(select(question, answer, question_missing, answer_missing)
+    question_auto, answer_auto = can_autofill(question), can_autofill(answer)
+    pairs = db.execute(select(question, answer, question_auto, answer_auto)
                        .join(Conversation, question.conversation_id == Conversation.id)
                        .join(answer, and_(answer.reply_to_id == question.id,
                                           answer.conversation_id == question.conversation_id))
                        .where(Conversation.course_id == course_id, question.role == 'user',
                               answer.role == 'assistant', question.status == 'success', answer.status == 'success',
-                              or_(question_missing, answer_missing), or_(matches(question), matches(answer))))
+                              or_(question_auto, answer_auto), or_(matches(question), matches(answer))))
     rows = []
+    obsolete = []
     for q, a, add_question, add_answer in pairs:
         if any(entry.get('tool') in {'assessment', 'search_history', 'learning_recommendation'}
                for entry in a.tool_trace or []):
             continue
         ids = automatic_ids(points, q.content, a.content)
-        for message, missing in ((q, add_question), (a, add_answer)):
-            if missing:
+        for message, allowed in ((q, add_question), (a, add_answer)):
+            if allowed:
+                if ids and broad_ids:
+                    obsolete.extend((message.id, point_id) for point_id in broad_ids.difference(ids))
                 rows.extend({'message_id': message.id, 'knowledge_point_id': point_id, 'source': 'ai'} for point_id in ids)
+    if obsolete:
+        key = tuple_(MessageKnowledgePoint.message_id, MessageKnowledgePoint.knowledge_point_id)
+        for index in range(0, len(obsolete), 500):
+            db.execute(delete(MessageKnowledgePoint).where(key.in_(obsolete[index:index+500]),
+                                                          MessageKnowledgePoint.source == 'ai'))
     for index in range(0, len(rows), 500):
         db.execute(insert(MessageKnowledgePoint).values(rows[index:index+500]).on_conflict_do_nothing())
