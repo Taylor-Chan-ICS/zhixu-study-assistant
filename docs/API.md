@@ -117,7 +117,7 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 | POST /study-tasks/{id}/retry | 失败或租约过期可重试；已完成返回原任务，活跃任务409 |
 | POST /courses/{id}/knowledge-points | 普通课程手动添加，填写 name、chapter、description。重名、已有别名或预置目录返回 409 |
 | POST /courses/{id}/memory | 已停用，返回 410 |
-| GET /courses/{id}/notebook | 知识点、持久化关键词、最近40个整理任务及覆盖范围。自建课程有可用教材时返回 `textbook_outline` |
+| GET /courses/{id}/notebook | 返回知识点、关键词、教材目录和整理任务。`knowledge_source` 为 `preset`、`textbook` 或 `materials` |
 | GET /knowledge-points/{id}/sources | 分页来源，含原文快照与消息/课件定位 |
 | PATCH /knowledge-points/{id} | name、chapter、description、merge_into?；人工修正或合并同课程知识点 |
 | POST /courses/{id}/assessments | request_id、basis=history/materials、count=1..10（默认5）、difficulty=基础/适中/进阶，以及历史时间/知识点筛选 |
@@ -136,6 +136,8 @@ GET /courses仅返回当前用户私有课程。旧集合接口不带course_id�
 资料分类为 `slides`（课件）、`classwork`（习题）、`lab`（实验）、`textbook`（教材）、`other`（其他）。传入具体分类会保存为手动分类。传入 `auto` 后，先按文件信息分类。名称含明确教材线索时直接归入教材，其余资料在在线模式下排队交给 AI。仅附件使用课程名及文件名，允许整理正文的资料可使用已提取的节选。省略 `category` 时按文件信息归档。资料返回 `category`、`category_source`（`manual`、`ai` 或 `rule`）和 `classification_pending`。
 
 课程优先使用最新一份可用的上传教材。目录取自 PDF 书签、可读目录页或 DOCX 标题结构，王珊扫描版沿用已有的课程索引。`page` 为已定位的 PDF 页码，`printed_page` 为书中印刷页码，`source_page` 为目录原页。`page` 未确认时可回到目录原页。PDF 教材的 `textbook_outline.chapters` 提供各章的整理状态与按小节保存的知识点，`points[].pages` 是支持该知识点的 PDF 原页页码。正文可使用文字层或渲染后的扫描页。
+
+有可用教材的自建课程按教材生成并展示知识点。PDF 使用逐章整理，DOCX 使用教材的正文整理任务。其余资料仍可提取可检索的正文，知识点整理延后到该课程没有可用教材时。既有课件知识点和来源保存在库中，人工维护的知识点仍可见。预置目录课程继续使用原有策略。
 
 普通上传文件保留 `/file` 原件下载兼容性，其 `text_file_url=null`，提取文字在详情片段中查看；只有预置文字资料的 `text_file_url` 指向真实文字文件。同一普通文件先仅保存附件、后请求自动整理时，保留原资料ID和原件，新增解析任务；重复请求不重复排队。不支持直接转换的附件明确返回409，不伪报已开始解析。
 

@@ -264,6 +264,40 @@ def save_evidence(db, task, batches, source_map):
                     source_snapshot=source['content'],keywords=list(dict.fromkeys(point.keywords))))
 
 
+def material_knowledge_book(db, course_id):
+    from .study_api import course_textbook
+
+    return None if uses_preset_catalog(db, course_id) else course_textbook(db, course_id)
+
+
+def material_knowledge_allowed(book, material_id):
+    return book is None or (book[0].id == material_id and Path(book[1]).suffix.lower() == '.docx')
+
+
+def resume_material_knowledge(db, course_id):
+    """Requeue text-only jobs if their course changes its textbook selection."""
+    db.flush()
+    book = material_knowledge_book(db, course_id)
+    tasks = update(StudyTask).where(
+        StudyTask.course_id == course_id, StudyTask.kind == 'material', StudyTask.status == 'success',
+        StudyTask.result['knowledge_deferred'].as_boolean().is_(True),
+    )
+    if book:
+        if not material_knowledge_allowed(book, book[0].id):
+            return
+        tasks = tasks.where(StudyTask.material_id == book[0].id)
+    db.execute(tasks.values(status='pending', mode=config.MODE, progress=0, result={}, updated_at=now()))
+
+
+def defer_material_knowledge(db, task):
+    if material_knowledge_allowed(material_knowledge_book(db, task.course_id), task.material_id):
+        return False
+    task.result = {'knowledge_deferred': True, 'notice': '正文已提取，知识点按教材整理。'}
+    task.status, task.progress, task.token, task.error = 'success', 100, None, None
+    db.commit()
+    return True
+
+
 def generate_quiz(db, task, sources, batches):
     # Explicit final selection budget; the UI reports exact sources actually used.
     selected=[];length=0
@@ -551,6 +585,14 @@ def _process_task(db, task):
                 for i,(location,content) in enumerate(chunks):
                     db.add(MaterialChunk(material_id=material.id,position=i,location=location,content=content))
                 db.commit()
+            db.scalar(select(Course.id).where(Course.id == course_id).with_for_update())
+            current = db.scalar(select(StudyTask).where(StudyTask.id == task_id).with_for_update()
+                                .execution_options(populate_existing=True))
+            if not current or current.token != token or current.status != 'running':
+                raise ai.AIError('处理任务已被接管')
+            if defer_material_knowledge(db, current):
+                return
+            db.commit()
             sources=chunk_sources(db,task)
         elif task.parameters.get('basis')=='recommendation':
             from .recommendation_service import revalidate_recommendation_sources
@@ -600,6 +642,8 @@ def _process_task(db, task):
                 raise ai.AIError('考察生成已被接管')
             result.update(output)
         else:
+            if defer_material_knowledge(db, task):
+                return
             result['batches'] = batches
             save_evidence(db,task,batches,source_map)
             result['summaries']=[b['summary'] for b in batches]

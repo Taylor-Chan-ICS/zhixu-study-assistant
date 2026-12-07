@@ -467,13 +467,16 @@ test('custom notebook groups chapter spacing variants without showing the materi
   assert.match(html,/2 个知识点/);
   assert.doesNotMatch(html,/资料整理进度|macro_ch_2\.pptx|OpenAI 连接失败或超时/);
 });
-test('macroeconomics notebook keeps chapter one and previews the selected textbook section',async()=>{
+test('macroeconomics notebook uses the textbook, keeps manual notes and previews the selected section',async()=>{
   const h=harness();
   h.run("state.course.name='中级宏观经济学';beginView('notebook')");
   Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
   const loading=h.run('renderNotebook()');
-  const points=[{id:1,chapter:'第一章  宏观经济学的科学',name:'宏观经济学的研究对象'}];
-  h.requests[0].resolve({points,keywords:[{name:'研究对象',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
+  const points=[
+    {id:1,chapter:'第一章  宏观经济学的科学',name:'课件生成的研究对象'},
+    {id:2,chapter:'第一章  宏观经济学的科学',name:'我的人工笔记',manually_edited:true},
+  ];
+  h.requests[0].resolve({knowledge_source:'textbook',points:[points[1]],keywords:[],tasks:[],textbook_outline:{
     material_id:53,title:'宏观经济学',status:'success',original_url:'/api/v1/materials/53/original?inline=true',
     entries:[
       {title:'第1章 宏观经济学科学',page:21,children:[{title:'1.1 宏观经济学家研究什么',page:22,children:[]}]},
@@ -481,15 +484,17 @@ test('macroeconomics notebook keeps chapter one and previews the selected textbo
         {title:'2.1 国内生产总值',page:35,printed_page:18,children:[]},
         {title:'2.2 消费者价格指数',page:39,children:[]}
       ]}
-    ]
+    ],chapters:[{path:'0',status:'success',units:[{path:'0.0',start:22,end:29,status:'success',points:[
+      {name:'教材正文提炼的知识点',description:'教材知识点说明',pages:[22]}
+    ]}]}]
   }});
   h.requests[1].resolve(points);
   await loading;
   const html=h.node('#workspace').innerHTML;
   assert.match(html,/第1章 宏观经济学科学[\s\S]+1\.1 宏观经济学家研究什么[\s\S]+第2章 宏观经济学的数据/);
-  assert.match(html,/data-action="keyword"[^>]+data-word="研究对象"/);
-  assert.match(html,/data-outline-path="0"[^>]*>[\s\S]*宏观经济学的研究对象[\s\S]*data-outline-path="1"/);
-  assert.doesNotMatch(html,/补充知识点|data-chapter="第一章/);
+  assert.match(html,/data-outline-path="0"[^>]*>[\s\S]*教材正文提炼的知识点[\s\S]*我的人工笔记[\s\S]*data-outline-path="1"/);
+  assert.match(html,/point-edit[^>]+data-id="2"/);
+  assert.doesNotMatch(html,/课件生成的研究对象|课件关键词|补充知识点|data-chapter="第一章/);
   assert.match(html,/data-action="outline-textbook" data-outline-path="1\.0"[^>]+><span>2\.1 国内生产总值<\/span><small>教材原文 ↗<\/small>/);
   h.node('[data-textbook-image]').addEventListener=()=>{};
   await h.dispatch('click',{target:{closest:()=>({dataset:{action:'outline-textbook',outlinePath:'1.0'}})}});
@@ -499,6 +504,53 @@ test('macroeconomics notebook keeps chapter one and previews the selected textbo
   assert.match(preview,/data-start="35" data-end="39" data-page="35"/);
   assert.match(preview,/src="\/api\/v1\/materials\/53\/textbook-outline\/page\?page=35"/);
   assert.match(preview,/href="\/api\/v1\/materials\/53\/original\?inline=true#page=35"/);
+});
+test('textbook priority keeps courseware points out while the textbook is pending or unreadable',async()=>{
+  for(const status of ['pending','failed']){
+    const h=harness();
+    h.run("state.course.name='国际金融学';beginView('notebook')");
+    Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+    const loading=h.run('renderNotebook()');
+    const points=[{id:1,chapter:'第1章 汇率',name:'课件术语'}];
+    h.requests[0].resolve({knowledge_source:'textbook',points:[],keywords:[],tasks:[],textbook_outline:{
+      material_id:9,title:'国际金融教材',status,entries:[],error:status==='failed'?'未读取到教材目录':null,
+    }});
+    h.requests[1].resolve(points);
+    await loading;
+    const html=h.node('#workspace').innerHTML;
+    assert.match(html,/国际金融教材/);
+    assert.doesNotMatch(html,/课件术语/);
+  }
+});
+test('notebook keeps knowledge points and keywords supplied by the active DOCX textbook',async()=>{
+  const h=harness();
+  h.run("state.course.name='国际金融学';beginView('notebook')");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const loading=h.run('renderNotebook()');
+  const points=[{id:1,chapter:'第1章 汇率',name:'汇率制度',evidence_count:1}];
+  h.requests[0].resolve({knowledge_source:'textbook',points,keywords:[{name:'固定汇率',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
+    material_id:9,title:'国际金融教材.docx',status:'success',entries:[{title:'第1章 汇率',children:[]}],
+  }});
+  h.requests[1].resolve(points);
+  await loading;
+  const html=h.node('#workspace').innerHTML;
+  assert.match(html,/data-action="keyword"[^>]+data-word="固定汇率"/);
+  assert.match(html,/国际金融教材\.docx[\s\S]*汇率制度[\s\S]*point-sources[^>]+data-id="1"/);
+});
+test('database system notebook keeps its existing catalog when the textbook is present',async()=>{
+  const h=harness();
+  h.run("state.course.name='数据库系统概论';beginView('notebook')");
+  Object.assign(h.node('#knowledge-list'),{dataset:{},querySelectorAll:()=>[]});
+  const loading=h.run('renderNotebook()');
+  const points=[{id:1,catalog_number:1,chapter:'第1章 绪论',name:'数据库定义',description:'数据库基础'}];
+  h.requests[0].resolve({points,keywords:[{name:'数据库',knowledge_point_ids:[1]}],tasks:[],textbook_outline:{
+    material_id:12,title:'数据库教材',status:'success',entries:[{title:'第1章 绪论',page:5,children:[]}],
+  }});
+  h.requests[1].resolve(points);
+  await loading;
+  const html=h.node('#workspace').innerHTML;
+  assert.match(html,/数据库教材[\s\S]*预置知识点[\s\S]*数据库定义/);
+  assert.match(html,/data-action="keyword"[^>]+data-word="数据库"/);
 });
 test('textbook chapter merging keeps unrelated material and keyword results available',async()=>{
   const h=harness();

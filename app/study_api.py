@@ -108,7 +108,7 @@ def course_textbook(db, cid, mid=None):
     if mid is not None:
         query = query.where(Material.id == mid)
     indexed_edition = None
-    for material, parameters in db.execute(query):
+    for material, parameters in db.execute(query.execution_options(populate_existing=True)):
         parameters = parameters or {}
         original = attachments.original_metadata(material, parameters)
         filename = original['filename'] if original else material.filename
@@ -124,8 +124,7 @@ def course_textbook(db, cid, mid=None):
     return indexed_edition
 
 
-def notebook_textbook_outline(db, cid, *, preset):
-    available = course_textbook(db, cid)
+def notebook_textbook_outline(db, cid, *, preset, available):
     if available is None:
         return None
     material, filename, path = available
@@ -305,6 +304,7 @@ async def upload_material(cid:int,file:UploadFile=File(...),attachment_only:bool
             if (category is not None and old.category_source != 'manual'
                     and (category != 'auto' or (old.category_source != 'ai' and not old.classification_request_id))):
                 assign_material_category(db,old,category,parameters)
+            study.resume_material_knowledge(db, cid)
             path.unlink(missing_ok=True)
             db.commit()
             return material_data(db,old)
@@ -351,20 +351,23 @@ def material_detail(mid:int,page:int=Query(1,ge=1),user:User=Depends(current_use
 
 @router.patch('/materials/{mid}')
 def rename_material(mid:int,body:MaterialRename,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    cid = lock_material_course(db, user, mid)
     m=own_material(db,user,mid,lock=True)
     task=material_task(db,mid)
     parameters=(task.parameters or {}) if task else {}
     set_material_display_name(m,body.display_name,parameters)
+    study.resume_material_knowledge(db, cid)
     db.commit()
     return material_data(db,m)
 
 @router.patch('/materials/{mid}/category')
 def change_material_category(mid:int,body:MaterialCategoryChange,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
-    lock_material_course(db,user,mid)
+    cid = lock_material_course(db,user,mid)
     m=own_material(db,user,mid,lock=True)
     if body.category != 'auto' or not m.classification_request_id:
         task=material_task(db,mid)
         assign_material_category(db,m,body.category,(task.parameters or {}) if task else {})
+        study.resume_material_knowledge(db, cid)
         db.commit()
     return material_data(db,m)
 
@@ -456,6 +459,7 @@ def delete_material(mid: int, user: User = Depends(current_user), db: DBSession 
     db.execute(update(StudyTask).where(StudyTask.material_id == mid).values(material_id=None))
     db.delete(material)
     db.flush()
+    study.resume_material_knowledge(db, cid)
     with attachments.remove_owned_file(material.storage_key):
         db.commit()
     try:
@@ -618,20 +622,40 @@ def assessments(cid:int,page:int=Query(1,ge=1),user:User=Depends(current_user),d
 
 @router.get('/courses/{cid}/notebook')
 def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db)):
+    """Return the knowledge notebook and its active `knowledge_source`."""
     own_course(db,user,cid)
     points=db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id==cid).order_by(KnowledgePoint.catalog_number, KnowledgePoint.id)).all()
     evidence=db.scalars(select(KnowledgeEvidence).join(KnowledgePoint).where(KnowledgePoint.course_id==cid).order_by(KnowledgeEvidence.id)).all()
+    preset = any(point.catalog_number is not None for point in points)
+    book = course_textbook(db, cid)
+    textbook_first = book is not None and not preset
+    book_task_ids = set()
+    if textbook_first:
+        # PDF chapters have their own page-linked notes. A DOCX can use its extracted paragraphs.
+        if Path(book[1]).suffix.lower() == '.docx':
+            book_task_ids = set(db.scalars(select(StudyTask.id).where(
+                StudyTask.course_id == cid, StudyTask.material_id == book[0].id, StudyTask.kind == 'material')))
+        supported_ids = {row.knowledge_point_id for row in evidence if row.task_id in book_task_ids}
+        points = [point for point in points if point.manually_edited or point.id in supported_ids]
+    visible_ids = {point.id for point in points}
     keywords={}
+    counts = {}
     for e in evidence:
+        if e.knowledge_point_id not in visible_ids:
+            continue
+        counts[e.knowledge_point_id] = counts.get(e.knowledge_point_id, 0) + 1
+        if textbook_first and e.task_id not in book_task_ids:
+            continue
         for word in e.keywords:
             keywords.setdefault(word,set()).add(e.knowledge_point_id)
     tasks=db.execute(select(StudyTask,Material.display_name,Material.filename).outerjoin(Material)
                      .where(StudyTask.course_id==cid,StudyTask.kind=='material')
                      .order_by(StudyTask.id.desc()).limit(40)).all()
     return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,catalog_number=p.catalog_number,manually_edited=p.manually_edited,
-                    evidence_count=sum(e.knowledge_point_id==p.id for e in evidence)) for p in points],
+                    evidence_count=counts.get(p.id, 0)) for p in points],
         keywords=[dict(name=k,knowledge_point_ids=sorted(v)) for k,v in keywords.items()],
-        textbook_outline=notebook_textbook_outline(db, cid, preset=any(p.catalog_number is not None for p in points)),
+        knowledge_source='preset' if preset else 'textbook' if textbook_first else 'materials',
+        textbook_outline=notebook_textbook_outline(db, cid, preset=preset, available=book),
         tasks=[dict(task_data(t),material_name=display_name or attachments.filename_basename(filename or ''))
                for t,display_name,filename in tasks])
 

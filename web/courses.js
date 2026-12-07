@@ -518,7 +518,8 @@ function notebookSections(notebook,book,filter,openChapters=new Set(),openOutlin
   }
   if(filter)for(const path of matched.keys())openOutline.add(path);
   const outline=book?notebookTextbookOutline(book,openOutline,matched):'';
-  const notes=outline&&remaining.length?`<h2 class="knowledge-part">${preset?'预置知识点':'补充知识点'}</h2>`:'';
+  const label=notebook.knowledge_source==='textbook'&&remaining.every(point=>point.manually_edited)?'人工笔记':'补充知识点';
+  const notes=outline&&remaining.length?`<h2 class="knowledge-part">${preset?'预置知识点':label}</h2>`:'';
   const pointsHTML=outline&&!remaining.length?'':notes+notebookPoints(remaining,openChapters,Boolean(filter));
   return {outline,pointsHTML};
 }
