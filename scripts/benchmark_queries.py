@@ -35,7 +35,8 @@ LIMIT :page_size OFFSET :page_offset''',
         'purpose': '课程历史：用户/课程/时间/正文 AND 筛选，倒序取 20 条',
         'sql': '''SELECT m.id, m.role, m.content, m.created_at
 FROM messages m JOIN conversations c ON c.id = m.conversation_id
-WHERE c.user_id = :user_id AND c.course_id = :course_id
+JOIN courses owner ON owner.id = c.course_id
+WHERE owner.user_id = :user_id AND c.course_id = :course_id
   AND m.status = 'success'
   AND m.created_at >= :start_time AND m.created_at <= :end_time
   AND m.content LIKE :pattern ESCAPE '/'
@@ -70,8 +71,8 @@ FROM generate_series(1,2) n'''))
 SELECT n, 1 + (n-1)/2, '基准合成课程 ' || n,
        '仅用于性能对照，不包含真实学习记录', TIMESTAMPTZ '2026-11-01 00:00:00+00'
 FROM generate_series(1,4) n'''))
-    conn.execute(text('''INSERT INTO conversations (id,user_id,course_id,title,created_at)
-SELECT n, 1 + ((n-1)%4)/2, 1 + ((n-1)%4), '基准合成会话 ' || n,
+    conn.execute(text('''INSERT INTO conversations (id,course_id,title,created_at)
+SELECT n, 1 + ((n-1)%4), '基准合成会话 ' || n,
        TIMESTAMPTZ '2026-11-01 00:00:00+00' + n * INTERVAL '1 minute'
 FROM generate_series(1,400) n'''))
     conn.execute(text('''INSERT INTO messages
