@@ -24,7 +24,7 @@ from .model_catalog import effective_model
 from .material_categories import CategoryChoice, infer_category
 from .schemas import Input, Attempt, SearchArgs
 from .models import (User, Course, Conversation, Message, Material, MaterialChunk, RemovedBuiltinMaterial, StudyTask, KnowledgePoint,
-    KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, AssessmentQuestion, AssessmentAttempt, now)
+    KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, AssessmentQuestionTopic, AssessmentQuestion, AssessmentAttempt, now)
 
 router=APIRouter(prefix='/api/v1')
 
@@ -765,6 +765,8 @@ def edit_point(pid:int,body:PointEdit,user:User=Depends(current_user),db:DBSessi
                 db.execute(insert(model).values(**{key:getattr(row,key),'knowledge_point_id':target.id,'source':row.source}).on_conflict_do_nothing())
             db.execute(delete(model).where(model.knowledge_point_id==p.id))
         db.execute(update(KnowledgeEvidence).where(KnowledgeEvidence.knowledge_point_id==p.id).values(knowledge_point_id=target.id))
+        db.execute(update(AssessmentQuestionTopic).where(
+            AssessmentQuestionTopic.knowledge_point_id == p.id).values(knowledge_point_id=target.id))
         target.aliases=list(dict.fromkeys(target.aliases+[p.name]+p.aliases))
         target.manually_edited=True;db.delete(p);db.commit()
         return dict(id=target.id,name=target.name)

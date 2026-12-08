@@ -80,7 +80,7 @@ def test_confirmed_online_intervals_overlap_gap_and_midnight(db, client, monkeyp
 
 def test_question_distribution_uses_latest_owned_score_and_custom_range(db, client):
     uid = db.scalar(select(User.id).where(User.login_name == 'demo_a'))
-    bank = db.scalar(select(QuestionBank).where(QuestionBank.user_id == uid))
+    bank = db.scalar(select(QuestionBank).join(Course).where(Course.user_id == uid))
     before = client.get(API + '/question-distribution?min_score=50&max_score=80').json()
     objective = Question(bank_id=bank.id, question_type='true_false', stem='成长统计客观题', answer='正确')
     subjective = Question(bank_id=bank.id, question_type='short_answer', stem='成长统计主观题', answer='解释')
@@ -137,8 +137,8 @@ def test_plan_uses_owned_evidence_once_per_shanghai_day(db, client, monkeypatch)
     for login in ('demo_a', 'demo_b'):
         uid = db.scalar(select(User.id).where(User.login_name == login))
         course = db.scalar(select(Course).where(Course.user_id == uid))
-        chat = Conversation(user_id=uid, course_id=course.id, title='成长记录')
-        bank = db.scalar(select(QuestionBank).where(QuestionBank.user_id == uid))
+        chat = Conversation(course_id=course.id, title='成长记录')
+        bank = db.scalar(select(QuestionBank).join(Course).where(Course.user_id == uid))
         q = Question(bank_id=bank.id, question_type='true_false', stem=login+' 的练习', answer='正确')
         db.add_all([chat, q])
         db.flush()
@@ -224,7 +224,7 @@ def test_growth_isolated_by_course_and_rejects_foreign_course(db, client, monkey
     assert any(item['id'] == created['id'] for item in shared)
     assert client.patch(API + '/todos/' + str(created['id']), params=params(second), json={'done': True}).json()['done']
     assert client.get(API + '/todos', params={**params(first), 'month': '2026-11-01'}).json()[0]['done']
-    bank = QuestionBank(user_id=uid, course_id=second.id, name='隔离测试题库', source_filename='test.txt')
+    bank = QuestionBank(course_id=second.id, name='隔离测试题库', source_filename='test.txt')
     db.add(bank); db.flush()
     question = Question(bank_id=bank.id, question_type='true_false', stem='只属于第二门课', answer='正确')
     db.add(question); db.flush()

@@ -1,8 +1,8 @@
 --
--- PostgreSQL database schema for Alembic revision 026_course_plan_key.
+-- PostgreSQL database schema for Alembic revision 029_assessment_topics.
 -- For the application, prefer `alembic upgrade head` on an empty database.
 -- If this SQL is used on an empty database, run
--- `alembic stamp 026_course_plan_key` afterward.
+-- `alembic stamp 029_assessment_topics` afterward.
 --
 
 \restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
@@ -22,25 +22,24 @@ SET xmloption = content;
 SET client_min_messages = warning;
 SET row_security = off;
 
---
--- Name: check_course_owner(); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.check_course_owner() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'public', 'pg_temp'
-    AS $$
-    BEGIN
-      IF NOT EXISTS(SELECT 1 FROM courses WHERE id=NEW.course_id AND user_id=NEW.user_id) THEN
-        RAISE EXCEPTION 'Course owner mismatch' USING ERRCODE='23514';
-      END IF;
-      RETURN NEW;
-    END; $$;
-
 
 --
 -- Name: check_study_integrity(); Type: FUNCTION; Schema: public; Owner: -
 --
+
+CREATE FUNCTION public.check_conversation_move() RETURNS trigger
+    LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM courses old_course JOIN courses new_course
+          ON new_course.id = NEW.course_id
+        WHERE old_course.id = OLD.course_id AND old_course.user_id <> new_course.user_id
+    ) THEN
+        RAISE EXCEPTION 'Cannot move a conversation to another user' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 CREATE FUNCTION public.check_study_integrity() RETURNS trigger
     LANGUAGE plpgsql
@@ -58,12 +57,13 @@ BEGIN
       WHERE q.id=NEW.question_id AND k.id=NEW.knowledge_point_id) INTO valid;
  ELSIF TG_TABLE_NAME = 'answer_attempts' THEN
    SELECT EXISTS(SELECT 1 FROM questions q JOIN question_banks b ON b.id=q.bank_id
-      WHERE q.id=NEW.question_id AND b.user_id=NEW.user_id) INTO valid;
+      JOIN courses c ON c.id=b.course_id
+      WHERE q.id=NEW.question_id AND c.user_id=NEW.user_id) INTO valid;
  ELSIF TG_TABLE_NAME = 'message_references' THEN
    SELECT EXISTS(SELECT 1 FROM messages a JOIN conversations ac ON ac.id=a.conversation_id
       JOIN messages s ON s.id=NEW.source_message_id JOIN conversations sc ON sc.id=s.conversation_id
       WHERE a.id=NEW.answer_message_id AND a.role='assistant' AND s.status='success'
-      AND ac.user_id=sc.user_id AND ac.course_id=sc.course_id) INTO valid;
+      AND ac.course_id=sc.course_id) INTO valid;
  ELSIF TG_TABLE_NAME = 'messages' THEN
    IF NEW.reply_to_id IS NULL THEN RETURN NEW; END IF;
    SELECT EXISTS(SELECT 1 FROM messages m WHERE m.id=NEW.reply_to_id AND m.role='user'
@@ -201,7 +201,6 @@ CREATE TABLE public.assessment_questions (
     options jsonb,
     answer text NOT NULL,
     explanation text NOT NULL,
-    knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
     CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
 );
@@ -233,7 +232,6 @@ ALTER SEQUENCE public.assessment_questions_id_seq OWNED BY public.assessment_que
 
 CREATE TABLE public.conversations (
     id integer NOT NULL,
-    user_id integer NOT NULL,
     course_id integer NOT NULL,
     title character varying(160) NOT NULL,
     created_at timestamp with time zone NOT NULL
@@ -514,11 +512,9 @@ ALTER SEQUENCE public.messages_id_seq OWNED BY public.messages.id;
 
 CREATE TABLE public.question_banks (
     id integer NOT NULL,
-    user_id integer NOT NULL,
     course_id integer NOT NULL,
     name character varying(160) NOT NULL,
     source_filename character varying(255) NOT NULL,
-    import_request_id character varying(80),
     created_at timestamp with time zone NOT NULL
 );
 
@@ -957,14 +953,6 @@ ALTER TABLE ONLY public.question_banks
 
 
 --
--- Name: question_banks question_banks_user_id_import_request_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.question_banks
-    ADD CONSTRAINT question_banks_user_id_import_request_id_key UNIQUE (user_id, import_request_id);
-
-
---
 -- Name: question_knowledge_points question_knowledge_points_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1034,17 +1022,17 @@ CREATE INDEX ix_attempt_history ON public.answer_attempts USING btree (user_id, 
 
 
 --
--- Name: ix_bank_owner; Type: INDEX; Schema: public; Owner: -
+-- Name: ix_bank_course_time; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_bank_owner ON public.question_banks USING btree (user_id, course_id);
+CREATE INDEX ix_bank_course_time ON public.question_banks USING btree (course_id, created_at, id);
 
 
 --
--- Name: ix_conversation_owner; Type: INDEX; Schema: public; Owner: -
+-- Name: ix_conversation_course_time; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_conversation_owner ON public.conversations USING btree (user_id, course_id);
+CREATE INDEX ix_conversation_course_time ON public.conversations USING btree (course_id, created_at, id);
 
 
 --
@@ -1138,18 +1126,31 @@ CREATE TRIGGER trg_assessment_scope BEFORE INSERT OR UPDATE ON public.assessment
 CREATE TRIGGER trg_attempt_owner BEFORE INSERT OR UPDATE ON public.answer_attempts FOR EACH ROW EXECUTE FUNCTION public.check_study_integrity();
 
 
+CREATE FUNCTION public.check_bank_move() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM courses src JOIN courses dst ON dst.id = NEW.course_id
+        WHERE src.id = OLD.course_id AND src.user_id <> dst.user_id
+    ) THEN
+        RAISE EXCEPTION 'Cannot move a question bank to another user' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_bank_move BEFORE UPDATE OF course_id ON public.question_banks
+FOR EACH ROW WHEN (OLD.course_id IS DISTINCT FROM NEW.course_id)
+EXECUTE FUNCTION public.check_bank_move();
+
+
 --
--- Name: question_banks trg_bank_course; Type: TRIGGER; Schema: public; Owner: -
+-- Name: conversations trg_conversation_move; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_bank_course BEFORE INSERT OR UPDATE ON public.question_banks FOR EACH ROW EXECUTE FUNCTION public.check_course_owner();
-
-
---
--- Name: conversations trg_conversation_course; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER trg_conversation_course BEFORE INSERT OR UPDATE ON public.conversations FOR EACH ROW EXECUTE FUNCTION public.check_course_owner();
+CREATE TRIGGER trg_conversation_move BEFORE UPDATE OF course_id ON public.conversations
+FOR EACH ROW WHEN (OLD.course_id IS DISTINCT FROM NEW.course_id)
+EXECUTE FUNCTION public.check_conversation_move();
 
 
 --
@@ -1239,14 +1240,6 @@ ALTER TABLE ONLY public.assessment_questions
 
 ALTER TABLE ONLY public.conversations
     ADD CONSTRAINT conversations_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
-
-
---
--- Name: conversations conversations_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.conversations
-    ADD CONSTRAINT conversations_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
 
 
 --
@@ -1370,14 +1363,6 @@ ALTER TABLE ONLY public.question_banks
 
 
 --
--- Name: question_banks question_banks_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.question_banks
-    ADD CONSTRAINT question_banks_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
-
-
---
 -- Name: question_knowledge_points question_knowledge_points_knowledge_point_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1489,3 +1474,90 @@ CREATE TABLE public.growth_course_plans (
 
 \unrestrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
 
+CREATE TABLE public.question_bank_imports (
+    bank_id integer PRIMARY KEY REFERENCES public.question_banks(id) ON DELETE CASCADE,
+    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    import_request_id varchar(80) NOT NULL,
+    CONSTRAINT uq_bank_import_request UNIQUE (user_id, import_request_id)
+);
+
+CREATE FUNCTION public.check_bank_import_owner() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM question_banks b JOIN courses c ON c.id = b.course_id
+        WHERE b.id = NEW.bank_id AND c.user_id = NEW.user_id
+    ) THEN
+        RAISE EXCEPTION 'Import owner differs from course owner' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_bank_import_owner BEFORE INSERT OR UPDATE ON public.question_bank_imports
+FOR EACH ROW EXECUTE FUNCTION public.check_bank_import_owner();
+
+CREATE TABLE public.assessment_question_topics (
+    question_id integer NOT NULL REFERENCES public.assessment_questions(id) ON DELETE CASCADE,
+    position integer NOT NULL CONSTRAINT ck_assessment_topic_position CHECK (position > 0),
+    label_snapshot text NOT NULL,
+    knowledge_point_id integer REFERENCES public.knowledge_points(id) ON DELETE SET NULL,
+    PRIMARY KEY (question_id, position)
+);
+CREATE INDEX ix_assessment_topic_point ON public.assessment_question_topics (knowledge_point_id, question_id);
+
+CREATE FUNCTION public.assessment_topic_id(cid integer, label text) RETURNS integer
+LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $$
+    SELECT coalesce(
+        (SELECT id FROM knowledge_points WHERE course_id = cid AND name = label),
+        (SELECT min(id) FROM knowledge_points
+         WHERE course_id = cid AND jsonb_typeof(aliases) = 'array' AND aliases ? label
+         HAVING count(*) = 1)
+    );
+$$;
+
+CREATE FUNCTION public.check_assessment_topic() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
+DECLARE cid integer;
+BEGIN
+    SELECT t.course_id INTO cid FROM assessment_questions q JOIN study_tasks t ON t.id=q.task_id
+    WHERE q.id=NEW.question_id FOR SHARE OF q,t;
+    IF NEW.knowledge_point_id IS NULL THEN
+        IF TG_OP = 'INSERT' OR NEW.label_snapshot IS DISTINCT FROM OLD.label_snapshot THEN
+            NEW.knowledge_point_id := assessment_topic_id(cid, NEW.label_snapshot);
+        END IF;
+    END IF;
+    IF NEW.knowledge_point_id IS NOT NULL THEN
+        PERFORM 1 FROM knowledge_points WHERE id=NEW.knowledge_point_id AND course_id=cid FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Assessment topic belongs to another course' USING ERRCODE='23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_assessment_topic BEFORE INSERT OR UPDATE ON public.assessment_question_topics
+FOR EACH ROW EXECUTE FUNCTION public.check_assessment_topic();
+
+CREATE FUNCTION public.check_assessment_topic_parent() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM assessment_question_topics a JOIN knowledge_points p ON p.id=a.knowledge_point_id
+        JOIN assessment_questions q ON q.id=a.question_id JOIN study_tasks t ON t.id=q.task_id
+        WHERE p.course_id <> t.course_id AND
+          ((TG_TABLE_NAME='study_tasks' AND t.id=NEW.id) OR
+           (TG_TABLE_NAME='assessment_questions' AND q.id=NEW.id) OR
+           (TG_TABLE_NAME='knowledge_points' AND p.id=NEW.id))
+    ) THEN
+        RAISE EXCEPTION 'Moving parent would cross assessment topic course boundaries' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_assessment_topic_task AFTER UPDATE OF course_id ON public.study_tasks
+FOR EACH ROW WHEN (OLD.course_id IS DISTINCT FROM NEW.course_id) EXECUTE FUNCTION public.check_assessment_topic_parent();
+CREATE TRIGGER trg_assessment_topic_question AFTER UPDATE OF task_id ON public.assessment_questions
+FOR EACH ROW WHEN (OLD.task_id IS DISTINCT FROM NEW.task_id) EXECUTE FUNCTION public.check_assessment_topic_parent();
+CREATE TRIGGER trg_assessment_topic_point AFTER UPDATE OF course_id ON public.knowledge_points
+FOR EACH ROW WHEN (OLD.course_id IS DISTINCT FROM NEW.course_id) EXECUTE FUNCTION public.check_assessment_topic_parent();

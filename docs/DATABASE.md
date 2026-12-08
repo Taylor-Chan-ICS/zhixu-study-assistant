@@ -1,6 +1,6 @@
 # 数据库设计与分析
 
-当前模型共有 **17 张业务表**，另有 Alembic 版本表。以迁移 001～009、[schema.sql](../sql/schema.sql) 和 [逐字段数据字典](DATA_DICTIONARY.md) 为准。007 为默认课程增加知识点编号，008 增加大题和批改字段，009 恢复题型与选项格式的一致性约束。PostgreSQL 使用 UTF-8，时间列为 TIMESTAMP WITH TIME ZONE，页面按 Asia/Shanghai 展示。
+本文最初记录迁移 009 的 17 张业务表。题库、会话与考察题标注已按迁移 029 更新，完整结构以 Alembic 迁移、[schema.sql](../sql/schema.sql) 和 [逐字段数据字典](DATA_DICTIONARY.md) 为准。007 为默认课程增加知识点编号，008 增加大题和批改字段，009 恢复题型与选项格式的一致性约束。PostgreSQL 使用 UTF-8，时间列为 TIMESTAMP WITH TIME ZONE，页面按 Asia/Shanghai 展示。
 
 ## 陈氏 E-R 概念图
 
@@ -28,7 +28,8 @@
 | knowledge_points | 知识目录、别名、编号及人工修订 | id；(course_id,name) 唯一；非空 (course_id,catalog_number) 唯一 |
 | message_knowledge_points | 消息标签及来源 | (message_id,knowledge_point_id) |
 | message_references | 回答引用历史消息 | (answer_message_id,source_message_id) |
-| question_banks | 导入题库元数据 | id；(user_id,import_request_id) 非空组合唯一 |
+| question_banks | 课程题库 | id |
+| question_bank_imports | 一次成功导入对应的题库 | bank_id；(user_id,import_request_id) 也唯一且非空 |
 | questions | 导入题目及参考答案 | id |
 | question_knowledge_points | 导入题目标签及来源 | (question_id,knowledge_point_id) |
 | answer_attempts | 导入题目作答 | id；(user_id,request_id) 唯一 |
@@ -37,6 +38,7 @@
 | study_tasks | 整理/考察持久化任务 | id；(course_id,request_id) 唯一 |
 | knowledge_evidence | 知识证据、关键词、快照 | id |
 | assessment_questions | AI 考察题及参考、依据 | id；(task_id,position) 唯一 |
+| assessment_question_topics | 考察题的有序知识点标注与原标签 | (question_id,position) |
 | assessment_attempts | AI 考察作答 | id；(question_id,request_id) 唯一 |
 
 可空 UNIQUE 允许多行 NULL，不能当作全表候选键。字段类型、默认值、外键删除行为、索引和 CHECK 见逐字段数据字典。
@@ -45,17 +47,24 @@
 
 一般实体存在 id → 其他字段；users 另有 login_name → id及其他字段，knowledge_points 另有 (course_id,name) → id及其他字段。两张知识点关联表的联合主键决定 source，没有 source 对部分主键的依赖；引用表仅包含联合主键。
 
-题库元数据与题目分开，原始参考与历次作答分开，资料元数据与片段分开，减少重复更新和部分依赖。当前仍存在三处归属冗余，不能声称所有表严格满足 3NF：
+题库元数据与题目分开，原始参考与历次作答分开，资料元数据与片段分开，减少重复更新和部分依赖。下表列出会话、题库以及作答如何处理用户归属。
 
 | 表 | 业务函数依赖 | 取舍 |
 |---|---|---|
-| conversations | course_id → user_id | 保留身份筛选与联合索引；course_id 不是超键，user_id 为非主属性，违反 3NF |
-| question_banks | course_id → user_id | 保留用户导入去重及查询索引，同样存在非键决定非主属性 |
+| conversations | id → course_id, title, created_at | 用户由 courses.id → courses.user_id 确定。course_id 为非空外键，连接能唯一恢复原归属。按现有业务依赖，会话表满足 BCNF。 |
+| question_banks | id → course_id, name, source_filename, created_at | 用户由所属课程确定。按当前业务依赖满足 BCNF。 |
+| question_bank_imports | bank_id → user_id, import_request_id；(user_id,import_request_id) → bank_id | 两个决定因素均为候选码。预置题库可以没有导入记录，重复确认返回同一题库。 |
 | answer_attempts | question_id → bank_id → course_id → user_id | user_id 属于候选键 (user_id,request_id)，是主属性。该依赖满足 3NF 的主属性条件，但决定因素不是超键，违反 BCNF。保留该列以约束用户级请求幂等 |
 
-触发器检查会话/题库所有者与课程一致、作答用户拥有相应题目。归属不提供普通修改接口，课程所有者禁止修改。直接维护其他父表归属时仍需检查全部关联记录，写入时触发器不是任意父表更新的全局审计器。本轮解释现有设计，没有为追求范式数字迁移实际学习数据。
+会话通过课程确定用户。触发器禁止跨账号移动会话，并校验题库和作答归属。归属不提供普通修改接口，课程所有者禁止修改。直接维护其他父表归属时仍需检查全部关联记录，写入时触发器不是任意父表更新的全局审计器。
 
-aliases、options、tool_trace、关键词和任务参数/结果采用受控 JSONB。考察题的知识点名称、来源内容和 source_snapshot 是生成时的历史快照，用于解释旧结果，允许与当前源数据不同，不能描述成完全消除冗余的关系分解。若需按别名、选项或关键词独立维护/统计，应另建关系表。
+考察题的知识点标注由独立关系 `assessment_question_topics(question_id, position, knowledge_point_id, label_snapshot)` 保存。候选码为题目编号与标注位置的组合。目录内的知识点通过外键关联，改名后仍可按同一编号筛题。每次标注同时保留当时的文字和顺序，因此旧试卷可以显示原标签。迁移时，课程内同名条目优先，其次使用能唯一对应的别名。无法可靠对应的文字保留，外键留空。来源 `sources` 作为出题时的引用快照继续保存。
+
+**知识点别名。** “第三范式”和“3NF”都可用于找到同一个预置知识点。系统逐个匹配别名，并在合并知识点时一并处理这些名称。当前把别名列表随目录条目保存在 `knowledge_points.aliases`。代价是数据库无法用单个别名的行约束处理冲突，应用需要判断同名或重名别名。如果需要逐个维护别名、记录来源或按别名建立检索索引，可拆成 `knowledge_point_aliases(point_id, alias)`。
+
+**证据关键词。** 一条证据可以带多个关键词，笔记页会逐词汇总其关联的知识点。当前把关键词随证据写入 `knowledge_evidence.keywords`，原文摘录单独保存在 `source_snapshot`。这一设计便于还原一次提取结果，但汇总要先展开列表。如果关键词检索和频率统计成为主要查询，可拆成 `knowledge_evidence_keywords(evidence_id, keyword)`，按关键词建立索引。
+
+按课程中“单个可独立处理的业务值”为原子值的口径，别名和关键词仍是两个有意保留的多值属性。汇报时应说明用途和代价，不能仅凭 PostgreSQL 支持 JSONB 就把这两项计为严格满足逻辑 1NF，也不能仅凭考察题已拆出知识点就断言整张题表达到 BCNF。
 
 ## 完整性、事务和删除
 
@@ -68,7 +77,7 @@ aliases、options、tool_trace、关键词和任务参数/结果采用受控 JSO
 
 ## 索引、检索与备份
 
-消息有会话/时间/编号索引；会话与题库有用户/课程联合索引；知识点关联有反向索引；作答有用户/题目/时间索引；资料、任务、证据和考察关联列有索引，任务队列有状态/创建时间索引。
+消息有会话/时间/编号索引；会话索引按课程、创建时间和编号排列；题库列表也按课程、创建时间和编号建立索引；知识点关联有反向索引；作答有用户/题目/时间索引；资料、任务、证据和考察关联列有索引，任务队列有状态/创建时间索引。
 
 历史正文使用转义通配符的参数化子串匹配。课件检索在当前课程最近 1200 个候选片段中，按英文词和中文重叠二元词的匹配数排序，只返回分数大于零的前 4 条。它不等于语义检索，也不保证覆盖全部课件。普通 B-tree 不保证加速任意子串；小数据顺序扫描正常，不能编造性能提升比例。
 

@@ -24,7 +24,7 @@ from .pwa import router as pwa_router
 from .drafts import clear_submitted_draft, router as draft_router
 from .db import Session as DatabaseSession, get_db
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
-                     MessageReference, Question, QuestionBank, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, ChatAttachment, now)
+                     MessageReference, Question, QuestionBank, QuestionBankImport, AssessmentQuestionTopic, QuestionKnowledgePoint, AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, ChatAttachment, now)
 from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs, QuestionExport, QuestionPDF
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_excerpt, history_excerpt_pattern, history_keyword_plan, history_query, valid_tags
@@ -97,31 +97,31 @@ async def unexpected_error(request, exc):
     return JSONResponse({'error': {'code': 'internal', 'message': '操作未完成，请稍后重试'}}, status_code=500)
 
 def own_conv(db, user, cid, lock=False):
-    q = select(Conversation).where(Conversation.id == cid, Conversation.user_id == user.id)
+    q = select(Conversation).join(Course).where(Conversation.id == cid, Course.user_id == user.id)
     if lock:
-        q = q.with_for_update()
+        q = q.with_for_update(of=Conversation)
     row = db.scalar(q)
     if not row:
         raise HTTPException(404, '会话不存在')
     return row
 
 def own_message(db, user, mid):
-    m = db.scalar(select(Message).join(Conversation).where(Message.id == mid, Conversation.user_id == user.id))
+    m = db.scalar(select(Message).join(Conversation).join(Course).where(Message.id == mid, Course.user_id == user.id))
     if not m:
         raise HTTPException(404, '消息不存在')
     return m
 
 def own_bank(db, user, bid, lock=False):
-    q = select(QuestionBank).where(QuestionBank.id == bid, QuestionBank.user_id == user.id)
+    q = select(QuestionBank).join(Course).where(QuestionBank.id == bid, Course.user_id == user.id)
     if lock:
-        q = q.with_for_update()
+        q = q.with_for_update(of=QuestionBank)
     b = db.scalar(q)
     if not b:
         raise HTTPException(404, '题库不存在')
     return b
 
 def own_question(db, user, qid):
-    q = db.scalar(select(Question).join(QuestionBank).where(Question.id == qid, QuestionBank.user_id == user.id))
+    q = db.scalar(select(Question).join(QuestionBank).join(Course).where(Question.id == qid, Course.user_id == user.id))
     if not q:
         raise HTTPException(404, '题目不存在')
     return q
@@ -243,7 +243,7 @@ def knowledge_points(course_id: Optional[int] = None, user: User = Depends(curre
     course_id = own_course(db, user, course_id).id
     counts = (select(MessageKnowledgePoint.knowledge_point_id.label('point_id'), func.count().label('message_count'))
               .join(Message, Message.id == MessageKnowledgePoint.message_id).join(Conversation)
-              .where(Conversation.user_id == user.id, Conversation.course_id == course_id, Message.status == 'success')
+              .where(Conversation.course_id == course_id, Message.status == 'success')
               .group_by(MessageKnowledgePoint.knowledge_point_id).subquery())
     rows = db.execute(select(KnowledgePoint, func.coalesce(counts.c.message_count, 0))
                       .outerjoin(counts, counts.c.point_id == KnowledgePoint.id)
@@ -261,13 +261,13 @@ def expire_stale_generations(db, cid):
 def conversations(course_id: Optional[int] = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                   user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     course_id = own_course(db, user, course_id).id
-    q = select(Conversation).where(Conversation.user_id == user.id, Conversation.course_id == course_id).order_by(Conversation.created_at.desc(), Conversation.id.desc())
+    q = select(Conversation).where(Conversation.course_id == course_id).order_by(Conversation.created_at.desc(), Conversation.id.desc())
     return page_result(db, q, lambda c: dict(id=c.id, title=c.title, course_id=c.course_id, created_at=c.created_at), page, page_size)
 
 @app.post(API + '/conversations', status_code=201)
 def create_conversation(body: NewConversation, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     course = own_course(db, user, body.course_id)
-    c = Conversation(user_id=user.id, **{**body.model_dump(), 'course_id': course.id})
+    c = Conversation(course_id=course.id, title=body.title)
     db.add(c)
     db.commit()
     return {'id': c.id, 'title': c.title}
@@ -381,7 +381,7 @@ def do_generate(db, user, c, q):
         refs = set(answer.reference_ids)
         if not refs.issubset(allowed):
             raise ai.AIError('引用不属于本轮工具结果')
-        actual = set(db.scalars(select(Message.id).join(Conversation).where(Message.id.in_(refs), Conversation.user_id == user.id,
+        actual = set(db.scalars(select(Message.id).join(Conversation).join(Course).where(Message.id.in_(refs), Course.user_id == user.id,
                       Conversation.course_id == c.course_id, Message.status == 'success')).all())
         if refs != actual:
             raise ai.AIError('引用源已失效，请重新检索')
@@ -597,18 +597,19 @@ def preview(file: UploadFile = File(...), course_id: Optional[int] = Query(None,
 def confirm(body: ConfirmImport, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     # Serialize confirmation per user to make the idempotency check atomic.
     db.scalar(select(User).where(User.id == user.id).with_for_update())
-    existing = db.scalar(select(QuestionBank).where(QuestionBank.user_id == user.id, QuestionBank.import_request_id == body.preview_id))
+    existing = db.scalar(select(QuestionBank).join(QuestionBankImport).where(
+        QuestionBankImport.user_id == user.id, QuestionBankImport.import_request_id == body.preview_id))
     if existing:
         return bank_data(db, existing)
     payload = imports.load_preview(body.preview_id, user.id)
     own_course(db, user, payload['course_id'])
     for item in payload['items']:
         valid_tags(db, payload['course_id'], item['knowledge_point_ids'])
-    b = QuestionBank(user_id=user.id, course_id=payload['course_id'], name=body.name,
-                     source_filename=payload['filename'], import_request_id=body.preview_id)
+    b = QuestionBank(course_id=payload['course_id'], name=body.name, source_filename=payload['filename'])
     try:
         db.add(b)
         db.flush()
+        db.add(QuestionBankImport(bank_id=b.id, user_id=user.id, import_request_id=body.preview_id))
         for item in payload['items']:
             fields = {k: v for k, v in item.items() if k != 'knowledge_point_ids'}
             q = Question(bank_id=b.id, **fields)
@@ -625,7 +626,7 @@ def confirm(body: ConfirmImport, user: User = Depends(current_user), db: DBSessi
 def banks(course_id: Optional[int] = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
           user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     course_id = own_course(db, user, course_id).id
-    q = select(QuestionBank).where(QuestionBank.user_id == user.id, QuestionBank.course_id == course_id).order_by(QuestionBank.created_at.desc(), QuestionBank.id.desc())
+    q = select(QuestionBank).where(QuestionBank.course_id == course_id).order_by(QuestionBank.created_at.desc(), QuestionBank.id.desc())
     return page_result(db, q, lambda b: bank_data(db, b), page, page_size)
 
 @app.get(API + '/question-banks/{bid}')
@@ -657,7 +658,7 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
     lookup = question_topics.aliases(catalog)
     uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type,
                       Question.stem, Question.practice_draft.is_not(None).label('has_draft'), literal(None).cast(StudyTask.id.type).label('task_id')).join(
-        QuestionBank, QuestionBank.id == Question.bank_id).where(QuestionBank.course_id == cid, QuestionBank.user_id == user.id)
+        QuestionBank, QuestionBank.id == Question.bank_id).where(QuestionBank.course_id == cid)
     generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'),
                        AssessmentQuestion.question_type, AssessmentQuestion.stem, AssessmentQuestion.practice_draft.is_not(None).label('has_draft'), StudyTask.id.label('task_id')).join(
         StudyTask, StudyTask.id == AssessmentQuestion.task_id).where(StudyTask.course_id == cid, StudyTask.status == 'success')
@@ -666,8 +667,12 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
         matching_keys = [name for name, point in lookup.items() if point.id in point_ids]
         uploaded = uploaded.where(Question.id.in_(select(QuestionKnowledgePoint.question_id)
                                                    .where(QuestionKnowledgePoint.knowledge_point_id.in_(point_ids))))
-        generated = generated.where(or_(*(AssessmentQuestion.knowledge_points.contains([name])
-                                          for name in matching_keys)))
+        # Unlinked historical labels can become recognizable after catalogue edits.
+        matching_topics = select(AssessmentQuestionTopic.question_id).where(or_(
+            AssessmentQuestionTopic.knowledge_point_id.in_(point_ids),
+            and_(AssessmentQuestionTopic.knowledge_point_id.is_(None),
+                 AssessmentQuestionTopic.label_snapshot.in_(matching_keys))))
+        generated = generated.where(AssessmentQuestion.id.in_(matching_topics))
     questions = union_all(uploaded, generated).subquery()
     upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct, AnswerAttempt.grading).where(
         AnswerAttempt.question_id == questions.c.id, AnswerAttempt.user_id == user.id,
@@ -711,11 +716,20 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
                           .order_by(KnowledgePoint.id))
         for question_id, name in rows:
             uploaded_points.setdefault(question_id, []).append(name)
-    generated_points = dict(db.execute(select(AssessmentQuestion.id, AssessmentQuestion.knowledge_points)
-                                       .where(AssessmentQuestion.id.in_(generated_ids))).all()) if generated_ids else {}
+    generated_points = {}
+    if generated_ids:
+        by_id = {point.id: point for point in catalog}
+        rows = db.scalars(select(AssessmentQuestionTopic).where(
+            AssessmentQuestionTopic.question_id.in_(generated_ids)).order_by(
+            AssessmentQuestionTopic.question_id, AssessmentQuestionTopic.position))
+        for entry in rows:
+            point = (by_id.get(entry.knowledge_point_id) if entry.knowledge_point_id is not None
+                     else lookup.get(entry.label_snapshot))
+            if point:
+                generated_points.setdefault(entry.question_id, {})[point.name] = None
     for item in items:
         item['knowledge_points'] = (uploaded_points.get(item['id'], []) if item['source'] == 'upload'
-                                    else question_topics.canonical_names(generated_points.get(item['id']) or [], lookup))
+                                    else list(generated_points.get(item['id'], {})))
     return {'items': items, 'total': total, 'page': page, 'page_size': size}
 
 
@@ -781,7 +795,9 @@ def classify_question_topics(source: Literal['upload', 'system'], qid: int,
         question = db.get(AssessmentQuestion, qid, with_for_update=True)
         if question is None:
             raise HTTPException(404, '题目不存在')
-        question.knowledge_points = [point.name for point in current]
+        question.topic_entries = [AssessmentQuestionTopic(position=i, knowledge_point_id=point.id,
+                                                         label_snapshot=point.name)
+                                  for i, point in enumerate(current, 1)]
     db.commit()
     return {'knowledge_points': [point.name for point in current]}
 
@@ -793,7 +809,7 @@ def questions(course_id: Optional[int] = None, bank_id: Optional[int] = None, qu
               user: User = Depends(current_user), db: DBSession = Depends(get_db)):
     course_id = own_course(db, user, course_id).id
     ids = valid_tags(db, course_id, knowledge_point_ids)
-    q = select(Question).join(QuestionBank).where(QuestionBank.user_id == user.id, QuestionBank.course_id == course_id)
+    q = select(Question).join(QuestionBank).where(QuestionBank.course_id == course_id)
     if bank_id is not None:
         own_bank(db, user, bank_id)
         q = q.where(Question.bank_id == bank_id)
@@ -854,7 +870,7 @@ def export_question_items(body, user, db, include_answers):
     uploaded_ids = [ref.id for ref in body.questions if ref.source == 'upload']
     if uploaded_ids:
         rows = db.execute(select(Question, QuestionBank.name).join(QuestionBank).where(
-            Question.id.in_(uploaded_ids), QuestionBank.user_id == user.id,
+            Question.id.in_(uploaded_ids),
             QuestionBank.course_id == course.id)).all()
         points = {}
         for question_id, name in db.execute(

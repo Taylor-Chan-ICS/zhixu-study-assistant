@@ -1,6 +1,6 @@
 # 当前数据库数据字典
 
-从执行迁移后的 PostgreSQL 结构读取，不包含业务行数据。共 17 张业务表，另有 alembic_version 管理表。字段类型、默认值、外键删除行为、唯一约束及 CHECK 如下。
+从执行迁移后的 PostgreSQL 结构读取，不包含业务行数据。早期版本记录 17 张业务表。题库、会话和考察题标注条目已更新到 029，全部表以 sql/schema.sql 为准。字段类型、默认值、外键删除行为、唯一约束及 CHECK 如下。
 
 模型中的 Python 默认值可能不等于数据库 DEFAULT；以下默认值只报告数据库实际定义。可空 UNIQUE 只保证非空组合唯一，不能直接当作全表候选键。
 
@@ -49,24 +49,33 @@
 | options | JSONB | 是 |  | — |
 | answer | TEXT | 否 |  | — |
 | explanation | TEXT | 否 |  | — |
-| knowledge_points | JSONB | 否 |  | — |
 | sources | JSONB | 否 |  | — |
 
 - UNIQUE：`task_id,position`。
 - CHECK：`question_type::text = ANY (ARRAY['single_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying]::text[])`。
 - 索引：`ix_assessment_questions_task_id`，字段 `task_id`。
 
+## assessment_question_topics：考察题的有序知识点标注
+
+| 字段 | PostgreSQL 类型 | 可空 | 键或引用 |
+|---|---|---|---|
+| question_id | INTEGER | 否 | 联合主键；外键引用 assessment_questions.id，删除题目级联清理 |
+| position | INTEGER | 否 | 联合主键；从 1 开始 |
+| label_snapshot | TEXT | 否 | 标注时的原始文字 |
+| knowledge_point_id | INTEGER | 是 | 外键引用 knowledge_points.id，删除后置空并保留原标签 |
+
+知识点编号与题目编号建有联合索引。触发器保证已匹配的知识点与题目属于同一课程。
+
 ## conversations：课程内会话
 
 | 字段 | PostgreSQL 类型 | 可空 | 键或引用 | 数据库默认值 |
 |---|---|---|---|---|
 | id | INTEGER | 否 | PK | nextval('conversations_id_seq'::regclass) |
-| user_id | INTEGER | 否 | FK → users.id；删除 RESTRICT | — |
 | course_id | INTEGER | 否 | FK → courses.id；删除 RESTRICT | — |
 | title | VARCHAR(160) | 否 |  | — |
 | created_at | TIMESTAMP WITH TIME ZONE | 否 |  | — |
 
-- 索引：`ix_conversation_owner`，字段 `user_id,course_id`。
+- 索引：`ix_conversation_course_time`，字段 `course_id,created_at,id`。
 
 ## courses：用户私有课程
 
@@ -187,20 +196,27 @@
 - CHECK：`status::text = ANY (ARRAY['pending'::character varying, 'success'::character varying, 'failed'::character varying]::text[])`。
 - 索引：`ix_message_time`，字段 `conversation_id,created_at,id`。
 
-## question_banks：用户导入题库
+## question_banks：课程题库
 
 | 字段 | PostgreSQL 类型 | 可空 | 键或引用 | 数据库默认值 |
 |---|---|---|---|---|
 | id | INTEGER | 否 | PK | nextval('question_banks_id_seq'::regclass) |
-| user_id | INTEGER | 否 | FK → users.id；删除 RESTRICT | — |
 | course_id | INTEGER | 否 | FK → courses.id；删除 RESTRICT | — |
 | name | VARCHAR(160) | 否 |  | — |
 | source_filename | VARCHAR(255) | 否 |  | — |
-| import_request_id | VARCHAR(80) | 是 |  | — |
 | created_at | TIMESTAMP WITH TIME ZONE | 否 |  | — |
 
-- UNIQUE：`user_id,import_request_id`。
-- 索引：`ix_bank_owner`，字段 `user_id,course_id`。
+列表索引为 `ix_bank_course_time(course_id,created_at,id)`。
+
+## question_bank_imports：账号导入请求与题库
+
+| 字段 | PostgreSQL 类型 | 可空 | 键或引用 | 数据库默认值 |
+|---|---|---|---|---|
+| bank_id | INTEGER | 否 | PK；FK → question_banks.id；删除 CASCADE | — |
+| user_id | INTEGER | 否 | FK → users.id；删除 RESTRICT | — |
+| import_request_id | VARCHAR(80) | 否 | 与 user_id 组成候选码 | — |
+
+唯一约束为 `uq_bank_import_request(user_id,import_request_id)`。数据库核验导入用户与题库所属课程的用户一致。
 
 ## question_knowledge_points：导入题目与知识点多对多联系
 

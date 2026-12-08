@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy import select, or_, and_, case
-from .models import Message, Conversation, KnowledgePoint, MessageKnowledgePoint
+from .models import Course, Message, Conversation, KnowledgePoint, MessageKnowledgePoint
 
 TZ = ZoneInfo('Asia/Shanghai')
 MAX_EXACT_ALIASES = 5
@@ -117,8 +117,8 @@ def history_query(db, user_id, course_id, args, cutoff=None, *, match_groups=Non
     if args.start_time and args.end_time and args.start_time > args.end_time:
         raise HTTPException(422, '开始时间不能晚于结束时间')
     ids = valid_tags(db, course_id, args.knowledge_point_ids)
-    q = select(Message).join(Conversation).where(
-        Conversation.user_id == user_id, Conversation.course_id == course_id, Message.status == 'success')
+    q = select(Message).join(Conversation).join(Course).where(
+        Course.user_id == user_id, Conversation.course_id == course_id, Message.status == 'success')
     if args.start_time:
         q = q.where(Message.created_at >= args.start_time)
     if args.end_time:

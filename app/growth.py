@@ -90,7 +90,7 @@ def practice_queries(uid, course_id):
                    attempt.id.label('attempt_id')).select_from(attempt).join(question).join(parent).join(Course)
         q = q.where(Course.user_id == uid, Course.id == course_id)
         if attempt is AnswerAttempt:
-            q = q.where(AnswerAttempt.user_id == uid, QuestionBank.user_id == uid)
+            q = q.where(AnswerAttempt.user_id == uid)
         result.append(q)
     return result
 
@@ -164,7 +164,7 @@ def question_distribution(min_score: int = Query(1, ge=0, le=100), max_score: in
     if min_score > max_score:
         raise HTTPException(422, '得分下界不能高于上界')
     uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type).join(
-        QuestionBank).join(Course).where(QuestionBank.user_id == user.id, Course.user_id == user.id, Course.id == course_id)
+        QuestionBank).join(Course).where(Course.user_id == user.id, Course.id == course_id)
     generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'), AssessmentQuestion.question_type).join(
         StudyTask).join(Course).where(Course.user_id == user.id, Course.id == course_id, StudyTask.status == 'success')
     questions = union_all(uploaded, generated).subquery()
@@ -249,7 +249,7 @@ def plan_evidence(db, uid, course_id, clock):
     latest = db.execute(select(mistakes).order_by(mistakes.c.at.desc()).limit(6))
     wrong_examples = [{'course': row.course, 'stem': row.stem[:230]} for row in latest]
     messages = select(Course.name.label('course'), Message.content).select_from(Message).join(Conversation).join(Course).where(
-        Conversation.user_id == uid, Course.user_id == uid, Course.id == course_id, Message.role == 'user', Message.created_at >= start)
+        Course.user_id == uid, Course.id == course_id, Message.role == 'user', Message.created_at >= start)
     count = func.count()
     tagged = messages.with_only_columns(Course.name, KnowledgePoint.name, count).join(
         MessageKnowledgePoint, MessageKnowledgePoint.message_id == Message.id).join(

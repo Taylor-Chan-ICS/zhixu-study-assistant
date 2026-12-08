@@ -43,9 +43,9 @@ COPY public.courses (id, name, description, user_id, created_at) FROM stdin;
 -- Data for Name: question_banks; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.question_banks (id, user_id, course_id, name, source_filename, import_request_id, created_at) FROM stdin;
-1	1	1	数据库基础 · 演示题库	question_bank_sample.json	\N	2026-11-13 20:02:24.913261+08
-2	2	2	数据库基础 · 演示题库	question_bank_sample.json	\N	2026-11-13 20:02:25.098157+08
+COPY public.question_banks (id, course_id, name, source_filename, created_at) FROM stdin;
+1	1	数据库基础 · 演示题库	question_bank_sample.json	2026-11-13 20:02:24.913261+08
+2	2	数据库基础 · 演示题库	question_bank_sample.json	2026-11-13 20:02:25.098157+08
 \.
 
 
@@ -117,7 +117,7 @@ COPY public.study_tasks (id, course_id, material_id, kind, status, request_id, p
 -- Data for Name: assessment_questions; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.assessment_questions (id, task_id, "position", question_type, stem, options, answer, explanation, knowledge_points, sources) FROM stdin;
+COPY public.assessment_questions (id, task_id, "position", question_type, stem, options, answer, explanation, sources) FROM stdin;
 \.
 
 
@@ -133,17 +133,17 @@ COPY public.assessment_attempts (id, question_id, submitted_answer, is_correct, 
 -- Data for Name: conversations; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.conversations (id, user_id, course_id, title, created_at) FROM stdin;
-1	1	1	第三范式学习笔记	2026-11-02 10:00:00+08
-2	1	1	SQL 与连接	2026-11-03 10:00:00+08
-3	1	1	事务与并发	2026-11-04 10:00:00+08
-4	1	1	范式复习	2026-11-05 10:00:00+08
-5	1	1	索引的使用	2026-11-06 10:00:00+08
-6	2	2	第三范式学习笔记	2026-11-02 10:00:00+08
-7	2	2	SQL 与连接	2026-11-03 10:00:00+08
-8	2	2	事务与并发	2026-11-04 10:00:00+08
-9	2	2	范式复习	2026-11-05 10:00:00+08
-10	2	2	索引的使用	2026-11-06 10:00:00+08
+COPY public.conversations (id, course_id, title, created_at) FROM stdin;
+1	1	第三范式学习笔记	2026-11-02 10:00:00+08
+2	1	SQL 与连接	2026-11-03 10:00:00+08
+3	1	事务与并发	2026-11-04 10:00:00+08
+4	1	范式复习	2026-11-05 10:00:00+08
+5	1	索引的使用	2026-11-06 10:00:00+08
+6	2	第三范式学习笔记	2026-11-02 10:00:00+08
+7	2	SQL 与连接	2026-11-03 10:00:00+08
+8	2	事务与并发	2026-11-04 10:00:00+08
+9	2	范式复习	2026-11-05 10:00:00+08
+10	2	索引的使用	2026-11-06 10:00:00+08
 \.
 
 

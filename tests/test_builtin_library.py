@@ -102,8 +102,8 @@ def test_install_exposes_traceable_local_text_without_ai_or_learning_history(cli
     assert hits and hits[0]['location'] == '第 12 张幻灯片'
     assert hits[0]['filename'].endswith('（预置文字版）.md')
     assert client.get(A + '/history', params={'course_id': cid}).json()['total'] == 0
-    assert db.scalar(select(func.count()).select_from(Conversation).where(Conversation.user_id == uid)) == 0
-    assert db.scalar(select(func.count()).select_from(Message).join(Conversation).where(Conversation.user_id == uid)) == 0
+    assert db.scalar(select(func.count()).select_from(Conversation).join(Course).where(Course.user_id == uid)) == 0
+    assert db.scalar(select(func.count()).select_from(Message).join(Conversation).join(Course).where(Course.user_id == uid)) == 0
     assert db.scalar(select(func.count()).select_from(Question)) == question_count
     assert db.scalar(select(func.count()).select_from(AssessmentQuestion)) == assessment_count
 
