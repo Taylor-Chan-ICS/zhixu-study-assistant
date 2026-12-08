@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app import growth
-from app.models import (AnswerAttempt, AssessmentAttempt, AssessmentQuestion, Course, GrowthInterval,
+from app.models import (AnswerAttempt, AssessmentAttempt, AssessmentQuestion, Course, GrowthInterval, GrowthPlan,
                         GrowthTodo, Message, Conversation, Question, QuestionBank, StudyTask, User)
 
 API = '/api/v1/growth'
@@ -233,3 +233,30 @@ def test_growth_isolated_by_course_and_rejects_foreign_course(db, client, monkey
     plan_a = client.post(API + '/plan', params=params(first)).json()
     plan_b = client.post(API + '/plan', params=params(second)).json()
     assert plan_a['items'][0]['request_id'] != plan_b['items'][0]['request_id']
+    assert client.post(API + '/plan', params=params(foreign)).status_code == 404
+    assert client.post(API + '/plan?regenerate=true', params=params(foreign)).status_code == 404
+
+
+def test_first_open_conflict_returns_existing_plan(db, client, monkeypatch):
+    # A second request can miss the initial SELECT, then lose the atomic INSERT.
+    monkeypatch.setattr(growth, 'now', lambda: datetime(2026, 12, 8, 3, tzinfo=timezone.utc))
+    saved = client.post(API + '/plan')
+    assert saved.status_code == 200
+    original_get = db.get
+    lookups = []
+
+    def get_after_missed_read(model, key, **options):
+        if model is GrowthPlan:
+            lookups.append(key)
+            if len(lookups) == 1:
+                return None
+        return original_get(model, key, **options)
+
+    def unexpected_generation(*args, **kwargs):
+        raise AssertionError('A losing request should reuse the saved plan')
+
+    monkeypatch.setattr(db, 'get', get_after_missed_read)
+    monkeypatch.setattr(growth, 'plan_evidence', unexpected_generation)
+    replay = client.post(API + '/plan')
+    assert replay.status_code == 200 and replay.json() == saved.json()
+    assert len(lookups) == 2 and lookups[0] == lookups[1]
