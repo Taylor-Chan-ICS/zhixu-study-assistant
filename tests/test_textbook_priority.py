@@ -1,13 +1,14 @@
 """Select a course's knowledge source without discarding other study material."""
 
 from io import BytesIO
+import json
 from zipfile import ZipFile
 
 import pytest
 from pypdf import PdfWriter
 from sqlalchemy import select
 
-from app import ai, config, study
+from app import ai, config, course_knowledge, study
 from app.models import KnowledgePoint, Message, MessageKnowledgePoint, StudyTask
 
 
@@ -159,7 +160,7 @@ def test_textbook_points_link_existing_and_new_questions_in_their_own_course(cli
                        if message['role'] == 'user' and '"course_context"' in message['content'])
         assert point_name in context
         assert unrelated.name not in context
-        return {'content': '{"content":"这个模型用于小型开放经济。","knowledge_point_ids":[' + str(wrong_point.id) + ']}'}
+        return {'content': '{"content":"这个模型用于小型开放经济。","knowledge_point_ids":[' + str(wrong_point.id) + ',' + str(point_id) + ']}'}
 
     monkeypatch.setattr(ai, 'completion', complete)
     opened = client.post(f'{API}/conversations/{conv}/messages', json={
@@ -179,6 +180,54 @@ def test_textbook_points_link_existing_and_new_questions_in_their_own_course(cli
     assert client.delete(f"{API}/materials/{book['id']}").status_code == 204
     assert [point['name'] for point in client.get(f'{API}/courses/{course}/notebook').json()['points']] == [broad_point.name, unrelated.name]
     assert client.get(f'{API}/messages/{old_answer.id}').json()['knowledge_points'] == [point_ref]
+
+
+def test_custom_chat_assigns_zero_to_five_relevant_existing_points(client, db, monkeypatch):
+    course = client.post(f'{API}/courses', json={'name': '经济学专题'}).json()['id']
+    other = client.post(f'{API}/courses', json={'name': '文学专题'}).json()['id']
+    topics = ['边际消费倾向', '财政乘数', '货币供给', '通货膨胀', '实际利率', '投资需求', '供给冲击']
+    points = [KnowledgePoint(course_id=course, name=topic, chapter='经济学',
+                             description=topic, manually_edited=True) for topic in topics]
+    external = KnowledgePoint(course_id=other, name='叙事视角', chapter='文学', description='叙事视角')
+    db.add_all([*points, external])
+    db.commit()
+    ids = [point.id for point in points]
+    conv = client.post(f'{API}/conversations', json={'course_id': course, 'title': '课程专题'}).json()['id']
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    selected = []
+
+    def complete(messages, tools):
+        instruction = messages[0]['content']
+        assert '0 至 5 个' in instruction and '无可靠匹配时返回空数组' in instruction
+        return {'content': json.dumps({'content': '相关概念及其解释。', 'knowledge_point_ids': selected})}
+
+    monkeypatch.setattr(ai, 'completion', complete)
+
+    def send(text, request_id):
+        response = client.post(f'{API}/conversations/{conv}/messages',
+                               json={'content': text, 'request_id': request_id})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        question_ids = {point['id'] for point in result['question']['knowledge_points']}
+        answer_ids = {point['id'] for point in result['answer']['knowledge_points']}
+        assert question_ids == answer_ids
+        return result['question']['id'], question_ids
+
+    zero_id, tags = send('请把“通货膨胀”四个字改成蓝色字体。', 'custom-tag-zero')
+    assert tags == set()
+    course_knowledge.backfill_message_points(db, course, points)
+    db.commit()
+    assert client.get(f'{API}/messages/{zero_id}').json()['knowledge_points'] == []
+    selected = [ids[1], ids[0]]
+    _, tags = send('边际消费倾向如何影响财政乘数？', 'custom-tag-two')
+    assert tags == set(ids[:2])
+    selected = [external.id, ids[6], ids[4], ids[2], ids[0], ids[1], ids[2], ids[3], ids[5]]
+    message_id, tags = send('综合分析这些经济学因素。', 'custom-tag-five')
+    assert tags == {ids[6], ids[4], ids[2], ids[0], ids[1]}
+    response = client.put(f'{API}/messages/{message_id}/knowledge-points', json={'knowledge_point_ids': ids[:6]})
+    assert response.status_code == 422
+    response = client.put(f'{API}/messages/{message_id}/knowledge-points', json={'knowledge_point_ids': []})
+    assert response.status_code == 200 and response.json()['knowledge_points'] == []
 
 
 def test_database_preset_keeps_its_knowledge_points_and_existing_study_flow(client, db, monkeypatch):

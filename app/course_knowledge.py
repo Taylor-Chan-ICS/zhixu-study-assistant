@@ -18,6 +18,7 @@ TOPIC_VARIANT = re.compile(
 )
 MODEL_VARIANT = re.compile(r'(.{5,}?)(?:基本|标准|一般)?模型$')
 MODEL_TOPIC = re.compile(r'([\u3400-\u9fff]{5,24}?)(?:基本|标准|一般)?模型')
+MAX_MESSAGE_POINTS = 5
 
 
 def normalized(text):
@@ -103,19 +104,30 @@ def rank_points(points, question, previous=''):
     return sorted(points, key=score)
 
 
-def automatic_ids(points, question, answer='', selected=()):
-    explicit = {point.id: exact_score(point, question) for point in points}
-    ids = sorted((point_id for point_id, score in explicit.items() if score >= 3),
-                 key=lambda point_id: -explicit[point_id])
+def selected_ids(points, question, answer, selected):
+    """Keep the model's relevance decision, including an empty selection."""
     available = {point.id: point for point in points}
     compact = normalized(question + '\n' + answer)
-    for point_id in selected:
+    ids = []
+    for point_id in dict.fromkeys(selected):
         point = available.get(point_id)
         if point is None:
             continue
         if not subject_score(point, compact) and any(mentions_model(topic, compact) for topic in model_topics(point)):
             continue
         ids.append(point_id)
+        if len(ids) == MAX_MESSAGE_POINTS:
+            break
+    return ids
+
+
+def automatic_ids(points, question, answer=''):
+    """Match explicit terms for local diagrams and legacy messages without AI."""
+    explicit = {point.id: exact_score(point, question) for point in points}
+    ids = sorted((point_id for point_id, score in explicit.items() if score >= 3),
+                 key=lambda point_id: -explicit[point_id])
+    available = {point.id: point for point in points}
+    compact = normalized(question + '\n' + answer)
     fragments = term_fragments(compact)
     candidates = []
     for point in points:
@@ -130,10 +142,7 @@ def automatic_ids(points, question, answer='', selected=()):
     if any(subject_score(available[point_id], compact) for point_id in ids):
         ids = [point_id for point_id in ids if len(normalized(available[point_id].name)) > 3
                or explicit[point_id] >= 3]
-    if not ids and answer:
-        matches = sorted(((exact_score(point, answer), point.id) for point in points), reverse=True)
-        ids.extend(point_id for score, point_id in matches if score >= 4)
-    return list(dict.fromkeys(ids))[:6]
+    return list(dict.fromkeys(ids))[:MAX_MESSAGE_POINTS]
 
 
 def active_points(db, course_id, points=None):
@@ -227,27 +236,29 @@ def backfill_message_points(db, course_id, changed_points):
                                           answer.conversation_id == question.conversation_id))
                        .where(Conversation.course_id == course_id, question.role == 'user',
                               answer.role == 'assistant', question.status == 'success', answer.status == 'success',
-                              or_(question_auto, answer_auto), or_(matches(question), matches(answer))))
+                              or_(question_auto, answer_auto), or_(matches(question), matches(answer)))).all()
+    message_ids = {message.id for q, a, _, _ in pairs for message in (q, a)}
+    previous = {}
+    for message_id, point_id in db.execute(select(MessageKnowledgePoint.message_id, MessageKnowledgePoint.knowledge_point_id)
+            .where(MessageKnowledgePoint.message_id.in_(message_ids), MessageKnowledgePoint.source == 'ai')
+            .order_by(MessageKnowledgePoint.knowledge_point_id)):
+        previous.setdefault(message_id, []).append(point_id)
     rows = []
     obsolete = []
-    points_by_id = {point.id: point for point in points}
-    topic_ids = {}
-    for point in points:
-        for topic in model_topics(point):
-            topic_ids.setdefault(topic, set()).add(point.id)
     for q, a, add_question, add_answer in pairs:
-        if any(entry.get('tool') in {'assessment', 'search_history', 'learning_recommendation'}
+        if any(entry.get('tool') in {'assessment', 'search_history', 'learning_recommendation', 'knowledge_point_selection'}
                for entry in a.tool_trace or []):
             continue
         ids = automatic_ids(points, q.content, a.content)
-        superseded = set(broad_ids) if ids else set()
-        for point_id in ids:
-            for topic in model_topics(points_by_id[point_id]):
-                superseded.update(topic_ids[topic])
         for message, allowed in ((q, add_question), (a, add_answer)):
             if allowed:
-                obsolete.extend((message.id, point_id) for point_id in superseded.difference(ids))
-                rows.extend({'message_id': message.id, 'knowledge_point_id': point_id, 'source': 'ai'} for point_id in ids)
+                old_ids = previous.get(message.id, [])
+                retained = selected_ids(points, q.content, a.content, old_ids)
+                if ids:
+                    retained = [point_id for point_id in retained if point_id not in broad_ids or point_id in ids]
+                desired = list(dict.fromkeys(retained + ids))[:MAX_MESSAGE_POINTS]
+                obsolete.extend((message.id, point_id) for point_id in old_ids if point_id not in desired)
+                rows.extend({'message_id': message.id, 'knowledge_point_id': point_id, 'source': 'ai'} for point_id in desired)
     if obsolete:
         key = tuple_(MessageKnowledgePoint.message_id, MessageKnowledgePoint.knowledge_point_id)
         for index in range(0, len(obsolete), 500):

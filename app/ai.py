@@ -160,7 +160,7 @@ def standard_mundell_fleming_request(text):
 
 
 def mundell_fleming_answer(db, conv, text):
-    return AIAnswer(
+    answer = AIAnswer(
         content='图中横轴是产出 **Y**，纵轴是名义汇率 **e**（一单位本币可兑换的外币数量）。'
                 '在小型开放经济、资本完全流动、短期价格给定的假设下：\n\n'
                 '- IS* 向右下倾斜。本币升值时，净出口下降，产品市场均衡产出降低。\n'
@@ -169,6 +169,11 @@ def mundell_fleming_answer(db, conv, text):
         diagram=mundell_fleming_diagram(),
         knowledge_point_ids=match_tags(db, conv.course_id, text),
     )
+    if isinstance(db, Session):
+        points = course_knowledge.active_points(db, conv.course_id)
+        if not any(point.catalog_number is not None for point in points):
+            answer.knowledge_point_ids = course_knowledge.automatic_ids(points, text, answer.content)
+    return answer
 
 
 PLOT_FIELDS = ('正文用 Markdown 说明必要的假设、坐标定义、曲线关系及结论。需要实际图片时不要用字符图、Mermaid、SVG、HTML 或绘图代码代替图片。'
@@ -542,8 +547,10 @@ def _generate(db, user, conv, question, context):
         r'数学公式使用 \(...\)，单独一行的公式使用 \[...\]。'
         '请控制篇幅，确保 JSON 和回答完整结束。' + ANSWER_CONTRACT + plot_contract)
     if custom:
-        instruction += ('\n回答课程问题时，从 knowledge_catalog 选择问题实际涉及的知识点 id。'
-                        '遇到别称或承接上一问的追问，也选对应主题。仅在没有匹配的课程知识点时返回空数组。')
+        instruction += ('\n仅从 knowledge_catalog 已有条目中选择与本次问题实质相关的知识点 id，返回 0 至 5 个不同的 id。'
+                        '问题若确实涉及多个知识点，应选择所有直接相关的条目，超过五个时按相关性选前五个，按相关性从高到低排列。'
+                        '依据条目名称、章节、具体定义及适用条件判断，识别别称和有明确上下文的追问。'
+                        '仅有关键词重合、回答顺带提及、同章或主题相近不足以归类。无可靠匹配时返回空数组，不强行归类。')
     # Never truncate the current problem: its final lines may contain essential SQL/constraints.
     attachment_docs = chat_attachment_context(db, question)
     attachment_ids = {d['id'] for d in attachment_docs}
@@ -664,7 +671,10 @@ def _generate(db, user, conv, question, context):
         if cited:
             trace.append({'tool': 'course_materials', 'records': cited})
         valid = {p['id'] for p in catalog}
-        answer.knowledge_point_ids = sorted(set(answer.knowledge_point_ids) & valid)
+        answer.knowledge_point_ids = ([point_id for point_id in dict.fromkeys(answer.knowledge_point_ids) if point_id in valid]
+                                      if custom else sorted(set(answer.knowledge_point_ids) & valid))
+        if custom and catalog:
+            trace.append({'tool': 'knowledge_point_selection'})
         return answer, trace, allowed
     raise AIError('模型未在工具调用限制内完成回答。')
 

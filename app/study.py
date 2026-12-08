@@ -25,7 +25,7 @@ FILES = config.RUNTIME / 'materials'
 FILES.mkdir(exist_ok=True)
 LEASE = max(600, config.GENERATION_LEASE)
 TEXTBOOK_READ_TIMEOUT = 90
-CHAT_MATCH_REVISION = 3
+CHAT_MATCH_REVISION = 4
 
 class Point(Input):
     name: str = Field(min_length=1, max_length=100)

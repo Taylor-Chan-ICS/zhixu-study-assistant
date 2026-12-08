@@ -316,6 +316,7 @@ def message_diagram(mid: int, download: bool = Query(False), user: User = Depend
 
 @app.put(API + '/messages/{mid}/knowledge-points')
 def update_tags(mid: int, body: Tags, user: User = Depends(current_user), db: DBSession = Depends(get_db)):
+    """Replace message tags; custom courses allow zero to five knowledge points."""
     m = own_message(db, user, mid)
     c = own_conv(db, user, m.conversation_id)
     db.scalar(select(Course.id).where(Course.id == c.course_id).with_for_update())
@@ -323,6 +324,8 @@ def update_tags(mid: int, body: Tags, user: User = Depends(current_user), db: DB
     if m.status == 'pending':
         raise HTTPException(409, '生成完成后可修改知识点')
     ids = valid_tags(db, c.course_id, body.knowledge_point_ids)
+    if not uses_preset_catalog(db, c.course_id) and len(ids) > course_knowledge.MAX_MESSAGE_POINTS:
+        raise HTTPException(422, '每条问答最多关联 5 个知识点')
     db.execute(delete(MessageKnowledgePoint).where(MessageKnowledgePoint.message_id == mid))
     db.add_all([MessageKnowledgePoint(message_id=mid, knowledge_point_id=i, source='manual') for i in ids])
     m.tool_trace=[t for t in (m.tool_trace or []) if t.get('tool')!='manual_tags']+[{'tool':'manual_tags'}]
@@ -371,11 +374,9 @@ def do_generate(db, user, c, q):
             db.rollback()
             raise HTTPException(409, '生成任务已被其他请求接管，请刷新')
         ids = answer.knowledge_point_ids
-        if not uses_preset_catalog(db, c.course_id) and not any(
-            entry.get('tool') in {'assessment', 'search_history', 'learning_recommendation'} for entry in trace
-        ):
+        if not uses_preset_catalog(db, c.course_id):
             points = course_knowledge.active_points(db, c.course_id)
-            ids = course_knowledge.automatic_ids(points, q.content, answer.content, ids)
+            ids = course_knowledge.selected_ids(points, q.content, answer.content, ids)
         ids = valid_tags(db, c.course_id, ids)
         refs = set(answer.reference_ids)
         if not refs.issubset(allowed):
