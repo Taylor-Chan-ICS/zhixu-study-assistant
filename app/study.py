@@ -18,7 +18,7 @@ from .material_categories import CLASSIFICATION_PROMPT, Classification, infer_ca
 from .model_catalog import effective_model
 from .recommendations import normalized_topic, topic_resolver
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
-    Material, MaterialChunk, StudyTask, KnowledgeEvidence, AssessmentQuestion, now)
+    Material, MaterialChunk, StudyTask, KnowledgeEvidence, KnowledgeEvidenceSource, AssessmentQuestion, now)
 from .schemas import Input
 
 FILES = config.RUNTIME / 'materials'
@@ -267,6 +267,10 @@ def save_evidence(db, task, batches, source_map):
         by_name = {p.name.casefold(): p for p in catalog if p.catalog_number is not None}
     else:
         by_name = {name.casefold(): p for p in catalog for name in [p.name] + p.aliases}
+    snapshots = {(source.chunk_id, source.source_snapshot): source for source in db.scalars(
+        select(KnowledgeEvidenceSource).where(KnowledgeEvidenceSource.task_id == task.id,
+                                              KnowledgeEvidenceSource.chunk_id.is_not(None),
+                                              KnowledgeEvidenceSource.message_id.is_(None)))}
     for batch in batches:
         for raw in batch['points']:
             point=Point.model_validate(raw)
@@ -283,10 +287,14 @@ def save_evidence(db, task, batches, source_map):
                 if chapter != '学习要点' or not kp.chapter:
                     kp.chapter=chapter
             for sid in set(point.source_ids):
-                source=source_map[sid]
-                db.add(KnowledgeEvidence(knowledge_point_id=kp.id,task_id=task.id,
-                    chunk_id=source['chunk_id'],
-                    source_snapshot=source['content'],keywords=list(dict.fromkeys(point.keywords))))
+                source = source_map[sid]
+                key = (source['chunk_id'], source['content'])
+                snapshot = snapshots.get(key)
+                if snapshot is None:
+                    snapshot = KnowledgeEvidenceSource(task_id=task.id, chunk_id=key[0], source_snapshot=key[1])
+                    snapshots[key] = snapshot
+                db.add(KnowledgeEvidence(knowledge_point_id=kp.id, source=snapshot,
+                                         keywords=list(dict.fromkeys(point.keywords))))
 
 
 def material_knowledge_book(db, course_id):
@@ -738,8 +746,11 @@ def _process_task(db, task):
             # Release row lock during the model call, then recheck lease before committing.
             db.commit()
             output=generate_quiz(db,task,sources,batches)
-            task=db.scalar(select(StudyTask).where(StudyTask.id==task_id).with_for_update().execution_options(populate_existing=True))
-            if task.token!=token or task.status!='running':
+            # Check the lease before flushing pending questions and taking their index locks.
+            with db.no_autoflush:
+                task=db.scalar(select(StudyTask).where(StudyTask.id==task_id).with_for_update()
+                               .execution_options(populate_existing=True))
+            if task is None or task.token!=token or task.status!='running':
                 raise ai.AIError('考察生成已被接管')
             result.update(output)
         else:

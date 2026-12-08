@@ -2,11 +2,9 @@
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, registry
 
 from app.course_defaults import DEFAULT_COURSE_NAME, DEFAULT_KNOWLEDGE_POINTS
-from app.models import (Course, KnowledgePoint, KnowledgeEvidence, MessageKnowledgePoint,
-                        QuestionKnowledgePoint, Question)
 
 revision = '007'
 down_revision = '006'
@@ -14,7 +12,8 @@ branch_labels = None
 depends_on = None
 
 
-def replace_directory(db, course_id):
+def replace_directory(db, course_id, models):
+    KnowledgePoint, KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, Question = models
     old = db.scalars(sa.select(KnowledgePoint).where(
         KnowledgePoint.course_id == course_id).order_by(KnowledgePoint.id)).all()
     by_name = {point.name.casefold(): point for point in old}
@@ -78,10 +77,22 @@ def upgrade():
     op.add_column('knowledge_points', sa.Column('catalog_number', sa.Integer()))
     op.create_unique_constraint('uq_course_catalog_number', 'knowledge_points', ['course_id', 'catalog_number'])
     with Session(op.get_bind()) as db, db.begin():
-        courses = db.scalars(sa.select(Course.id).where(Course.name == DEFAULT_COURSE_NAME)
-                             .order_by(Course.id).with_for_update()).all()
+        # This revision must use the columns visible at 007, before later models add or move fields.
+        mapper = registry()
+        def version_table(name):
+            return sa.Table(name, mapper.metadata, autoload_with=db.connection(), resolve_fks=False)
+
+        models = []
+        for table in ('knowledge_points', 'knowledge_evidence', 'message_knowledge_points',
+                      'question_knowledge_points', 'questions'):
+            model = type(table.title().replace('_', ''), (), {})
+            mapper.map_imperatively(model, version_table(table))
+            models.append(model)
+        course = version_table('courses')
+        courses = db.scalars(sa.select(course.c.id).where(course.c.name == DEFAULT_COURSE_NAME)
+                             .order_by(course.c.id).with_for_update()).all()
         for course_id in courses:
-            replace_directory(db, course_id)
+            replace_directory(db, course_id, models)
 
 
 def downgrade():

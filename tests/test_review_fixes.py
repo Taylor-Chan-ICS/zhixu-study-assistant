@@ -6,7 +6,7 @@ import httpx
 import pytest
 from sqlalchemy import select, func
 from app import ai, config
-from app.models import User, Message, Conversation, KnowledgePoint, MessageKnowledgePoint, now
+from app.models import User, Course, Message, Conversation, KnowledgePoint, MessageKnowledgePoint, now
 from app.security import hash_password
 
 A = '/api/v1'
@@ -27,7 +27,7 @@ def test_history_counts_are_owned_successful_messages(client, db):
         m = Message(conversation_id=cid, role='user', content='counts', status=status)
         db.add(m); db.flush()
         db.add(MessageKnowledgePoint(message_id=m.id, knowledge_point_id=6, source='manual'))
-    other = db.scalar(select(Conversation).join(User).where(User.login_name == 'demo_b'))
+    other = db.scalar(select(Conversation).join(Course).join(User).where(User.login_name == 'demo_b'))
     m = Message(conversation_id=other.id, role='user', content='not mine', status='success')
     db.add(m); db.flush()
     db.add(MessageKnowledgePoint(message_id=m.id, knowledge_point_id=db.scalar(select(KnowledgePoint.id).where(KnowledgePoint.course_id==other.course_id,KnowledgePoint.catalog_number==110)), source='manual'))
@@ -45,7 +45,7 @@ def test_exact_message_anchor_pagination_and_permissions(client, db):
     result = client.get(f'{A}/conversations/{cid}/messages', params={'anchor_id': anchor}).json()
     assert result['page'] == 2 and anchor in [m['id'] for m in result['items']]
     assert len(result['items']) == 6
-    foreign = db.scalar(select(Message).join(Conversation).join(User).where(User.login_name == 'demo_b'))
+    foreign = db.scalar(select(Message).join(Conversation).join(Course).join(User).where(User.login_name == 'demo_b'))
     assert client.get(f'{A}/conversations/{cid}/messages', params={'anchor_id': foreign.id}).status_code == 404
     assert client.get(f'{A}/conversations/{foreign.conversation_id}/messages', params={'anchor_id': foreign.id}).status_code == 404
 

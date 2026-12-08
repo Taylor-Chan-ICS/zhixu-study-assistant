@@ -8,7 +8,7 @@ from sqlalchemy import select, func, text
 from sqlalchemy.exc import IntegrityError
 from app.main import app
 from app.models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
-                        MessageReference, QuestionBank, Question, AnswerAttempt)
+                        MessageReference, QuestionBank, QuestionBankImport, Question, AnswerAttempt)
 from app.history import last_week, TZ, history_query
 from app.schemas import SearchArgs, AIAnswer
 from app import ai, config, imports
@@ -39,9 +39,9 @@ def test_auth_cookie_csrf_and_preference(client):
 @pytest.mark.parametrize('resource', ['conversations','messages','question-banks','questions','reference','attempts','retry','tags','delete-bank','delete-conv'])
 def test_cross_user_isolation(client,db,resource):
     other=db.scalar(select(User).where(User.login_name=='demo_b'))
-    c=db.scalar(select(Conversation).where(Conversation.user_id==other.id))
+    c=db.scalar(select(Conversation).join(Course).where(Course.user_id==other.id))
     m=db.scalar(select(Message).where(Message.conversation_id==c.id,Message.role=='user'))
-    b=db.scalar(select(QuestionBank).where(QuestionBank.user_id==other.id))
+    b=db.scalar(select(QuestionBank).join(Course).where(Course.user_id==other.id))
     q=db.scalar(select(Question).where(Question.bank_id==b.id))
     if resource=='conversations': r=client.get(f'{A}/conversations/{c.id}/messages')
     elif resource=='messages': r=client.get(f'{A}/messages/{m.id}')
@@ -131,6 +131,7 @@ def test_empty_and_ambiguous_mock_search(client,db):
 def test_valid_import_repeat_confirm_and_practice(client,db):
     p=preview(client).json();assert p['valid_count']==1 and not p['errors']
     b=confirm(client,p['preview_id']).json()
+    (imports.PREVIEWS / (p['preview_id'] + '.json')).unlink()
     assert confirm(client,p['preview_id']).json()['id']==b['id']
     q=client.get(A+'/questions',params={'bank_id':b['id']}).json()['items'][0]
     assert 'answer' not in q and 'explanation' not in q
@@ -197,7 +198,8 @@ def test_import_transaction_rolls_back(client,db,monkeypatch):
         c.cookies.update(client.cookies)
         assert confirm(c,p['preview_id']).status_code==500
     assert db.scalar(select(func.count()).select_from(QuestionBank))==before
-    assert db.scalar(select(func.count()).select_from(Question).join(QuestionBank).where(QuestionBank.import_request_id==p['preview_id']))==0
+    assert db.scalar(select(func.count()).select_from(Question).join(QuestionBank).join(QuestionBankImport)
+                     .where(QuestionBankImport.request_id==p['preview_id']))==0
 
 def test_database_constraints(client,db):
     cid=new_chat(client)
@@ -290,13 +292,13 @@ def test_private_seed_files_not_downloadable(client):
 def test_cross_course_tags_and_cross_user_database_guards(client,db):
     course=Course(user_id=db.scalar(select(User.id).where(User.login_name=='demo_a')),name='另一门课',description='测试');db.add(course);db.flush()
     point=KnowledgePoint(course_id=course.id,name='跨课程标签',chapter='测试',aliases=[]);db.add(point);db.flush()
-    m=db.scalar(select(Message).join(Conversation).join(User).where(User.login_name=='demo_a',Message.role=='user'))
+    m=db.scalar(select(Message).join(Conversation).join(Course).join(User).where(User.login_name=='demo_a',Message.role=='user'))
     assert client.put(f'{A}/messages/{m.id}/knowledge-points',json={'knowledge_point_ids':[point.id]}).status_code==422
     with pytest.raises(IntegrityError):
         with db.begin_nested():
             db.add(MessageKnowledgePoint(message_id=m.id,knowledge_point_id=point.id,source='manual'));db.flush()
     other=db.scalar(select(User).where(User.login_name=='demo_b'))
-    ownq=db.scalar(select(Question).join(QuestionBank).join(User).where(User.login_name=='demo_a'))
+    ownq=db.scalar(select(Question).join(QuestionBank).join(Course).join(User).where(User.login_name=='demo_a'))
     with pytest.raises(IntegrityError):
         with db.begin_nested():
             db.add(AnswerAttempt(user_id=other.id,question_id=ownq.id,submitted_answer='x',request_id=key()));db.flush()

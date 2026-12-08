@@ -8,7 +8,8 @@ from sqlalchemy import and_, delete, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
-from .models import Conversation, KnowledgeEvidence, KnowledgePoint, Message, MessageKnowledgePoint, StudyTask
+from .models import (Conversation, KnowledgeEvidence, KnowledgeEvidenceSource, KnowledgePoint,
+                     Message, MessageKnowledgePoint, StudyTask)
 
 
 IGNORED_PUNCTUATION = '\u002d\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uff0d·・ \t\r\n\u3000'
@@ -156,12 +157,12 @@ def active_points(db, course_id, points=None):
         return points
     book = course_textbook(db, course_id)
     if book is None:
-        courseware_ids = set(db.scalars(select(KnowledgeEvidence.knowledge_point_id).join(StudyTask)
+        courseware_ids = set(db.scalars(select(KnowledgeEvidence.knowledge_point_id).join(KnowledgeEvidenceSource).join(StudyTask)
                             .where(StudyTask.course_id == course_id, StudyTask.kind == 'material')))
         return [point for point in points if not point.textbook_generated or point.manually_edited
                 or point.id in courseware_ids]
     kind = 'book_notes' if Path(book[1]).suffix.lower() == '.pdf' else 'material'
-    supported_ids = set(db.scalars(select(KnowledgeEvidence.knowledge_point_id).join(StudyTask)
+    supported_ids = set(db.scalars(select(KnowledgeEvidence.knowledge_point_id).join(KnowledgeEvidenceSource).join(StudyTask)
                         .where(StudyTask.material_id == book[0].id, StudyTask.kind == kind)))
     return [point for point in points if point.manually_edited or point.id in supported_ids]
 
@@ -180,8 +181,8 @@ def index_textbook_points(db, task, result, *, refresh_existing=False):
         for alias in point.aliases or []:
             by_name.setdefault(normalized(alias), point)
     by_name.update({normalized(point.name): point for point in catalog})
-    linked = set(db.scalars(select(KnowledgeEvidence.knowledge_point_id)
-                            .where(KnowledgeEvidence.task_id == task.id)))
+    linked = set(db.scalars(select(KnowledgeEvidence.knowledge_point_id).join(KnowledgeEvidenceSource)
+                            .where(KnowledgeEvidenceSource.task_id == task.id)))
     chapter = result.get('chapter_title') or units[0].get('title', '教材知识点')
     indexed = {}
     for unit in units:

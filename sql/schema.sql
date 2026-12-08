@@ -1,14 +1,15 @@
+-- PostgreSQL schema for Alembic revision 028_normalize_study_schema.
+-- Initialize an empty database with Alembic, or import this file and then run
+-- alembic stamp 028_normalize_study_schema. See README.md.
+
 --
--- PostgreSQL database schema for Alembic revision 026_course_plan_key.
--- For the application, prefer `alembic upgrade head` on an empty database.
--- If this SQL is used on an empty database, run
--- `alembic stamp 026_course_plan_key` afterward.
+-- PostgreSQL database dump
 --
 
-\restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
+\restrict CHUdJiTjQONpAmXnHYarxWSxfLo0oxl8zCBdPJGvgI8ClKCd0AlVXdDcLg4cHEv
 
--- Dumped from database version 17.11 (Homebrew)
--- Dumped by pg_dump version 17.11 (Homebrew)
+-- Dumped from database version 17.7
+-- Dumped by pg_dump version 17.7
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -23,19 +24,80 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
--- Name: check_course_owner(); Type: FUNCTION; Schema: public; Owner: -
+-- Name: check_knowledge_evidence_scope(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_course_owner() RETURNS trigger
+CREATE FUNCTION public.check_knowledge_evidence_scope() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'public', 'pg_temp'
     AS $$
+        DECLARE cid integer;
+        BEGIN
+          IF TG_TABLE_NAME = 'knowledge_evidence_sources' THEN
+            SELECT course_id INTO cid FROM study_tasks WHERE id=NEW.task_id;
+            IF (NEW.chunk_id IS NOT NULL AND NOT EXISTS(
+                    SELECT 1 FROM material_chunks c JOIN materials m ON m.id=c.material_id
+                    WHERE c.id=NEW.chunk_id AND m.course_id=cid))
+                OR (NEW.message_id IS NOT NULL AND NOT EXISTS(
+                    SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                    WHERE m.id=NEW.message_id AND c.course_id=cid))
+                OR (TG_OP='UPDATE' AND EXISTS(
+                    SELECT 1 FROM knowledge_evidence e JOIN knowledge_points p ON p.id=e.knowledge_point_id
+                    WHERE e.source_id=NEW.id AND p.course_id<>cid)) THEN
+                RAISE EXCEPTION 'Evidence source course mismatch' USING ERRCODE='23514';
+            END IF;
+          ELSIF NOT EXISTS (
+            SELECT 1 FROM knowledge_evidence_sources s JOIN study_tasks t ON t.id=s.task_id
+            JOIN knowledge_points p ON p.course_id=t.course_id
+            WHERE s.id=NEW.source_id AND p.id=NEW.knowledge_point_id
+          ) THEN
+            RAISE EXCEPTION 'Evidence source course mismatch' USING ERRCODE='23514';
+          END IF;
+          RETURN NEW;
+        END $$;
+
+
+--
+-- Name: check_question_bank_import_owner(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.check_question_bank_import_owner() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+        BEGIN
+          IF NOT EXISTS (
+              SELECT 1 FROM question_banks b JOIN courses c ON c.id=b.course_id
+              WHERE b.id=NEW.bank_id AND c.user_id=NEW.user_id
+          ) THEN
+            RAISE EXCEPTION 'Question bank import owner mismatch' USING ERRCODE='23514';
+          END IF;
+          RETURN NEW;
+        END;
+        $$;
+
+
+--
+-- Name: check_required_task_material(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.check_required_task_material() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    DECLARE affected_task_id integer;
     BEGIN
-      IF NOT EXISTS(SELECT 1 FROM courses WHERE id=NEW.course_id AND user_id=NEW.user_id) THEN
-        RAISE EXCEPTION 'Course owner mismatch' USING ERRCODE='23514';
-      END IF;
-      RETURN NEW;
-    END; $$;
+        IF TG_TABLE_NAME = 'study_tasks' THEN
+            affected_task_id := NEW.id;
+        ELSE
+            affected_task_id := OLD.task_id;
+        END IF;
+        IF EXISTS (SELECT 1 FROM study_tasks t WHERE t.id = affected_task_id AND kind IN ('classify','book_outline','book_notes')
+                   AND NOT EXISTS (SELECT 1 FROM study_task_materials s WHERE s.task_id = t.id)) THEN
+            RAISE EXCEPTION 'Task requires a material' USING ERRCODE = '23514';
+        END IF;
+        RETURN NULL;
+    END $$;
 
 
 --
@@ -46,35 +108,35 @@ CREATE FUNCTION public.check_study_integrity() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'public', 'pg_temp'
     AS $$
-DECLARE valid boolean;
-BEGIN
- IF TG_TABLE_NAME = 'message_knowledge_points' THEN
-   SELECT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id
-      JOIN knowledge_points k ON k.course_id=c.course_id
-      WHERE m.id=NEW.message_id AND k.id=NEW.knowledge_point_id) INTO valid;
- ELSIF TG_TABLE_NAME = 'question_knowledge_points' THEN
-   SELECT EXISTS(SELECT 1 FROM questions q JOIN question_banks b ON b.id=q.bank_id
-      JOIN knowledge_points k ON k.course_id=b.course_id
-      WHERE q.id=NEW.question_id AND k.id=NEW.knowledge_point_id) INTO valid;
- ELSIF TG_TABLE_NAME = 'answer_attempts' THEN
-   SELECT EXISTS(SELECT 1 FROM questions q JOIN question_banks b ON b.id=q.bank_id
-      WHERE q.id=NEW.question_id AND b.user_id=NEW.user_id) INTO valid;
- ELSIF TG_TABLE_NAME = 'message_references' THEN
-   SELECT EXISTS(SELECT 1 FROM messages a JOIN conversations ac ON ac.id=a.conversation_id
-      JOIN messages s ON s.id=NEW.source_message_id JOIN conversations sc ON sc.id=s.conversation_id
-      WHERE a.id=NEW.answer_message_id AND a.role='assistant' AND s.status='success'
-      AND ac.user_id=sc.user_id AND ac.course_id=sc.course_id) INTO valid;
- ELSIF TG_TABLE_NAME = 'messages' THEN
-   IF NEW.reply_to_id IS NULL THEN RETURN NEW; END IF;
-   SELECT EXISTS(SELECT 1 FROM messages m WHERE m.id=NEW.reply_to_id AND m.role='user'
-      AND m.conversation_id=NEW.conversation_id) INTO valid;
- END IF;
- IF NOT valid THEN
-   RAISE EXCEPTION 'Cross-table ownership or course constraint violated on %', TG_TABLE_NAME USING ERRCODE='23514';
- END IF;
- RETURN NEW;
-END;
-$$;
+        DECLARE valid boolean;
+        BEGIN
+          IF TG_TABLE_NAME = 'message_knowledge_points' THEN
+            SELECT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id
+               JOIN knowledge_points k ON k.course_id=c.course_id
+               WHERE m.id=NEW.message_id AND k.id=NEW.knowledge_point_id) INTO valid;
+          ELSIF TG_TABLE_NAME = 'question_knowledge_points' THEN
+            SELECT EXISTS(SELECT 1 FROM questions q JOIN question_banks b ON b.id=q.bank_id
+               JOIN knowledge_points k ON k.course_id=b.course_id
+               WHERE q.id=NEW.question_id AND k.id=NEW.knowledge_point_id) INTO valid;
+          ELSIF TG_TABLE_NAME = 'answer_attempts' THEN
+            SELECT EXISTS(SELECT 1 FROM questions q JOIN question_banks b ON b.id=q.bank_id
+               JOIN courses c ON c.id=b.course_id WHERE q.id=NEW.question_id AND c.user_id=NEW.user_id) INTO valid;
+          ELSIF TG_TABLE_NAME = 'message_references' THEN
+            SELECT EXISTS(SELECT 1 FROM messages a JOIN conversations ac ON ac.id=a.conversation_id
+               JOIN messages s ON s.id=NEW.source_message_id JOIN conversations sc ON sc.id=s.conversation_id
+               WHERE a.id=NEW.answer_message_id AND a.role='assistant' AND s.status='success'
+               AND ac.course_id=sc.course_id ) INTO valid;
+          ELSIF TG_TABLE_NAME = 'messages' THEN
+            IF NEW.reply_to_id IS NULL THEN RETURN NEW; END IF;
+            SELECT EXISTS(SELECT 1 FROM messages m WHERE m.id=NEW.reply_to_id AND m.role='user'
+               AND m.conversation_id=NEW.conversation_id) INTO valid;
+          END IF;
+          IF NOT valid THEN
+            RAISE EXCEPTION 'Cross-table ownership or course constraint violated on %', TG_TABLE_NAME USING ERRCODE='23514';
+          END IF;
+          RETURN NEW;
+        END;
+        $$;
 
 
 --
@@ -111,6 +173,106 @@ CREATE FUNCTION public.check_study_scope() RETURNS trigger
     END; $$;
 
 
+--
+-- Name: check_task_material_scope(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.check_task_material_scope() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    DECLARE former_task_id integer;
+    BEGIN
+        IF TG_TABLE_NAME = 'study_tasks' THEN
+            IF EXISTS (SELECT 1 FROM study_task_materials s JOIN materials m ON m.id = s.material_id
+                       WHERE s.task_id = NEW.id AND m.course_id <> NEW.course_id) THEN
+                RAISE EXCEPTION 'Material/task course mismatch' USING ERRCODE = '23514';
+            END IF;
+        ELSE
+            -- Serialize source changes with task updates, including the required-kind check.
+            IF TG_OP = 'DELETE' THEN
+                PERFORM 1 FROM study_tasks WHERE id = OLD.task_id FOR NO KEY UPDATE;
+                RETURN OLD;
+            END IF;
+            IF TG_OP = 'UPDATE' THEN
+                former_task_id := OLD.task_id;
+            END IF;
+            PERFORM 1 FROM study_tasks WHERE id IN (NEW.task_id, former_task_id) ORDER BY id FOR NO KEY UPDATE;
+            IF NOT EXISTS (SELECT 1 FROM study_tasks t JOIN materials m ON m.id = NEW.material_id
+                           WHERE t.id = NEW.task_id AND m.course_id = t.course_id) THEN
+                RAISE EXCEPTION 'Material/task course mismatch' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+        RETURN NEW;
+    END $$;
+
+
+--
+-- Name: normalize_assessment_question_type(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.normalize_assessment_question_type() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+        DECLARE fixed_type text;
+        BEGIN
+            SELECT parameters->>'question_type' INTO fixed_type
+            FROM study_tasks WHERE id = NEW.task_id FOR NO KEY UPDATE;
+            IF NEW.question_type = fixed_type THEN
+                NEW.question_type := NULL;
+            END IF;
+            IF NEW.question_type IS NULL AND (
+                fixed_type IS NULL OR fixed_type NOT IN (
+                    'single_choice', 'multiple_choice', 'true_false',
+                    'short_answer', 'extended_answer', 'code'
+                )
+            ) THEN
+                RAISE check_violation USING MESSAGE = 'Assessment question requires a question type';
+            END IF;
+            RETURN NEW;
+        END; $$;
+
+
+--
+-- Name: preserve_assessment_task_question_type(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_assessment_task_question_type() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+        BEGIN
+            IF (OLD.parameters->>'question_type') IS DISTINCT FROM (NEW.parameters->>'question_type')
+                AND EXISTS (SELECT 1 FROM assessment_questions
+                            WHERE task_id = OLD.id AND question_type IS NULL)
+            THEN
+                RAISE check_violation USING MESSAGE = 'Assessment task type is used by saved questions';
+            END IF;
+            RETURN NEW;
+        END; $$;
+
+
+--
+-- Name: retain_course_owner(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.retain_course_owner() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+        BEGIN
+          IF NEW.course_id <> OLD.course_id AND NOT EXISTS (
+              SELECT 1 FROM courses original JOIN courses target ON target.user_id=original.user_id
+              WHERE original.id=OLD.course_id AND target.id=NEW.course_id
+          ) THEN
+            RAISE EXCEPTION 'Course owner mismatch' USING ERRCODE='23514';
+          END IF;
+          RETURN NEW;
+        END;
+        $$;
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -127,7 +289,8 @@ CREATE TABLE public.answer_attempts (
     is_correct boolean,
     request_id character varying(80) NOT NULL,
     answered_at timestamp with time zone NOT NULL,
-    grading jsonb
+    grading jsonb,
+    CONSTRAINT ck_answer_attempts_score_from_verdict CHECK (((NOT (grading @> jsonb_build_object('score_from_verdict', true))) OR ((is_correct IS NOT NULL) AND (NOT (grading ? 'score'::text)))))
 );
 
 
@@ -162,7 +325,8 @@ CREATE TABLE public.assessment_attempts (
     is_correct boolean,
     request_id character varying(80) NOT NULL,
     answered_at timestamp with time zone NOT NULL,
-    grading jsonb
+    grading jsonb,
+    CONSTRAINT ck_assessment_attempts_score_from_verdict CHECK (((NOT (grading @> jsonb_build_object('score_from_verdict', true))) OR ((is_correct IS NOT NULL) AND (NOT (grading ? 'score'::text)))))
 );
 
 
@@ -196,14 +360,14 @@ CREATE TABLE public.assessment_questions (
     id integer NOT NULL,
     task_id integer NOT NULL,
     "position" integer NOT NULL,
-    question_type character varying(24) NOT NULL,
+    question_type character varying(24),
     stem text NOT NULL,
     options jsonb,
     answer text NOT NULL,
     explanation text NOT NULL,
     knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
-    CONSTRAINT ck_assessment_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
+    CONSTRAINT ck_assessment_questions_question_type CHECK (((question_type)::text = ANY ((ARRAY['single_choice'::character varying, 'multiple_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying, 'code'::character varying])::text[])))
 );
 
 
@@ -228,12 +392,49 @@ ALTER SEQUENCE public.assessment_questions_id_seq OWNED BY public.assessment_que
 
 
 --
+-- Name: chat_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.chat_attachments (
+    id integer NOT NULL,
+    staged_conversation_id integer,
+    message_id integer,
+    filename character varying(255) NOT NULL,
+    storage_key character varying(80) NOT NULL,
+    checksum character varying(64) NOT NULL,
+    size integer NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_chat_attachment_owner CHECK (((staged_conversation_id IS NULL) <> (message_id IS NULL))),
+    CONSTRAINT ck_chat_attachment_size CHECK ((size > 0))
+);
+
+
+--
+-- Name: chat_attachments_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.chat_attachments_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: chat_attachments_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.chat_attachments_id_seq OWNED BY public.chat_attachments.id;
+
+
+--
 -- Name: conversations; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.conversations (
     id integer NOT NULL,
-    user_id integer NOT NULL,
     course_id integer NOT NULL,
     title character varying(160) NOT NULL,
     created_at timestamp with time zone NOT NULL
@@ -295,17 +496,109 @@ ALTER SEQUENCE public.courses_id_seq OWNED BY public.courses.id;
 
 
 --
+-- Name: growth_course_plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.growth_course_plans (
+    course_id integer NOT NULL,
+    day date NOT NULL,
+    generated_at timestamp with time zone NOT NULL,
+    mode character varying(16) NOT NULL,
+    items jsonb NOT NULL
+);
+
+
+--
+-- Name: growth_intervals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.growth_intervals (
+    id integer NOT NULL,
+    course_id integer,
+    legacy_user_id integer,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_growth_interval_order CHECK ((ended_at > started_at)),
+    CONSTRAINT ck_growth_interval_owner CHECK (((legacy_user_id IS NULL) <> (course_id IS NULL)))
+);
+
+
+--
+-- Name: growth_intervals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.growth_intervals_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: growth_intervals_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.growth_intervals_id_seq OWNED BY public.growth_intervals.id;
+
+
+--
+-- Name: growth_plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.growth_plans (
+    user_id integer NOT NULL,
+    day date NOT NULL,
+    generated_at timestamp with time zone NOT NULL,
+    mode character varying(16) NOT NULL,
+    items jsonb NOT NULL
+);
+
+
+--
+-- Name: growth_todos; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.growth_todos (
+    id integer NOT NULL,
+    user_id integer NOT NULL,
+    day date NOT NULL,
+    title character varying(140) NOT NULL,
+    done boolean NOT NULL,
+    request_id character varying(80) NOT NULL
+);
+
+
+--
+-- Name: growth_todos_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.growth_todos_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: growth_todos_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.growth_todos_id_seq OWNED BY public.growth_todos.id;
+
+
+--
 -- Name: knowledge_evidence; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.knowledge_evidence (
     id integer NOT NULL,
     knowledge_point_id integer NOT NULL,
-    task_id integer NOT NULL,
-    message_id integer,
-    chunk_id integer,
-    source_snapshot text NOT NULL,
-    keywords jsonb NOT NULL
+    keywords jsonb NOT NULL,
+    source_id integer NOT NULL
 );
 
 
@@ -330,6 +623,39 @@ ALTER SEQUENCE public.knowledge_evidence_id_seq OWNED BY public.knowledge_eviden
 
 
 --
+-- Name: knowledge_evidence_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.knowledge_evidence_sources (
+    id integer NOT NULL,
+    task_id integer NOT NULL,
+    message_id integer,
+    chunk_id integer,
+    source_snapshot text NOT NULL
+);
+
+
+--
+-- Name: knowledge_evidence_sources_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.knowledge_evidence_sources_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: knowledge_evidence_sources_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.knowledge_evidence_sources_id_seq OWNED BY public.knowledge_evidence_sources.id;
+
+
+--
 -- Name: knowledge_points; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -337,12 +663,14 @@ CREATE TABLE public.knowledge_points (
     id integer NOT NULL,
     course_id integer NOT NULL,
     name character varying(100) NOT NULL,
-    chapter character varying(100) NOT NULL,
-    aliases jsonb NOT NULL,
-    description text NOT NULL,
+    local_chapter character varying(100),
+    local_aliases jsonb,
+    local_description text,
     catalog_number integer,
     manually_edited boolean DEFAULT false NOT NULL,
-    textbook_generated boolean DEFAULT false NOT NULL
+    textbook_generated boolean DEFAULT false NOT NULL,
+    preset_content_id character varying(64),
+    CONSTRAINT ck_knowledge_point_content CHECK ((((catalog_number IS NULL) AND (preset_content_id IS NULL) AND (local_chapter IS NOT NULL) AND (local_aliases IS NOT NULL) AND (local_description IS NOT NULL)) OR ((catalog_number IS NOT NULL) AND (preset_content_id IS NOT NULL) AND (local_chapter IS NULL) AND (local_aliases IS NULL) AND (local_description IS NULL))))
 );
 
 
@@ -413,10 +741,10 @@ CREATE TABLE public.materials (
     created_at timestamp with time zone NOT NULL,
     display_name character varying(255),
     category character varying(16),
-    category_source character varying(16) DEFAULT 'rule' NOT NULL,
+    category_source character varying(16) DEFAULT 'rule'::character varying NOT NULL,
     classification_request_id character varying(80),
-    CONSTRAINT materials_category_check CHECK (category IN ('slides','classwork','lab','textbook','other')),
-    CONSTRAINT materials_category_source_check CHECK (category_source IN ('rule','ai','manual') AND (category_source = 'rule' OR category IS NOT NULL))
+    CONSTRAINT materials_category_check CHECK (((category)::text = ANY ((ARRAY['slides'::character varying, 'classwork'::character varying, 'lab'::character varying, 'textbook'::character varying, 'other'::character varying])::text[]))),
+    CONSTRAINT materials_category_source_check CHECK ((((category_source)::text = ANY ((ARRAY['rule'::character varying, 'ai'::character varying, 'manual'::character varying])::text[])) AND (((category_source)::text = 'rule'::text) OR (category IS NOT NULL))))
 );
 
 
@@ -448,7 +776,7 @@ CREATE TABLE public.message_knowledge_points (
     message_id integer NOT NULL,
     knowledge_point_id integer NOT NULL,
     source character varying(16) NOT NULL,
-    CONSTRAINT message_knowledge_points_source_check CHECK (((source)::text = ANY ((ARRAY['ai'::character varying, 'manual'::character varying])::text[])))
+    CONSTRAINT message_knowledge_points_source_check CHECK (((source)::text = ANY (ARRAY[('ai'::character varying)::text, ('manual'::character varying)::text])))
 );
 
 
@@ -483,8 +811,8 @@ CREATE TABLE public.messages (
     updated_at timestamp with time zone NOT NULL,
     CONSTRAINT ck_message_nonempty CHECK ((length(TRIM(BOTH FROM content)) > 0)),
     CONSTRAINT ck_message_reply_role CHECK (((((role)::text = 'user'::text) AND (reply_to_id IS NULL)) OR (((role)::text = 'assistant'::text) AND (reply_to_id IS NOT NULL)))),
-    CONSTRAINT messages_role_check CHECK (((role)::text = ANY ((ARRAY['user'::character varying, 'assistant'::character varying])::text[]))),
-    CONSTRAINT messages_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'success'::character varying, 'failed'::character varying])::text[])))
+    CONSTRAINT messages_role_check CHECK (((role)::text = ANY (ARRAY[('user'::character varying)::text, ('assistant'::character varying)::text]))),
+    CONSTRAINT messages_status_check CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('success'::character varying)::text, ('failed'::character varying)::text])))
 );
 
 
@@ -509,16 +837,37 @@ ALTER SEQUENCE public.messages_id_seq OWNED BY public.messages.id;
 
 
 --
+-- Name: preset_knowledge_contents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.preset_knowledge_contents (
+    id character varying(64) NOT NULL,
+    chapter character varying(100) NOT NULL,
+    aliases jsonb NOT NULL,
+    description text NOT NULL
+);
+
+
+--
+-- Name: question_bank_imports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.question_bank_imports (
+    user_id integer NOT NULL,
+    request_id character varying(80) NOT NULL,
+    bank_id integer NOT NULL
+);
+
+
+--
 -- Name: question_banks; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.question_banks (
     id integer NOT NULL,
-    user_id integer NOT NULL,
     course_id integer NOT NULL,
     name character varying(160) NOT NULL,
     source_filename character varying(255) NOT NULL,
-    import_request_id character varying(80),
     created_at timestamp with time zone NOT NULL
 );
 
@@ -551,7 +900,7 @@ CREATE TABLE public.question_knowledge_points (
     question_id integer NOT NULL,
     knowledge_point_id integer NOT NULL,
     source character varying(16) NOT NULL,
-    CONSTRAINT question_knowledge_points_source_check CHECK (((source)::text = ANY ((ARRAY['upload'::character varying, 'manual'::character varying])::text[])))
+    CONSTRAINT question_knowledge_points_source_check CHECK (((source)::text = ANY (ARRAY[('upload'::character varying)::text, ('manual'::character varying)::text])))
 );
 
 
@@ -569,15 +918,9 @@ CREATE TABLE public.questions (
     options jsonb,
     answer text,
     explanation text,
-    CONSTRAINT ck_options_shape CHECK (
-        (question_type IN ('single_choice', 'multiple_choice')
-            AND options IS NOT NULL AND jsonb_typeof(options) = 'object')
-        OR
-        (question_type IN ('true_false', 'short_answer', 'extended_answer', 'code')
-            AND (options IS NULL OR options = 'null'::jsonb))
-    ),
-    CONSTRAINT ck_stem_nonempty CHECK ((length(TRIM(BOTH FROM stem)) > 0)),
-    CONSTRAINT ck_questions_question_type CHECK (question_type IN ('single_choice', 'multiple_choice', 'true_false', 'short_answer', 'extended_answer', 'code'))
+    CONSTRAINT ck_options_shape CHECK (((((question_type)::text = ANY ((ARRAY['single_choice'::character varying, 'multiple_choice'::character varying])::text[])) AND (options IS NOT NULL) AND (jsonb_typeof(options) = 'object'::text)) OR (((question_type)::text = ANY ((ARRAY['true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying, 'code'::character varying])::text[])) AND ((options IS NULL) OR (options = 'null'::jsonb))))),
+    CONSTRAINT ck_questions_question_type CHECK (((question_type)::text = ANY ((ARRAY['single_choice'::character varying, 'multiple_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying, 'code'::character varying])::text[]))),
+    CONSTRAINT ck_stem_nonempty CHECK ((length(TRIM(BOTH FROM stem)) > 0))
 );
 
 
@@ -602,13 +945,32 @@ ALTER SEQUENCE public.questions_id_seq OWNED BY public.questions.id;
 
 
 --
+-- Name: removed_builtin_materials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.removed_builtin_materials (
+    course_id integer NOT NULL,
+    source_id text NOT NULL
+);
+
+
+--
+-- Name: study_task_materials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.study_task_materials (
+    task_id integer NOT NULL,
+    material_id integer NOT NULL
+);
+
+
+--
 -- Name: study_tasks; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.study_tasks (
     id integer NOT NULL,
     course_id integer NOT NULL,
-    material_id integer,
     kind character varying(16) NOT NULL,
     status character varying(16) NOT NULL,
     request_id character varying(80) NOT NULL,
@@ -620,8 +982,8 @@ CREATE TABLE public.study_tasks (
     mode character varying(16) NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT study_tasks_kind_check CHECK (kind IN ('material','memory','quiz','classify','book_outline','book_notes') AND (kind NOT IN ('classify','book_outline','book_notes') OR material_id IS NOT NULL)),
-    CONSTRAINT study_tasks_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying, 'success'::character varying, 'failed'::character varying])::text[])))
+    CONSTRAINT study_tasks_kind_check CHECK (((kind)::text = ANY ((ARRAY['material'::character varying, 'memory'::character varying, 'quiz'::character varying, 'classify'::character varying, 'book_outline'::character varying, 'book_notes'::character varying])::text[]))),
+    CONSTRAINT study_tasks_status_check CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('running'::character varying)::text, ('success'::character varying)::text, ('failed'::character varying)::text])))
 );
 
 
@@ -655,7 +1017,7 @@ CREATE TABLE public.users (
     password_hash text NOT NULL,
     answer_style character varying(16) NOT NULL,
     ai_model character varying(128),
-    CONSTRAINT ck_users_answer_style CHECK (answer_style IN ('basic','concise','detailed','guided','review'))
+    CONSTRAINT ck_users_answer_style CHECK (((answer_style)::text = ANY ((ARRAY['basic'::character varying, 'concise'::character varying, 'detailed'::character varying, 'guided'::character varying, 'review'::character varying])::text[])))
 );
 
 
@@ -701,6 +1063,13 @@ ALTER TABLE ONLY public.assessment_questions ALTER COLUMN id SET DEFAULT nextval
 
 
 --
+-- Name: chat_attachments id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_attachments ALTER COLUMN id SET DEFAULT nextval('public.chat_attachments_id_seq'::regclass);
+
+
+--
 -- Name: conversations id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -715,10 +1084,31 @@ ALTER TABLE ONLY public.courses ALTER COLUMN id SET DEFAULT nextval('public.cour
 
 
 --
+-- Name: growth_intervals id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_intervals ALTER COLUMN id SET DEFAULT nextval('public.growth_intervals_id_seq'::regclass);
+
+
+--
+-- Name: growth_todos id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_todos ALTER COLUMN id SET DEFAULT nextval('public.growth_todos_id_seq'::regclass);
+
+
+--
 -- Name: knowledge_evidence id; Type: DEFAULT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.knowledge_evidence ALTER COLUMN id SET DEFAULT nextval('public.knowledge_evidence_id_seq'::regclass);
+
+
+--
+-- Name: knowledge_evidence_sources id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.knowledge_evidence_sources ALTER COLUMN id SET DEFAULT nextval('public.knowledge_evidence_sources_id_seq'::regclass);
 
 
 --
@@ -826,6 +1216,14 @@ ALTER TABLE ONLY public.assessment_questions
 
 
 --
+-- Name: chat_attachments chat_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_attachments
+    ADD CONSTRAINT chat_attachments_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: conversations conversations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -842,6 +1240,38 @@ ALTER TABLE ONLY public.courses
 
 
 --
+-- Name: growth_course_plans growth_course_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_course_plans
+    ADD CONSTRAINT growth_course_plans_pkey PRIMARY KEY (course_id, day);
+
+
+--
+-- Name: growth_intervals growth_intervals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_intervals
+    ADD CONSTRAINT growth_intervals_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: growth_plans growth_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_plans
+    ADD CONSTRAINT growth_plans_pkey PRIMARY KEY (user_id, day);
+
+
+--
+-- Name: growth_todos growth_todos_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_todos
+    ADD CONSTRAINT growth_todos_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: knowledge_evidence knowledge_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -850,14 +1280,19 @@ ALTER TABLE ONLY public.knowledge_evidence
 
 
 --
+-- Name: knowledge_evidence_sources knowledge_evidence_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.knowledge_evidence_sources
+    ADD CONSTRAINT knowledge_evidence_sources_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: knowledge_points knowledge_points_course_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.knowledge_points
     ADD CONSTRAINT knowledge_points_course_id_name_key UNIQUE (course_id, name);
-
-ALTER TABLE ONLY public.knowledge_points
-    ADD CONSTRAINT uq_course_catalog_number UNIQUE (course_id, catalog_number);
 
 
 --
@@ -949,19 +1384,35 @@ ALTER TABLE ONLY public.messages
 
 
 --
+-- Name: preset_knowledge_contents preset_knowledge_contents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.preset_knowledge_contents
+    ADD CONSTRAINT preset_knowledge_contents_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: question_bank_imports question_bank_imports_bank_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.question_bank_imports
+    ADD CONSTRAINT question_bank_imports_bank_id_key UNIQUE (bank_id);
+
+
+--
+-- Name: question_bank_imports question_bank_imports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.question_bank_imports
+    ADD CONSTRAINT question_bank_imports_pkey PRIMARY KEY (user_id, request_id);
+
+
+--
 -- Name: question_banks question_banks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.question_banks
     ADD CONSTRAINT question_banks_pkey PRIMARY KEY (id);
-
-
---
--- Name: question_banks question_banks_user_id_import_request_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.question_banks
-    ADD CONSTRAINT question_banks_user_id_import_request_id_key UNIQUE (user_id, import_request_id);
 
 
 --
@@ -981,6 +1432,22 @@ ALTER TABLE ONLY public.questions
 
 
 --
+-- Name: removed_builtin_materials removed_builtin_materials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.removed_builtin_materials
+    ADD CONSTRAINT removed_builtin_materials_pkey PRIMARY KEY (course_id, source_id);
+
+
+--
+-- Name: study_task_materials study_task_materials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.study_task_materials
+    ADD CONSTRAINT study_task_materials_pkey PRIMARY KEY (task_id);
+
+
+--
 -- Name: study_tasks study_tasks_course_id_request_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -994,6 +1461,30 @@ ALTER TABLE ONLY public.study_tasks
 
 ALTER TABLE ONLY public.study_tasks
     ADD CONSTRAINT study_tasks_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: chat_attachments uq_chat_attachment_storage_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_attachments
+    ADD CONSTRAINT uq_chat_attachment_storage_key UNIQUE (storage_key);
+
+
+--
+-- Name: knowledge_points uq_course_catalog_number; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.knowledge_points
+    ADD CONSTRAINT uq_course_catalog_number UNIQUE (course_id, catalog_number);
+
+
+--
+-- Name: growth_todos uq_growth_todo_request; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_todos
+    ADD CONSTRAINT uq_growth_todo_request UNIQUE (user_id, request_id);
 
 
 --
@@ -1034,17 +1525,24 @@ CREATE INDEX ix_attempt_history ON public.answer_attempts USING btree (user_id, 
 
 
 --
--- Name: ix_bank_owner; Type: INDEX; Schema: public; Owner: -
+-- Name: ix_chat_attachments_message_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_bank_owner ON public.question_banks USING btree (user_id, course_id);
+CREATE INDEX ix_chat_attachments_message_id ON public.chat_attachments USING btree (message_id);
 
 
 --
--- Name: ix_conversation_owner; Type: INDEX; Schema: public; Owner: -
+-- Name: ix_chat_attachments_staged_conversation_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_conversation_owner ON public.conversations USING btree (user_id, course_id);
+CREATE INDEX ix_chat_attachments_staged_conversation_id ON public.chat_attachments USING btree (staged_conversation_id);
+
+
+--
+-- Name: ix_conversations_course_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_conversations_course_id ON public.conversations USING btree (course_id);
 
 
 --
@@ -1055,6 +1553,27 @@ CREATE INDEX ix_courses_user_id ON public.courses USING btree (user_id);
 
 
 --
+-- Name: ix_growth_interval_course_end; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_growth_interval_course_end ON public.growth_intervals USING btree (course_id, ended_at);
+
+
+--
+-- Name: ix_growth_interval_legacy_user_end; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_growth_interval_legacy_user_end ON public.growth_intervals USING btree (legacy_user_id, ended_at);
+
+
+--
+-- Name: ix_growth_todo_day; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_growth_todo_day ON public.growth_todos USING btree (user_id, day);
+
+
+--
 -- Name: ix_knowledge_evidence_knowledge_point_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1062,10 +1581,24 @@ CREATE INDEX ix_knowledge_evidence_knowledge_point_id ON public.knowledge_eviden
 
 
 --
--- Name: ix_knowledge_evidence_task_id; Type: INDEX; Schema: public; Owner: -
+-- Name: ix_knowledge_evidence_source_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_knowledge_evidence_task_id ON public.knowledge_evidence USING btree (task_id);
+CREATE INDEX ix_knowledge_evidence_source_id ON public.knowledge_evidence USING btree (source_id);
+
+
+--
+-- Name: ix_knowledge_evidence_sources_chunk_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_knowledge_evidence_sources_chunk_id ON public.knowledge_evidence_sources USING btree (chunk_id);
+
+
+--
+-- Name: ix_knowledge_evidence_sources_task_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_knowledge_evidence_sources_task_id ON public.knowledge_evidence_sources USING btree (task_id);
 
 
 --
@@ -1097,6 +1630,13 @@ CREATE INDEX ix_message_time ON public.messages USING btree (conversation_id, cr
 
 
 --
+-- Name: ix_question_banks_course_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_question_banks_course_id ON public.question_banks USING btree (course_id);
+
+
+--
 -- Name: ix_question_kp; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1108,6 +1648,13 @@ CREATE INDEX ix_question_kp ON public.question_knowledge_points USING btree (kno
 --
 
 CREATE INDEX ix_question_type ON public.questions USING btree (bank_id, question_type);
+
+
+--
+-- Name: ix_study_task_materials_material_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_study_task_materials_material_id ON public.study_task_materials USING btree (material_id);
 
 
 --
@@ -1142,14 +1689,14 @@ CREATE TRIGGER trg_attempt_owner BEFORE INSERT OR UPDATE ON public.answer_attemp
 -- Name: question_banks trg_bank_course; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_bank_course BEFORE INSERT OR UPDATE ON public.question_banks FOR EACH ROW EXECUTE FUNCTION public.check_course_owner();
+CREATE TRIGGER trg_bank_course BEFORE UPDATE OF course_id ON public.question_banks FOR EACH ROW EXECUTE FUNCTION public.retain_course_owner();
 
 
 --
 -- Name: conversations trg_conversation_course; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_conversation_course BEFORE INSERT OR UPDATE ON public.conversations FOR EACH ROW EXECUTE FUNCTION public.check_course_owner();
+CREATE TRIGGER trg_conversation_course BEFORE UPDATE OF course_id ON public.conversations FOR EACH ROW EXECUTE FUNCTION public.retain_course_owner();
 
 
 --
@@ -1160,10 +1707,24 @@ CREATE TRIGGER trg_course_immutable BEFORE UPDATE ON public.courses FOR EACH ROW
 
 
 --
--- Name: knowledge_evidence trg_evidence_scope; Type: TRIGGER; Schema: public; Owner: -
+-- Name: study_task_materials trg_keep_required_task_material; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_evidence_scope BEFORE INSERT OR UPDATE ON public.knowledge_evidence FOR EACH ROW EXECUTE FUNCTION public.check_study_scope();
+CREATE CONSTRAINT TRIGGER trg_keep_required_task_material AFTER DELETE OR UPDATE OF task_id ON public.study_task_materials DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_required_task_material();
+
+
+--
+-- Name: knowledge_evidence trg_knowledge_evidence_scope; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_knowledge_evidence_scope BEFORE INSERT OR UPDATE ON public.knowledge_evidence FOR EACH ROW EXECUTE FUNCTION public.check_knowledge_evidence_scope();
+
+
+--
+-- Name: knowledge_evidence_sources trg_knowledge_evidence_source_scope; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_knowledge_evidence_source_scope BEFORE INSERT OR UPDATE ON public.knowledge_evidence_sources FOR EACH ROW EXECUTE FUNCTION public.check_knowledge_evidence_scope();
 
 
 --
@@ -1181,6 +1742,27 @@ CREATE TRIGGER trg_message_reply BEFORE INSERT OR UPDATE ON public.messages FOR 
 
 
 --
+-- Name: assessment_questions trg_normalize_assessment_question_type; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_normalize_assessment_question_type BEFORE INSERT OR UPDATE OF task_id, question_type ON public.assessment_questions FOR EACH ROW EXECUTE FUNCTION public.normalize_assessment_question_type();
+
+
+--
+-- Name: study_tasks trg_preserve_assessment_task_question_type; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_preserve_assessment_task_question_type BEFORE UPDATE OF parameters ON public.study_tasks FOR EACH ROW EXECUTE FUNCTION public.preserve_assessment_task_question_type();
+
+
+--
+-- Name: question_bank_imports trg_question_bank_import_owner; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_question_bank_import_owner BEFORE INSERT OR UPDATE ON public.question_bank_imports FOR EACH ROW EXECUTE FUNCTION public.check_question_bank_import_owner();
+
+
+--
 -- Name: question_knowledge_points trg_question_kp; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -1195,10 +1777,24 @@ CREATE TRIGGER trg_reference_owner BEFORE INSERT OR UPDATE ON public.message_ref
 
 
 --
+-- Name: study_tasks trg_required_task_material; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER trg_required_task_material AFTER INSERT OR UPDATE OF kind ON public.study_tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_required_task_material();
+
+
+--
+-- Name: study_task_materials trg_task_material_scope; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_task_material_scope BEFORE INSERT OR DELETE OR UPDATE ON public.study_task_materials FOR EACH ROW EXECUTE FUNCTION public.check_task_material_scope();
+
+
+--
 -- Name: study_tasks trg_task_scope; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_task_scope BEFORE INSERT OR UPDATE ON public.study_tasks FOR EACH ROW EXECUTE FUNCTION public.check_study_scope();
+CREATE TRIGGER trg_task_scope BEFORE UPDATE ON public.study_tasks FOR EACH ROW EXECUTE FUNCTION public.check_task_material_scope();
 
 
 --
@@ -1234,19 +1830,27 @@ ALTER TABLE ONLY public.assessment_questions
 
 
 --
+-- Name: chat_attachments chat_attachments_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_attachments
+    ADD CONSTRAINT chat_attachments_conversation_id_fkey FOREIGN KEY (staged_conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: chat_attachments chat_attachments_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chat_attachments
+    ADD CONSTRAINT chat_attachments_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.messages(id) ON DELETE CASCADE;
+
+
+--
 -- Name: conversations conversations_course_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.conversations
     ADD CONSTRAINT conversations_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
-
-
---
--- Name: conversations conversations_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.conversations
-    ADD CONSTRAINT conversations_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
 
 
 --
@@ -1258,11 +1862,59 @@ ALTER TABLE ONLY public.courses
 
 
 --
--- Name: knowledge_evidence knowledge_evidence_chunk_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: knowledge_evidence fk_knowledge_evidence_source; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.knowledge_evidence
-    ADD CONSTRAINT knowledge_evidence_chunk_id_fkey FOREIGN KEY (chunk_id) REFERENCES public.material_chunks(id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_knowledge_evidence_source FOREIGN KEY (source_id) REFERENCES public.knowledge_evidence_sources(id) ON DELETE CASCADE;
+
+
+--
+-- Name: knowledge_points fk_knowledge_point_preset_content; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.knowledge_points
+    ADD CONSTRAINT fk_knowledge_point_preset_content FOREIGN KEY (preset_content_id) REFERENCES public.preset_knowledge_contents(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: growth_course_plans growth_course_plans_course_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_course_plans
+    ADD CONSTRAINT growth_course_plans_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: growth_intervals growth_intervals_course_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_intervals
+    ADD CONSTRAINT growth_intervals_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: growth_intervals growth_intervals_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_intervals
+    ADD CONSTRAINT growth_intervals_user_id_fkey FOREIGN KEY (legacy_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: growth_plans growth_plans_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_plans
+    ADD CONSTRAINT growth_plans_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: growth_todos growth_todos_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.growth_todos
+    ADD CONSTRAINT growth_todos_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --
@@ -1274,19 +1926,27 @@ ALTER TABLE ONLY public.knowledge_evidence
 
 
 --
--- Name: knowledge_evidence knowledge_evidence_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: knowledge_evidence_sources knowledge_evidence_sources_chunk_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.knowledge_evidence
-    ADD CONSTRAINT knowledge_evidence_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.messages(id) ON DELETE SET NULL;
+ALTER TABLE ONLY public.knowledge_evidence_sources
+    ADD CONSTRAINT knowledge_evidence_sources_chunk_id_fkey FOREIGN KEY (chunk_id) REFERENCES public.material_chunks(id) ON DELETE RESTRICT;
 
 
 --
--- Name: knowledge_evidence knowledge_evidence_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: knowledge_evidence_sources knowledge_evidence_sources_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.knowledge_evidence
-    ADD CONSTRAINT knowledge_evidence_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.study_tasks(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY public.knowledge_evidence_sources
+    ADD CONSTRAINT knowledge_evidence_sources_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: knowledge_evidence_sources knowledge_evidence_sources_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.knowledge_evidence_sources
+    ADD CONSTRAINT knowledge_evidence_sources_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.study_tasks(id) ON DELETE RESTRICT;
 
 
 --
@@ -1362,19 +2022,27 @@ ALTER TABLE ONLY public.messages
 
 
 --
+-- Name: question_bank_imports question_bank_imports_bank_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.question_bank_imports
+    ADD CONSTRAINT question_bank_imports_bank_id_fkey FOREIGN KEY (bank_id) REFERENCES public.question_banks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: question_bank_imports question_bank_imports_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.question_bank_imports
+    ADD CONSTRAINT question_bank_imports_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: question_banks question_banks_course_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.question_banks
     ADD CONSTRAINT question_banks_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE RESTRICT;
-
-
---
--- Name: question_banks question_banks_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.question_banks
-    ADD CONSTRAINT question_banks_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
 
 
 --
@@ -1402,6 +2070,30 @@ ALTER TABLE ONLY public.questions
 
 
 --
+-- Name: removed_builtin_materials removed_builtin_materials_course_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.removed_builtin_materials
+    ADD CONSTRAINT removed_builtin_materials_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: study_task_materials study_task_materials_material_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.study_task_materials
+    ADD CONSTRAINT study_task_materials_material_id_fkey FOREIGN KEY (material_id) REFERENCES public.materials(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: study_task_materials study_task_materials_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.study_task_materials
+    ADD CONSTRAINT study_task_materials_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.study_tasks(id) ON DELETE CASCADE;
+
+
+--
 -- Name: study_tasks study_tasks_course_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1410,82 +2102,8 @@ ALTER TABLE ONLY public.study_tasks
 
 
 --
--- Name: study_tasks study_tasks_material_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.study_tasks
-    ADD CONSTRAINT study_tasks_material_id_fkey FOREIGN KEY (material_id) REFERENCES public.materials(id) ON DELETE RESTRICT;
-
-
-CREATE TABLE public.removed_builtin_materials (
-    course_id integer NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
-    source_id text NOT NULL,
-    PRIMARY KEY (course_id, source_id)
-);
-
-CREATE TABLE public.chat_attachments (
-    id serial PRIMARY KEY,
-    conversation_id integer NOT NULL REFERENCES public.conversations(id) ON DELETE CASCADE,
-    message_id integer REFERENCES public.messages(id) ON DELETE CASCADE,
-    filename character varying(255) NOT NULL,
-    storage_key character varying(80) NOT NULL,
-    checksum character varying(64) NOT NULL,
-    size integer NOT NULL,
-    created_at timestamp with time zone NOT NULL,
-    CONSTRAINT ck_chat_attachment_size CHECK (size > 0),
-    CONSTRAINT uq_chat_attachment_storage_key UNIQUE (storage_key)
-);
-
-CREATE INDEX ix_chat_attachments_conversation_id ON public.chat_attachments (conversation_id);
-CREATE INDEX ix_chat_attachments_message_id ON public.chat_attachments (message_id);
-
-CREATE TABLE public.growth_intervals (
-    id serial PRIMARY KEY,
-    course_id integer REFERENCES public.courses(id) ON DELETE CASCADE,
-    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    started_at timestamp with time zone NOT NULL,
-    ended_at timestamp with time zone NOT NULL,
-    CONSTRAINT ck_growth_interval_order CHECK (ended_at > started_at)
-);
-
-CREATE INDEX ix_growth_interval_end ON public.growth_intervals (user_id, ended_at);
-
-CREATE TABLE public.growth_todos (
-    id serial PRIMARY KEY,
-    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    day date NOT NULL,
-    title character varying(140) NOT NULL,
-    done boolean NOT NULL,
-    request_id character varying(80) NOT NULL,
-    CONSTRAINT uq_growth_todo_request UNIQUE (user_id, request_id)
-);
-
-CREATE INDEX ix_growth_todo_day ON public.growth_todos (user_id, day);
-
-CREATE TABLE public.growth_plans (
-    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    day date NOT NULL,
-    generated_at timestamp with time zone NOT NULL,
-    mode character varying(16) NOT NULL,
-    items jsonb NOT NULL,
-    PRIMARY KEY (user_id, day)
-);
-
-
-CREATE INDEX ix_growth_intervals_course ON public.growth_intervals (user_id, course_id);
-CREATE TABLE public.growth_course_plans (
-    course_id integer NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
-    day date NOT NULL,
-    generated_at timestamp with time zone NOT NULL,
-    mode character varying(16) NOT NULL,
-    items jsonb NOT NULL,
-    PRIMARY KEY (course_id, day)
-);
-
-
---
 -- PostgreSQL database dump complete
 --
 
-\unrestrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
+\unrestrict CHUdJiTjQONpAmXnHYarxWSxfLo0oxl8zCBdPJGvgI8ClKCd0AlVXdDcLg4cHEv
 

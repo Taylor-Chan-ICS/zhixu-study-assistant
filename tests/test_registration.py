@@ -43,7 +43,7 @@ def test_register_normalizes_account_hashes_exact_password_and_signs_in(client, 
 
 def test_new_registration_has_private_default_course_without_demo_history(client, db):
     other_course = db.scalar(select(Course).join(User).where(User.login_name == 'demo_a'))
-    other_conv = db.scalar(select(Conversation).where(Conversation.user_id == other_course.user_id))
+    other_conv = db.scalar(select(Conversation).join(Course).where(Course.user_id == other_course.user_id))
     other_message = db.scalar(select(Message).where(Message.conversation_id == other_conv.id))
     logout(client)
     response = register(client)
@@ -63,8 +63,8 @@ def test_new_registration_has_private_default_course_without_demo_history(client
     assert '第三范式' in points[109]['aliases']
     assert all(p['history_count'] == 0 for p in points)
     assert db.scalar(select(func.count()).select_from(Course).where(Course.user_id == uid)) == 1
-    assert db.scalar(select(func.count()).select_from(Conversation).where(Conversation.user_id == uid)) == 0
-    assert db.scalar(select(func.count()).select_from(QuestionBank).where(QuestionBank.user_id == uid)) == 0
+    assert db.scalar(select(func.count()).select_from(Conversation).join(Course).where(Course.user_id == uid)) == 0
+    assert db.scalar(select(func.count()).select_from(QuestionBank).join(Course).where(Course.user_id == uid)) == 0
     for path in [f'/courses/{other_course.id}', f'/conversations/{other_conv.id}/messages', f'/messages/{other_message.id}']:
         assert client.get(A + path).status_code == 404
     assert client.patch(A + f'/courses/{other_course.id}', json={'name': 'should not change'}).status_code == 404

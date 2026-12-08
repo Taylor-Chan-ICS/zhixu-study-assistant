@@ -64,7 +64,8 @@ def test_question_export_returns_answers_only_when_requested(client, db):
 def test_question_export_checks_course_owner_and_includes_generated_answers(client, db):
     course_id = client.get(API + '/courses').json()[0]['id']
     task = StudyTask(course_id=course_id, kind='quiz', request_id=uuid.uuid4().hex,
-                     parameters={}, result={'title': '范式小测'}, progress=100, status='success', mode='openai')
+                     parameters={'question_type': 'short_answer'}, result={'title': '范式小测'},
+                     progress=100, status='success', mode='openai')
     db.add(task)
     db.flush()
     question = AssessmentQuestion(task_id=task.id, position=1, question_type='short_answer',
@@ -72,12 +73,14 @@ def test_question_export_checks_course_owner_and_includes_generated_answers(clie
                                   explanation='候选键是最小超键。', knowledge_points=['候选键'], sources=[])
     db.add(question)
     db.commit()
+    db.expire(question, ['_question_type'])
 
     payload = {'course_id': course_id, 'questions': [{'source': 'system', 'id': question.id}],
                'include_answers': True}
     exported = client.post(API + '/question-export', json=payload)
     assert exported.status_code == 200
     assert exported.json()['items'][0]['answer'] == question.answer
+    assert exported.json()['items'][0]['question_type'] == 'short_answer'
     assert exported.json()['items'][0]['source_title'] == '范式小测'
 
     other_course = client.post(API + '/courses', json={'name': '另一个课程'}).json()

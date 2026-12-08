@@ -56,8 +56,8 @@ def test_restoring_an_old_empty_account_session_initializes_the_default(client, 
     assert len(courses) == 1 and courses[0]['name'] == DEFAULT_COURSE_NAME
     assert client.get(A + '/me').status_code == 200
     assert client.get(A + '/courses').json() == courses
-    assert db.scalar(select(func.count()).select_from(Conversation).where(Conversation.user_id == user.id)) == 0
-    assert db.scalar(select(func.count()).select_from(QuestionBank).where(QuestionBank.user_id == user.id)) == 0
+    assert db.scalar(select(func.count()).select_from(Conversation).join(Course).where(Course.user_id == user.id)) == 0
+    assert db.scalar(select(func.count()).select_from(QuestionBank).join(Course).where(Course.user_id == user.id)) == 0
 
 
 def test_existing_custom_course_and_knowledge_are_not_replaced(client, db):

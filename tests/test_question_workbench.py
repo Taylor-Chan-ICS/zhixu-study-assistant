@@ -133,7 +133,8 @@ def test_system_question_appears_in_same_library(client, db, monkeypatch):
     assert remaining['items'] == [] and remaining['task']['question_count'] == 0
 
 
-def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(client, monkeypatch):
+def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(client, db, monkeypatch):
+    from app.models import AnswerAttempt
     def unexpected_model_call(*args, **kwargs):
         raise AssertionError('Objective questions must not call the grading model')
 
@@ -155,6 +156,7 @@ def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(c
 
     attempt = client.post(standard, json={'submitted_answer': 'c， a', 'request_id': uuid.uuid4().hex}).json()
     assert attempt['is_correct'] is True and attempt['grading']['score'] == 100
+    assert 'score' not in db.get(AnswerAttempt, attempt['id']).grading
     attempt = client.post(standard, json={'submitted_answer': 'A', 'request_id': uuid.uuid4().hex}).json()
     assert attempt['is_correct'] is False and attempt['grading']['score'] == 0
     invalid = client.post(standard, json={'submitted_answer': 'X', 'request_id': uuid.uuid4().hex})
@@ -164,6 +166,40 @@ def test_multiple_choice_uses_option_sets_and_keeps_unknown_reference_ungraded(c
     bounds = {'status': 'answered', 'source': 'upload', 'question_type': 'multiple_choice', 'max_score': 0}
     scores = {row['id']: row['score'] for row in client.get(API + '/my-questions', params=bounds).json()['items']}
     assert scores[listed[0]['id']] == 0 and listed[1]['id'] not in scores
+
+
+def test_fixed_assessment_type_and_objective_score_are_derived(client, db):
+    from sqlalchemy import select
+    from app.models import AssessmentAttempt, AssessmentQuestion, StudyTask
+
+    course_id = client.get(API + '/courses').json()[0]['id']
+    task = StudyTask(course_id=course_id, kind='quiz', request_id=uuid.uuid4().hex,
+                     parameters={'question_type': 'single_choice'}, progress=100,
+                     status='success', mode='openai')
+    db.add(task)
+    db.flush()
+    question = AssessmentQuestion(task_id=task.id, position=1, question_type='single_choice',
+                                  stem='数据库的主键是否唯一？', options={'A': '是', 'B': '否'},
+                                  answer='A', explanation='主键是唯一标识。')
+    db.add(question)
+    db.commit()
+    stored_type = db.scalar(select(AssessmentQuestion.__table__.c.question_type)
+                            .where(AssessmentQuestion.id == question.id))
+    assert stored_type is None
+    db.expire(question, ['_question_type'])
+
+    path = f'{API}/assessments/{task.id}/questions'
+    assert client.get(path).json()['items'][0]['question_type'] == 'single_choice'
+    submitted = client.post(f'{API}/assessment-questions/{question.id}/attempts',
+                            json={'submitted_answer': 'A', 'request_id': uuid.uuid4().hex})
+    assert submitted.status_code == 201, submitted.text
+    assert submitted.json()['grading'] == {'score': 100, 'feedback': '按参考答案判定。'}
+    row = db.get(AssessmentAttempt, submitted.json()['id'])
+    assert row.grading.get('score') is None
+    assert client.get(path).json()['items'][0]['attempts'][0]['grading'] == submitted.json()['grading']
+    filtered = client.get(API + '/my-questions', params={'source': 'system', 'question_type': 'single_choice',
+                                                         'status': 'answered', 'min_score': 100})
+    assert any(item['id'] == question.id and item['score'] == 100 for item in filtered.json()['items'])
 
 
 def test_question_topics_use_course_catalog_and_filter_both_sources(client, db, monkeypatch):

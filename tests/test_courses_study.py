@@ -19,7 +19,7 @@ def course(client,name='数据结构'):
     return r.json()['id']
 
 def chat(db,cid,content='链表通过指针连接节点，插入节点通常不需要移动其他元素。',role='user'):
-    c=Conversation(course_id=cid,user_id=db.get(Course,cid).user_id,title='学习讨论');db.add(c);db.flush()
+    c=Conversation(course_id=cid,title='学习讨论');db.add(c);db.flush()
     m=Message(conversation_id=c.id,role=role,content=content,status='success');db.add(m);db.commit();return m
 
 def run(db,tid):

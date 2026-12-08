@@ -7,7 +7,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from itsdangerous import BadSignature, URLSafeSerializer
 from pydantic import Field
-from sqlalchemy import Integer, case, func, literal, select, union_all
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -66,7 +66,7 @@ def heartbeat(body: Heartbeat, user: User = Depends(current_user), db: Session =
             # Serialize the union of intervals from every tab/device of this account.
             db.execute(select(func.pg_advisory_xact_lock(PRESENCE_LOCK_NAMESPACE, user.id)))
             matches = db.scalars(select(GrowthInterval).where(
-                GrowthInterval.user_id == user.id, GrowthInterval.course_id == course.id, GrowthInterval.started_at <= end,
+                GrowthInterval.course_id == course.id, GrowthInterval.started_at <= end,
                 GrowthInterval.ended_at >= start).order_by(GrowthInterval.started_at)).all()
             if matches:
                 first = matches[0]
@@ -75,7 +75,7 @@ def heartbeat(body: Heartbeat, user: User = Depends(current_user), db: Session =
                 for extra in matches[1:]:
                     db.delete(extra)
             else:
-                db.add(GrowthInterval(user_id=user.id, course_id=course.id, started_at=start, ended_at=end))
+                db.add(GrowthInterval(course_id=course.id, started_at=start, ended_at=end))
             db.commit()
     return {'receipt': receipts.dumps([user.id, course.id, stamp]), 'today': end.astimezone(TZ).date()}
 
@@ -90,7 +90,7 @@ def practice_queries(uid, course_id):
                    attempt.id.label('attempt_id')).select_from(attempt).join(question).join(parent).join(Course)
         q = q.where(Course.user_id == uid, Course.id == course_id)
         if attempt is AnswerAttempt:
-            q = q.where(AnswerAttempt.user_id == uid, QuestionBank.user_id == uid)
+            q = q.where(AnswerAttempt.user_id == uid)
         result.append(q)
     return result
 
@@ -106,9 +106,9 @@ def practice_stats(queries):
                   func.count().filter(rows.c.correct.is_(True)).label('correct')).select_from(rows)
 
 
-def activity_by_day(db, uid, course_id, starts):
+def activity_by_day(db, course_id, starts):
     intervals = db.scalars(select(GrowthInterval).where(
-        GrowthInterval.user_id == uid, GrowthInterval.course_id == course_id, GrowthInterval.ended_at > starts[0],
+        GrowthInterval.course_id == course_id, GrowthInterval.ended_at > starts[0],
         GrowthInterval.started_at < starts[-1] + timedelta(days=1))).all()
     daily = []
     for start in starts:
@@ -119,12 +119,12 @@ def activity_by_day(db, uid, course_id, starts):
     return daily
 
 
-def activity_stats(db, uid, course_id, clock):
+def activity_stats(db, course_id, clock):
     midnight = datetime.combine(clock.astimezone(TZ).date(), time.min, TZ)
     starts = [midnight - timedelta(days=i) for i in reversed(range(7))]
     total = db.scalar(select(func.sum(func.extract('epoch', GrowthInterval.ended_at - GrowthInterval.started_at)))
-                      .where(GrowthInterval.user_id == uid, GrowthInterval.course_id == course_id))
-    return {'online_seconds': int(total or 0), 'daily': activity_by_day(db, uid, course_id, starts)}
+                      .where(GrowthInterval.course_id == course_id))
+    return {'online_seconds': int(total or 0), 'daily': activity_by_day(db, course_id, starts)}
 
 
 @router.get('/summary')
@@ -132,7 +132,7 @@ def summary(course_id: Optional[int] = None, user: User = Depends(current_user),
     course_id = own_course(db, user, course_id).id
     clock = now()
     counts = db.execute(practice_stats(practice_queries(user.id, course_id))).mappings().one()
-    return {**counts, **activity_stats(db, user.id, course_id, clock), 'today': clock.astimezone(TZ).date()}
+    return {**counts, **activity_stats(db, course_id, clock), 'today': clock.astimezone(TZ).date()}
 
 
 @router.get('/daily-summary')
@@ -144,7 +144,7 @@ def daily_summary(day: Optional[date] = None, course_id: Optional[int] = None, u
     end = start + timedelta(days=1)
     queries = [q.where(q.selected_columns.at >= start, q.selected_columns.at < end) for q in practice_queries(user.id, course_id)]
     counts = db.execute(practice_stats(queries)).mappings().one()
-    online = activity_by_day(db, user.id, course_id, [start])[0]['seconds']
+    online = activity_by_day(db, course_id, [start])[0]['seconds']
     return {**counts, 'online_seconds': online, 'day': day, 'today': today}
 
 
@@ -154,7 +154,7 @@ def activity_range(start: date, end: date, course_id: Optional[int] = None, user
     if end < start or (end - start).days > 365:
         raise HTTPException(422, '请选择不超过 366 天的有效日期范围')
     starts = [datetime.combine(start + timedelta(days=i), time.min, TZ) for i in range((end - start).days + 1)]
-    return {'daily': activity_by_day(db, user.id, course_id, starts)}
+    return {'daily': activity_by_day(db, course_id, starts)}
 
 
 @router.get('/question-distribution')
@@ -164,8 +164,9 @@ def question_distribution(min_score: int = Query(1, ge=0, le=100), max_score: in
     if min_score > max_score:
         raise HTTPException(422, '得分下界不能高于上界')
     uploaded = select(literal('upload').label('source'), Question.id.label('id'), Question.question_type).join(
-        QuestionBank).join(Course).where(QuestionBank.user_id == user.id, Course.user_id == user.id, Course.id == course_id)
-    generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'), AssessmentQuestion.question_type).join(
+        QuestionBank).join(Course).where(Course.user_id == user.id, Course.id == course_id)
+    generated = select(literal('system').label('source'), AssessmentQuestion.id.label('id'),
+                       AssessmentQuestion.question_type.label('question_type')).join(
         StudyTask).join(Course).where(Course.user_id == user.id, Course.id == course_id, StudyTask.status == 'success')
     questions = union_all(uploaded, generated).subquery()
     upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct, AnswerAttempt.grading).where(
@@ -176,10 +177,8 @@ def question_distribution(min_score: int = Query(1, ge=0, le=100), max_score: in
         AssessmentAttempt.answered_at.desc(), AssessmentAttempt.id.desc()).limit(1).lateral()
     attempted = func.coalesce(upload_last.c.id, system_last.c.id)
     correct = func.coalesce(upload_last.c.is_correct, system_last.c.is_correct)
-    stored = func.coalesce(upload_last.c.grading['score'], system_last.c.grading['score'])
-    objective = questions.c.question_type.in_((*grading.CHOICE_TYPES, 'true_false'))
-    score = case((func.jsonb_typeof(stored) == 'number', stored.cast(Integer)),
-                 (objective & correct.is_(True), 100), (objective & correct.is_(False), 0))
+    score = grading.attempt_score(questions.c.question_type, correct,
+                                  func.coalesce(upload_last.c.grading, system_last.c.grading))
     rows = select(attempted.label('attempted'), score.label('score')).select_from(questions).outerjoin(
         upload_last, literal(True)).outerjoin(system_last, literal(True)).subquery()
     result = db.execute(select(func.count().label('total'),
@@ -249,7 +248,7 @@ def plan_evidence(db, uid, course_id, clock):
     latest = db.execute(select(mistakes).order_by(mistakes.c.at.desc()).limit(6))
     wrong_examples = [{'course': row.course, 'stem': row.stem[:230]} for row in latest]
     messages = select(Course.name.label('course'), Message.content).select_from(Message).join(Conversation).join(Course).where(
-        Conversation.user_id == uid, Course.user_id == uid, Course.id == course_id, Message.role == 'user', Message.created_at >= start)
+        Course.user_id == uid, Course.id == course_id, Message.role == 'user', Message.created_at >= start)
     count = func.count()
     tagged = messages.with_only_columns(Course.name, KnowledgePoint.name, count).join(
         MessageKnowledgePoint, MessageKnowledgePoint.message_id == Message.id).join(
@@ -263,7 +262,7 @@ def plan_evidence(db, uid, course_id, clock):
     questions = [{'course': course, 'question': label, 'count': n} for course, label, n in
                  db.execute(repeated.order_by(count.desc(), Course.name, word_key).limit(4))]
     counts = dict(db.execute(practice_stats(queries)).mappings().one())
-    week = activity_stats(db, uid, course_id, clock)['daily']
+    week = activity_stats(db, course_id, clock)['daily']
     return {**counts, 'online_minutes_7d': sum(x['seconds'] for x in week) // 60,
             'mistakes_30d': wrong_examples, 'repeated_topics_30d': topics, 'repeated_questions_30d': questions}
 

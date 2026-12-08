@@ -73,7 +73,7 @@ def main():
             db.add(user)
             db.flush()
             course = ensure_default_course(db, user)
-            conv = Conversation(user_id=user.id, course_id=course.id, title='容量测试')
+            conv = Conversation(course_id=course.id, title='容量测试')
             task = StudyTask(course_id=course.id, kind='quiz', status='success',
                              request_id=f'loadtask{i:03}', mode='openai')
             db.add_all([conv, task])

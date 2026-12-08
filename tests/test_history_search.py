@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app import ai
-from app.models import Conversation, KnowledgePoint, Message, MessageKnowledgePoint
+from app.models import Conversation, Course, KnowledgePoint, Message, MessageKnowledgePoint, User
 
 
 API = '/api/v1'
@@ -163,7 +163,8 @@ def test_ai_history_uses_the_page_match_rules_without_reading_future_messages(cl
 
     conv = db.get(Conversation, chat_id)
     trace, allowed = [], set()
-    hits = ai.run_search(db, type('Learner', (), {'id':conv.user_id})(), conv, current,
+    learner = db.get(User, db.get(Course, conv.course_id).user_id)
+    hits = ai.run_search(db, learner, conv, current,
                          {'keyword':'范式'}, trace, allowed)
     assert message_ids(search(client, course_id, keyword='范式')) == [later.id, current.id, direct.id, alias.id]
     assert [hit['id'] for hit in hits] == [direct.id, alias.id]

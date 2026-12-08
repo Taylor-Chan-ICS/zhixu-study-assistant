@@ -19,7 +19,7 @@ Source = Literal['system', 'upload']
 def owned_question(db, user, source, qid, lock=False):
     if source == 'upload':
         model = Question
-        query = select(model).join(QuestionBank).where(QuestionBank.user_id == user.id)
+        query = select(model).join(QuestionBank).join(Course).where(Course.user_id == user.id)
     else:
         model = AssessmentQuestion
         query = select(model).join(StudyTask).join(Course).where(Course.user_id == user.id, StudyTask.status == 'success')

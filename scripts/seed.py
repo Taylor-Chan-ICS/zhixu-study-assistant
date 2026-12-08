@@ -80,7 +80,7 @@ def seed():
             topics = [('第三范式学习笔记', '第三范式'), ('SQL 与连接', '连接查询'), ('事务与并发', '事务'), ('范式复习', '第三范式'), ('索引的使用', '索引')]
             for j, (title, topic) in enumerate(topics):
                 t = base + timedelta(days=j - 1)
-                c = Conversation(user_id=u.id, course_id=course.id, title=title, created_at=t)
+                c = Conversation(course_id=course.id, title=title, created_at=t)
                 db.add(c)
                 db.flush()
                 for k in range(3):
@@ -97,7 +97,7 @@ def seed():
                     for m in (q, a):
                         db.add(MessageKnowledgePoint(message_id=m.id, knowledge_point_id=point_map[topic], source='ai'))
                         seed_history.append(dict(user=login, conversation_id=c.id, message_id=m.id, role=m.role, content=m.content, created_at=m.created_at.isoformat(), knowledge_point_ids=[point_map[topic]]))
-            bank = QuestionBank(user_id=u.id, course_id=course.id, name='数据库基础 · 演示题库', source_filename='question_bank_sample.json')
+            bank = QuestionBank(course_id=course.id, name='数据库基础 · 演示题库', source_filename='question_bank_sample.json')
             db.add(bank)
             db.flush()
             for index, row in enumerate(sample_questions()):

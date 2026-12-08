@@ -1,4 +1,4 @@
-"""Read the migrated database and export its 17 business tables (no row data)."""
+"""Read the migrated database and export its table definitions without row data."""
 from pathlib import Path
 from sqlalchemy import inspect
 from app.db import engine
@@ -12,15 +12,21 @@ DESCRIPTIONS={
     'question_knowledge_points':'导入题目与知识点多对多联系','answer_attempts':'导入题目的历次作答',
     'materials':'课程原始资料元数据','material_chunks':'按来源位置保存的资料文本',
     'study_tasks':'持久化整理或考察任务、状态与覆盖范围','knowledge_evidence':'知识点的原始证据和快照',
-    'assessment_questions':'AI 生成考察题、答案及来源快照','assessment_attempts':'AI 考察题的历次作答'}
+    'assessment_questions':'AI 生成考察题、答案及来源快照','assessment_attempts':'AI 考察题的历次作答',
+    'question_bank_imports':'用户级题库导入请求与题库的对应关系',
+    'chat_attachments':'暂存或已绑定消息的聊天附件','removed_builtin_materials':'已移除的预置资料',
+    'growth_intervals':'课程学习时段与未归入课程的历史时段','growth_todos':'用户待办',
+    'growth_course_plans':'课程每日计划','growth_plans':'旧版用户每日计划',
+    'study_task_materials':'学习任务关联的资料','preset_knowledge_contents':'共享的预置知识点内容',
+    'knowledge_evidence_sources':'课件、教材与历史消息的证据快照'}
 
 def main():
     db=inspect(engine)
     names=sorted(set(db.get_table_names())-{'alembic_version'})
-    expected=set(models.Base.metadata.tables)
+    expected=set(models.Base.metadata.tables) | {'growth_plans'}
     if set(names)!=expected:raise RuntimeError('Database tables differ from the application model; migrate/check the target first.')
     lines=['# 当前数据库数据字典','',
-        '从执行迁移后的 PostgreSQL 结构读取，不包含业务行数据。共 17 张业务表，另有 alembic_version 管理表。字段类型、默认值、外键删除行为、唯一约束及 CHECK 如下。',
+        f'从执行迁移后的 PostgreSQL 结构读取表定义。共 {len(names)} 张业务表，其中 growth_plans 保存旧版计划。字段类型、默认值、外键删除行为、唯一约束及 CHECK 如下。',
         '', '模型中的 Python 默认值可能不等于数据库 DEFAULT；以下默认值只报告数据库实际定义。可空 UNIQUE 只保证非空组合唯一，不能直接当作全表候选键。',
         '', '重建方式：在正确的 DATABASE_URL 下运行 `python -m scripts.export_data_dictionary`。触发器与归属规则见 [DATABASE.md](DATABASE.md) 和 现行 Alembic 迁移。','']
     def fmt(v):return str(v).replace('|','\\|').replace('\n',' ')
@@ -39,6 +45,6 @@ def main():
             if not i.get('duplicates_constraint'):lines.append('- 索引：`'+i['name']+'`，字段 `'+','.join(i['column_names'])+'`。')
         lines.append('')
     (Path(__file__).resolve().parents[1]/'docs/DATA_DICTIONARY.md').write_text('\n'.join(lines),encoding='utf-8')
-    print('Exported 17 business tables; no row data exported.')
+    print(f'Exported {len(names)} business table definitions.')
 
 if __name__=='__main__':main()

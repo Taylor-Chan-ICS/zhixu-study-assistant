@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app import ai, chen, config
-from app.models import Conversation, KnowledgePoint, Message, MessageReference, User
+from app.models import Conversation, Course, KnowledgePoint, Message, MessageReference, User
 from app.schemas import AIAnswer
 
 
@@ -105,7 +105,7 @@ def test_diagram_download_requires_auth_and_message_ownership(client, db, monkey
     cid = new_chat(client)
     own = send_diagram(client, monkeypatch, cid)['answer']['diagram']['svg_url']
     other = db.scalar(select(User).where(User.login_name == 'demo_b'))
-    foreign_conv = db.scalar(select(Conversation).where(Conversation.user_id == other.id))
+    foreign_conv = db.scalar(select(Conversation).join(Course).where(Course.user_id == other.id))
     foreign_question = Message(conversation_id=foreign_conv.id, role='user', status='success', content='其他账号问题')
     db.add(foreign_question)
     db.flush()

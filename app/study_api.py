@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from pypdf.errors import PdfReadError
 from pydantic import Field, model_validator
 from sqlalchemy import select, func, delete, update, or_
-from sqlalchemy.orm import Session as DBSession
+from sqlalchemy.orm import Session as DBSession, contains_eager
 from sqlalchemy.dialects.postgresql import insert
 from . import config, study, materials, material_preview, material_attachments as attachments
 from . import office_queue, material_office_preview, material_table_preview, textbook
@@ -18,13 +18,14 @@ from .db import get_db
 from . import grading
 from .security import current_user
 from .course_defaults import DEFAULT_COURSE_NAME
-from .courses import add_preset_points, own_course, uses_preset_catalog
+from .courses import add_preset_points, own_course, share_preset_contents, uses_preset_catalog
 from .history import valid_tags
 from .model_catalog import effective_model
 from .material_categories import CategoryChoice, infer_category
 from .schemas import Input, Attempt, SearchArgs
-from .models import (User, Course, Conversation, Message, Material, MaterialChunk, RemovedBuiltinMaterial, StudyTask, KnowledgePoint,
-    KnowledgeEvidence, MessageKnowledgePoint, QuestionKnowledgePoint, AssessmentQuestion, AssessmentAttempt, now)
+from .models import (User, Course, Conversation, Message, Material, MaterialChunk, RemovedBuiltinMaterial,
+    StudyTask, StudyTaskMaterial, KnowledgePoint, KnowledgeEvidence, KnowledgeEvidenceSource, MessageKnowledgePoint,
+    QuestionKnowledgePoint, AssessmentQuestion, AssessmentAttempt, now)
 
 router=APIRouter(prefix='/api/v1')
 
@@ -80,7 +81,8 @@ def own_task(db,user,tid,*,lock=False):
 
 
 def material_task(db, mid):
-    return db.scalar(select(StudyTask).where(StudyTask.material_id == mid, StudyTask.kind == 'material')
+    return db.scalar(select(StudyTask).join(StudyTaskMaterial)
+                     .where(StudyTaskMaterial.material_id == mid, StudyTask.kind == 'material')
                      .order_by(StudyTask.id.desc()).limit(1))
 
 
@@ -89,19 +91,20 @@ def book_outline_request_id(mid):
 
 
 def book_outline_task(db, cid, mid):
-    return db.scalar(select(StudyTask).where(
-        StudyTask.course_id == cid, StudyTask.material_id == mid,
+    return db.scalar(select(StudyTask).join(StudyTaskMaterial).where(
+        StudyTask.course_id == cid, StudyTaskMaterial.material_id == mid,
         StudyTask.kind == 'book_outline', StudyTask.request_id == book_outline_request_id(mid)))
 
 
 def book_notes_tasks(db, material):
-    rows = db.scalars(select(StudyTask).where(StudyTask.course_id == material.course_id,
-                      StudyTask.material_id == material.id, StudyTask.kind == 'book_notes')).all()
+    rows = db.scalars(select(StudyTask).join(StudyTaskMaterial).where(StudyTask.course_id == material.course_id,
+                      StudyTaskMaterial.material_id == material.id, StudyTask.kind == 'book_notes')).all()
     return {row.parameters['chapter_index']: row for row in rows}
 
 
 def course_textbook(db, cid, mid=None):
-    latest = select(StudyTask.id).where(StudyTask.material_id == Material.id, StudyTask.kind == 'material')
+    latest = select(StudyTask.id).join(StudyTaskMaterial).where(
+        StudyTaskMaterial.material_id == Material.id, StudyTask.kind == 'material')
     latest = latest.order_by(StudyTask.id.desc()).limit(1).correlate(Material).scalar_subquery()
     query = (select(Material, StudyTask.parameters).outerjoin(StudyTask, StudyTask.id == latest)
              .where(Material.course_id == cid).order_by(Material.id.desc()))
@@ -450,19 +453,23 @@ def delete_material(mid: int, user: User = Depends(current_user), db: DBSession 
     # Upload, preset installation and material finalization take the same course lock first.
     cid = lock_material_course(db, user, mid)
     material = own_material(db, user, mid, lock=True)
-    tasks = db.execute(select(StudyTask.id, StudyTask.parameters)
-                       .where(StudyTask.material_id == mid, StudyTask.kind.in_(('material','classify','book_outline','book_notes'))).with_for_update()).all()
+    tasks = db.execute(select(StudyTask.id, StudyTask.parameters).join(StudyTaskMaterial)
+                       .where(StudyTaskMaterial.material_id == mid,
+                              StudyTask.kind.in_(('material', 'classify', 'book_outline', 'book_notes')))
+                       .with_for_update(of=StudyTask)).all()
     task_ids = [task.id for task in tasks]
     for _, parameters in tasks:
         if parameters.get('builtin') and parameters.get('source_id'):
             db.execute(insert(RemovedBuiltinMaterial).values(course_id=cid, source_id=parameters['source_id'])
                        .on_conflict_do_nothing())
     chunks = select(MaterialChunk.id).where(MaterialChunk.material_id == mid)
-    db.execute(delete(KnowledgeEvidence).where(or_(KnowledgeEvidence.chunk_id.in_(chunks),
-                                                   KnowledgeEvidence.task_id.in_(task_ids))))
+    db.execute(delete(KnowledgeEvidenceSource).where(or_(KnowledgeEvidenceSource.chunk_id.in_(chunks),
+                                                         KnowledgeEvidenceSource.task_id.in_(task_ids))))
     db.execute(delete(StudyTask).where(StudyTask.id.in_(task_ids)))
     # Keep past quizzes and their answers if a legacy task points directly to this material.
-    db.execute(update(StudyTask).where(StudyTask.material_id == mid).values(material_id=None))
+    linked_tasks = select(StudyTaskMaterial.task_id).where(StudyTaskMaterial.material_id == mid)
+    db.execute(update(StudyTask).where(StudyTask.id.in_(linked_tasks)).values(updated_at=now()))
+    db.execute(delete(StudyTaskMaterial).where(StudyTaskMaterial.material_id == mid))
     db.delete(material)
     db.flush()
     study.resume_material_knowledge(db, cid)
@@ -659,7 +666,9 @@ def notebook(cid:int,user:User=Depends(current_user),db:DBSession=Depends(get_db
             continue
         for word in e.keywords:
             keywords.setdefault(word,set()).add(e.knowledge_point_id)
-    tasks=db.execute(select(StudyTask,Material.display_name,Material.filename).outerjoin(Material)
+    tasks=db.execute(select(StudyTask,Material.display_name,Material.filename)
+                     .outerjoin(StudyTask.material_link).outerjoin(Material, Material.id == StudyTaskMaterial.material_id)
+                     .options(contains_eager(StudyTask.material_link))
                      .where(StudyTask.course_id==cid,StudyTask.kind=='material')
                      .order_by(StudyTask.id.desc()).limit(40)).all()
     return dict(points=[dict(id=p.id,name=p.name,chapter=p.chapter,description=p.description,catalog_number=p.catalog_number,manually_edited=p.manually_edited,
@@ -713,7 +722,9 @@ def owned_textbook(db, user, pid):
     reference = textbook.reference(point)
     if reference is None:
         raise HTTPException(404, '这个知识点暂无教材对应页')
-    match = db.execute(select(Material, StudyTask).join(StudyTask, StudyTask.material_id == Material.id)
+    match = db.execute(select(Material, StudyTask).select_from(Material)
+                       .join(StudyTaskMaterial, StudyTaskMaterial.material_id == Material.id)
+                       .join(StudyTask, StudyTask.id == StudyTaskMaterial.task_id)
                        .where(Material.course_id == point.course_id, Material.checksum == textbook.CHECKSUM,
                               StudyTask.course_id == point.course_id, StudyTask.kind == 'material',
                               StudyTask.parameters['source_id'].astext == textbook.SOURCE_ID,
@@ -765,7 +776,13 @@ def edit_point(pid:int,body:PointEdit,user:User=Depends(current_user),db:DBSessi
                 db.execute(insert(model).values(**{key:getattr(row,key),'knowledge_point_id':target.id,'source':row.source}).on_conflict_do_nothing())
             db.execute(delete(model).where(model.knowledge_point_id==p.id))
         db.execute(update(KnowledgeEvidence).where(KnowledgeEvidence.knowledge_point_id==p.id).values(knowledge_point_id=target.id))
-        target.aliases=list(dict.fromkeys(target.aliases+[p.name]+p.aliases))
+        aliases = list(dict.fromkeys(target.aliases + [p.name] + p.aliases))
+        if target.catalog_number is None:
+            target.aliases = aliases
+        else:
+            # Preserve course-specific aliases without modifying a template shared by other courses.
+            target.preset_content_id, = share_preset_contents(db, [dict(
+                chapter=target.chapter, aliases=aliases, description=target.description)])
         target.manually_edited=True;db.delete(p);db.commit()
         return dict(id=target.id,name=target.name)
     if p.name != body.name:
@@ -782,7 +799,8 @@ def assessment_questions(tid:int,user:User=Depends(current_user),db:DBSession=De
         attempts=db.scalars(select(AssessmentAttempt).where(AssessmentAttempt.question_id==q.id)
                            .order_by(AssessmentAttempt.answered_at,AssessmentAttempt.id)).all()
         row=dict(id=q.id,position=q.position,draft=q.practice_draft,question_type=q.question_type,stem=q.stem,options=q.options,knowledge_points=q.knowledge_points,
-            attempts=[dict(id=a.id,submitted_answer=a.submitted_answer,is_correct=a.is_correct,grading=a.grading,answered_at=a.answered_at) for a in attempts])
+            attempts=[dict(id=a.id,submitted_answer=a.submitted_answer,is_correct=a.is_correct,
+                           grading=grading.display_grading(a),answered_at=a.answered_at) for a in attempts])
         if attempts:
             row.update(answer=q.answer,explanation=q.explanation,sources=q.sources)
         else:
@@ -846,5 +864,5 @@ def save_assessment(db, user, qid, answer, request_id, attachment=None, draft_re
         else:
             clear_submitted_draft(db, AssessmentQuestion, qid, submitted_revision)
         db.commit()
-    return dict(id=a.id, is_correct=a.is_correct, grading=a.grading, submitted_answer=a.submitted_answer,
+    return dict(id=a.id, is_correct=a.is_correct, grading=grading.display_grading(a), submitted_answer=a.submitted_answer,
                 answer=q.answer, explanation=q.explanation, sources=q.sources)

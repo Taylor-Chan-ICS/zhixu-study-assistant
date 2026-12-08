@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 from pydantic import Field
+from sqlalchemy import Integer, case, func
 
 from . import ai, config, materials
 from .schemas import Input
@@ -15,6 +16,7 @@ LIMIT = 5 * 1024 * 1024
 ATTACHMENT_TYPES = ('short_answer', 'extended_answer')
 SUBJECTIVE_TYPES = (*ATTACHMENT_TYPES, 'code')
 CHOICE_TYPES = ('single_choice', 'multiple_choice')
+OBJECTIVE_SCORE = 'score_from_verdict'
 JUDGMENT_LABELS = {
     '正确': True, '对': True, 'true': True, 't': True, '√': True,
     '错误': False, '错': False, 'false': False, 'f': False, '×': False,
@@ -88,6 +90,21 @@ def choice_keys(value, options, *, multiple):
     return result if len(result) == len(selected) else None
 
 
+def display_grading(attempt):
+    details = attempt.grading
+    if not isinstance(details, dict) or details.get(OBJECTIVE_SCORE) is not True:
+        return details
+    return {**{key: value for key, value in details.items() if key != OBJECTIVE_SCORE},
+            'score': 100 if attempt.is_correct else 0}
+
+
+def attempt_score(question_type, correct, details):
+    stored = details['score']
+    use_verdict = question_type.in_((*CHOICE_TYPES, 'true_false')) | details[OBJECTIVE_SCORE].as_boolean().is_(True)
+    return case((func.jsonb_typeof(stored) == 'number', stored.cast(Integer)),
+                (use_verdict & correct.is_(True), 100), (use_verdict & correct.is_(False), 0))
+
+
 def grade(user, question, answer, attachment=None, *, offline=False):
     meta, part = attachment or (None, None)
     result = {'attachment': meta} if meta else {}
@@ -110,7 +127,7 @@ def grade(user, question, answer, attachment=None, *, offline=False):
         if chosen is None:
             raise HTTPException(422, '请选择有效选项')
         correct = chosen == reference
-        return correct, dict(result, score=100 if correct else 0, feedback='按参考答案判定。')
+        return correct, {**result, OBJECTIVE_SCORE: True, 'feedback': '按参考答案判定。'}
     if config.MODE == 'mock':
         return None, dict(result, feedback='离线模式已保存作答，未调用 GPT 批改。')
     content = [{'type': 'input_text', 'text': json.dumps({

@@ -1,10 +1,10 @@
 # 数据库设计与分析
 
-当前模型共有 **17 张业务表**，另有 Alembic 版本表。以迁移 001～009、[schema.sql](../sql/schema.sql) 和 [逐字段数据字典](DATA_DICTIONARY.md) 为准。007 为默认课程增加知识点编号，008 增加大题和批改字段，009 恢复题型与选项格式的一致性约束。PostgreSQL 使用 UTF-8，时间列为 TIMESTAMP WITH TIME ZONE，页面按 Asia/Shanghai 展示。
+迁移 `028_normalize_study_schema` 的 PostgreSQL 数据库共有 **27 张业务表**，其中 `growth_plans` 保存旧版用户计划。Alembic 另设版本表。表、键、约束和触发器见 [schema.sql](../sql/schema.sql) 与[逐字段数据字典](DATA_DICTIONARY.md)。页面按 Asia/Shanghai 展示时间。
 
 ## 陈氏 E-R 概念图
 
-四张图共同表示当前模型。矩形为实体，菱形为联系，椭圆为主要属性，下划线为主键。全部使用黑白、单边框、单条连接线。1、M、N 为最大联系基数，可选参与和空值另在字典说明。同名实体在不同图中是同一实体；消息自联系的端点附角色说明。
+以下四张图记录早期核心业务的概念模型。矩形为实体，菱形为联系，椭圆为主要属性，下划线为主键。1、M、N 为最大联系基数。同名实体在不同图中表示同一实体，消息自联系的端点附角色说明。
 
 | 子图 | 矢量版 | 图片版 |
 |---|---|---|
@@ -13,7 +13,7 @@
 | 导入题库与练习 | [SVG](ER-Chen-03-banks.svg) | [PNG](ER-Chen-03-banks.png) |
 | AI 考察与作答 | [SVG](ER-Chen-04-assessments.svg) | [PNG](ER-Chen-04-assessments.png) |
 
-图只展开主要属性，完整字段见数据字典。message_knowledge_points、question_knowledge_points、message_references 是多对多联系的关系表，因此不要求概念图出现 17 个矩形。标签关系表的 source 画为联系属性，外键表达的关系不重复画为外键属性。
+标签与引用以关系表存储。`message_knowledge_points`、`question_knowledge_points` 中的 `source` 对应图上的联系属性，当前的关联和字段见数据字典。
 
 生成脚本：[draw_chen.py](../scripts/draw_chen.py)。旧 [ER.svg](ER.svg) 为首版历史图；[ER-courses.svg](ER-courses.svg) 为表结构概览，均不作为本版陈氏图使用。
 
@@ -28,16 +28,26 @@
 | knowledge_points | 知识目录、别名、编号及人工修订 | id；(course_id,name) 唯一；非空 (course_id,catalog_number) 唯一 |
 | message_knowledge_points | 消息标签及来源 | (message_id,knowledge_point_id) |
 | message_references | 回答引用历史消息 | (answer_message_id,source_message_id) |
-| question_banks | 导入题库元数据 | id；(user_id,import_request_id) 非空组合唯一 |
+| question_banks | 导入题库元数据，用户归属取自课程 | id |
+| question_bank_imports | 用户级导入请求 | (user_id,request_id)，bank_id 唯一 |
 | questions | 导入题目及参考答案 | id |
 | question_knowledge_points | 导入题目标签及来源 | (question_id,knowledge_point_id) |
 | answer_attempts | 导入题目作答 | id；(user_id,request_id) 唯一 |
 | materials | 原始资料元数据 | id；storage_key 唯一；(course_id,checksum) 唯一 |
 | material_chunks | 资料文本及位置 | id；(material_id,position) 唯一 |
-| study_tasks | 整理/考察持久化任务 | id；(course_id,request_id) 唯一 |
-| knowledge_evidence | 知识证据、关键词、快照 | id |
+| study_tasks | 整理、归档、考察与教材处理任务 | id；(course_id,request_id) 唯一 |
+| study_task_materials | 任务关联的资料 | task_id |
+| knowledge_evidence_sources | 任务产生的证据快照 | id |
+| knowledge_evidence | 知识点与证据来源的关联及关键词 | id |
 | assessment_questions | AI 考察题及参考、依据 | id；(task_id,position) 唯一 |
 | assessment_attempts | AI 考察作答 | id；(question_id,request_id) 唯一 |
+| preset_knowledge_contents | 多门私有课程共享的预置知识点内容 | id |
+| chat_attachments | 上传后暂存于会话，发送后归入消息的附件 | id，storage_key 唯一 |
+| removed_builtin_materials | 用户从课程移除的预置资料 | (course_id,source_id) |
+| growth_intervals | 课程学习时段及未归入课程的旧时段 | id |
+| growth_todos | 用户待办 | id，(user_id,request_id) 唯一 |
+| growth_course_plans | 课程每日计划 | (course_id,day) |
+| growth_plans | 旧版用户每日计划 | (user_id,day) |
 
 可空 UNIQUE 允许多行 NULL，不能当作全表候选键。字段类型、默认值、外键删除行为、索引和 CHECK 见逐字段数据字典。
 
@@ -45,30 +55,28 @@
 
 一般实体存在 id → 其他字段；users 另有 login_name → id及其他字段，knowledge_points 另有 (course_id,name) → id及其他字段。两张知识点关联表的联合主键决定 source，没有 source 对部分主键的依赖；引用表仅包含联合主键。
 
-题库元数据与题目分开，原始参考与历次作答分开，资料元数据与片段分开，减少重复更新和部分依赖。当前仍存在三处归属冗余，不能声称所有表严格满足 3NF：
+第三范式要求每个非平凡函数依赖的决定因素为超键，或者被决定的属性属于某个候选键。迁移 028 消除了会话和题库中的 `course_id → user_id` 传递依赖。鉴权沿课程查找所有者。题库导入关系由 `(user_id,request_id)` 和 `bank_id` 两个候选键确定，仍能跨课程识别同一用户的重复导入请求。
 
-| 表 | 业务函数依赖 | 取舍 |
-|---|---|---|
-| conversations | course_id → user_id | 保留身份筛选与联合索引；course_id 不是超键，user_id 为非主属性，违反 3NF |
-| question_banks | course_id → user_id | 保留用户导入去重及查询索引，同样存在非键决定非主属性 |
-| answer_attempts | question_id → bank_id → course_id → user_id | user_id 属于候选键 (user_id,request_id)，是主属性。该依赖满足 3NF 的主属性条件，但决定因素不是超键，违反 BCNF。保留该列以约束用户级请求幂等 |
+- 任务与资料的关联独立保存，以任务 ID 为键。`study_tasks` 保留 `(course_id,request_id)`，继续按课程去重。
+- 附件由暂存会话或所属消息确定归属。学习时段由课程或旧记录的直接用户确定归属。两组字段各有互斥约束。
+- 预置目录按相同内容共享章节、说明和别名，每门课保留自己的知识点 ID、名称和目录编号。证据来源独立保存，同一任务和资料片段的相同快照可供多个知识点引用。
+- 固定题型从任务设置读取，混合题型和旧版题型差异由各题保存。客观题界面从对错显示 0 或 100 分，主观题的实际分数仍随作答保存。
+- `answer_attempts` 中 `question_id → user_id` 的右侧为候选键 `(user_id,request_id)` 的主属性，因此这条依赖符合 3NF。用户级作答幂等仍使用该联合约束。
 
-触发器检查会话/题库所有者与课程一致、作答用户拥有相应题目。归属不提供普通修改接口，课程所有者禁止修改。直接维护其他父表归属时仍需检查全部关联记录，写入时触发器不是任意父表更新的全局审计器。本轮解释现有设计，没有为追求范式数字迁移实际学习数据。
-
-aliases、options、tool_trace、关键词和任务参数/结果采用受控 JSONB。考察题的知识点名称、来源内容和 source_snapshot 是生成时的历史快照，用于解释旧结果，允许与当前源数据不同，不能描述成完全消除冗余的关系分解。若需按别名、选项或关键词独立维护/统计，应另建关系表。
+选项、标签别名、历史评分详情、任务参数和考察来源也具有各自的应用语义。来源快照按生成时的内容保留，用于回看历史考察和原始证据。
 
 ## 完整性、事务和删除
 
-- 外键与 CHECK 限定角色、状态、来源、题型及基本内容；触发器检查跨用户/跨课程的标签、引用、作答、任务资料和证据。
+- 外键与 CHECK 限定角色、状态、来源、题型和基本内容。触发器检查跨用户和跨课程的标签、引用、作答、任务资料与证据。
 - 回答指向同会话用户问题；每个问题最多一个回答。引用须属于本轮工具返回集合，且重新核验权限和存在性，该网络调用事实由应用校验。
 - 考察题只能关联 quiz 任务。来源 JSONB 在模型输出入库前校验，不能单靠外键核实来源；作答前公开接口隐藏答案。
 - 题库、题目和标签共用导入事务，失败整体回滚。唯一请求编号保证导入、作答、任务幂等。
 - 用户问题先提交，再调用模型；保存前检查行锁和令牌。后台任务先领取租约，网络期间释放写锁，保存阶段和最终结果再次核验 token，支持失败重试和租约接管。
-- 删除会话级联清理消息、标签、引用；知识证据的消息引用置空，快照保留。已作答题目受 RESTRICT 保护，后端拒绝删题库。资料、持久化任务及考察目前不提供删除接口。
+- 删除会话会级联清理消息、标签、引用和聊天附件。来源快照的消息引用置空，正文保留。已作答题目受 RESTRICT 保护。
 
 ## 索引、检索与备份
 
-消息有会话/时间/编号索引；会话与题库有用户/课程联合索引；知识点关联有反向索引；作答有用户/题目/时间索引；资料、任务、证据和考察关联列有索引，任务队列有状态/创建时间索引。
+消息按会话、时间和编号索引。会话和题库按课程索引。知识点关联有反向索引，作答按用户、题目和时间索引，任务队列按状态和创建时间索引。
 
 历史正文使用转义通配符的参数化子串匹配。课件检索在当前课程最近 1200 个候选片段中，按英文词和中文重叠二元词的匹配数排序，只返回分数大于零的前 4 条。它不等于语义检索，也不保证覆盖全部课件。普通 B-tree 不保证加速任意子串；小数据顺序扫描正常，不能编造性能提升比例。
 

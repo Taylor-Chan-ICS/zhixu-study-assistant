@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -10,7 +11,7 @@ from sqlalchemy import func, select
 
 from app import ai, material_attachments as attachments, materials, study, textbook
 from app.course_defaults import DEFAULT_KNOWLEDGE_POINTS
-from app.models import AssessmentQuestion, KnowledgeEvidence, Material, MaterialChunk, StudyTask
+from app.models import AssessmentQuestion, KnowledgeEvidence, Material, MaterialChunk, StudyTask, now
 from test_builtin_library import install, local_catalog, register_student
 
 
@@ -79,6 +80,10 @@ def test_delete_upload_removes_file_and_sources_and_allows_reupload(client, db, 
         db.commit()
         study.process_task(db, study.claim(db, quiz.id))
         question = db.scalars(select(AssessmentQuestion).where(AssessmentQuestion.task_id == quiz.id)).one()
+        quiz.material_id = mid
+        previous_update = now() - timedelta(days=1)
+        quiz.updated_at = previous_update
+        db.commit()
 
     assert cached.is_file()
     path = A + f'/materials/{mid}'
@@ -95,6 +100,8 @@ def test_delete_upload_removes_file_and_sources_and_allows_reupload(client, db, 
     if status == 'success':
         assert client.get(A + f'/courses/{cid}/assessments').json()['total'] == 1
         assert db.get(AssessmentQuestion, question.id).sources
+        db.expire_all()
+        assert quiz.material_id is None and quiz.updated_at > previous_update
     uploaded = client.post(url, files=files)
     assert uploaded.status_code == 202 and uploaded.json()['id'] != mid
 

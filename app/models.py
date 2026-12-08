@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Text, Date, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
-from sqlalchemy import LargeBinary
-from sqlalchemy.orm import deferred
+from sqlalchemy import LargeBinary, func, select
+from sqlalchemy.ext.hybrid import hybrid_property
+from sqlalchemy.orm import deferred, relationship
 from sqlalchemy.dialects.postgresql import JSONB
 from .db import Base
 
@@ -28,11 +29,9 @@ class Course(Base):
 class Conversation(Base):
     __tablename__ = 'conversations'
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
-    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False, index=True)
     title = Column(String(160), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
-    __table_args__ = (Index('ix_conversation_owner', 'user_id', 'course_id'),)
 
 class Message(Base):
     __tablename__ = 'messages'
@@ -57,6 +56,14 @@ class Message(Base):
         Index('ix_message_time', 'conversation_id', 'created_at', 'id'),
     )
 
+class PresetKnowledgeContent(Base):
+    __tablename__ = 'preset_knowledge_contents'
+    id = Column(String(64), primary_key=True)
+    chapter = Column(String(100), nullable=False)
+    aliases = Column(JSONB, nullable=False)
+    description = Column(Text, nullable=False)
+
+
 class KnowledgePoint(Base):
     __tablename__ = 'knowledge_points'
     catalog_number = Column(Integer)
@@ -65,11 +72,55 @@ class KnowledgePoint(Base):
     id = Column(Integer, primary_key=True)
     course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
     name = Column(String(100), nullable=False)
-    chapter = Column(String(100), nullable=False)
-    aliases = Column(JSONB, nullable=False, default=list)
-    description = Column(Text, nullable=False, default='')
-    __table_args__ = (UniqueConstraint('course_id', 'name'),
-                      UniqueConstraint('course_id', 'catalog_number', name='uq_course_catalog_number'))
+    preset_content_id = Column(String(64), ForeignKey('preset_knowledge_contents.id', ondelete='RESTRICT'))
+    preset_content = relationship(PresetKnowledgeContent, lazy='joined')
+    local_chapter = Column(String(100))
+    local_aliases = Column(JSONB(none_as_null=True))
+    local_description = Column(Text)
+    __table_args__ = (
+        UniqueConstraint('course_id', 'name'),
+        UniqueConstraint('course_id', 'catalog_number', name='uq_course_catalog_number'),
+        CheckConstraint(
+            '(catalog_number IS NULL AND preset_content_id IS NULL AND local_chapter IS NOT NULL '
+            'AND local_aliases IS NOT NULL AND local_description IS NOT NULL) OR '
+            '(catalog_number IS NOT NULL AND preset_content_id IS NOT NULL AND local_chapter IS NULL '
+            'AND local_aliases IS NULL AND local_description IS NULL)', name='ck_knowledge_point_content'),
+    )
+
+    def __init__(self, **kwargs):
+        if kwargs.get('preset_content_id') is None and kwargs.get('preset_content') is None:
+            kwargs.setdefault('aliases', [])
+            kwargs.setdefault('description', '')
+        super().__init__(**kwargs)
+
+    @hybrid_property
+    def aliases(self):
+        return self.preset_content.aliases if self.preset_content else self.local_aliases
+
+    @aliases.setter
+    def aliases(self, value):
+        self.local_aliases = value
+
+    @aliases.expression
+    def aliases(cls):
+        preset = select(PresetKnowledgeContent.aliases).where(PresetKnowledgeContent.id == cls.preset_content_id)
+        return func.coalesce(cls.local_aliases, preset.correlate_except(PresetKnowledgeContent).scalar_subquery())
+
+    @property
+    def chapter(self):
+        return self.preset_content.chapter if self.preset_content else self.local_chapter
+
+    @chapter.setter
+    def chapter(self, value):
+        self.local_chapter = value
+
+    @property
+    def description(self):
+        return self.preset_content.description if self.preset_content else self.local_description
+
+    @description.setter
+    def description(self, value):
+        self.local_description = value
 
 class MessageKnowledgePoint(Base):
     __tablename__ = 'message_knowledge_points'
@@ -87,13 +138,16 @@ class MessageReference(Base):
 class QuestionBank(Base):
     __tablename__ = 'question_banks'
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
-    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False)
+    course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False, index=True)
     name = Column(String(160), nullable=False)
     source_filename = Column(String(255), nullable=False)
-    import_request_id = Column(String(80))
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
-    __table_args__ = (UniqueConstraint('user_id', 'import_request_id'), Index('ix_bank_owner', 'user_id', 'course_id'))
+
+class QuestionBankImport(Base):
+    __tablename__ = 'question_bank_imports'
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), primary_key=True)
+    request_id = Column(String(80), primary_key=True)
+    bank_id = Column(Integer, ForeignKey('question_banks.id', ondelete='CASCADE'), nullable=False, unique=True)
 
 class Question(Base):
     __tablename__ = 'questions'
@@ -165,7 +219,6 @@ class StudyTask(Base):
     __tablename__ = 'study_tasks'
     id = Column(Integer, primary_key=True)
     course_id = Column(Integer, ForeignKey('courses.id', ondelete='RESTRICT'), nullable=False, index=True)
-    material_id = Column(Integer, ForeignKey('materials.id', ondelete='RESTRICT'))
     kind = Column(String(16), nullable=False)
     status = Column(String(16), nullable=False, default='pending')
     request_id = Column(String(80), nullable=False)
@@ -177,21 +230,80 @@ class StudyTask(Base):
     mode = Column(String(16), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
+    material_link = relationship('StudyTaskMaterial', uselist=False, cascade='all, delete-orphan', passive_deletes=True)
     __table_args__ = (UniqueConstraint('course_id', 'request_id'),
-        CheckConstraint("kind IN ('material','memory','quiz','classify','book_outline','book_notes') "
-                        "AND (kind NOT IN ('classify','book_outline','book_notes') OR material_id IS NOT NULL)",
+        CheckConstraint("kind IN ('material','memory','quiz','classify','book_outline','book_notes')",
                         name='study_tasks_kind_check'),
         CheckConstraint("status IN ('pending','running','success','failed')"),)
+
+    @hybrid_property
+    def material_id(self):
+        return self.material_link.material_id if self.material_link is not None else None
+
+    @material_id.setter
+    def material_id(self, value):
+        if value is None:
+            self.material_link = None
+        elif self.material_link is None:
+            self.material_link = StudyTaskMaterial(material_id=value)
+        else:
+            self.material_link.material_id = value
+
+    @material_id.expression
+    def material_id(cls):
+        return (select(StudyTaskMaterial.material_id).where(StudyTaskMaterial.task_id == cls.id)
+                .correlate_except(StudyTaskMaterial).scalar_subquery())
+
+
+class StudyTaskMaterial(Base):
+    __tablename__ = 'study_task_materials'
+    task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='CASCADE'), primary_key=True)
+    material_id = Column(Integer, ForeignKey('materials.id', ondelete='RESTRICT'), nullable=False, index=True)
+
+
+class KnowledgeEvidenceSource(Base):
+    __tablename__ = 'knowledge_evidence_sources'
+    id = Column(Integer, primary_key=True)
+    task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='RESTRICT'), nullable=False, index=True)
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='SET NULL'))
+    chunk_id = Column(Integer, ForeignKey('material_chunks.id', ondelete='RESTRICT'), index=True)
+    source_snapshot = Column(Text, nullable=False)
+
 
 class KnowledgeEvidence(Base):
     __tablename__ = 'knowledge_evidence'
     id = Column(Integer, primary_key=True)
     knowledge_point_id = Column(Integer, ForeignKey('knowledge_points.id', ondelete='RESTRICT'), nullable=False, index=True)
-    task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='RESTRICT'), nullable=False, index=True)
-    message_id = Column(Integer, ForeignKey('messages.id', ondelete='SET NULL'))
-    chunk_id = Column(Integer, ForeignKey('material_chunks.id', ondelete='RESTRICT'))
-    source_snapshot = Column(Text, nullable=False)
+    source_id = Column(Integer, ForeignKey('knowledge_evidence_sources.id', ondelete='CASCADE'), nullable=False, index=True)
+    source = relationship(KnowledgeEvidenceSource, lazy='joined', innerjoin=True)
     keywords = Column(JSONB, nullable=False, default=list)
+
+    def __init__(self, *, task_id=None, message_id=None, chunk_id=None, source_snapshot=None, **kwargs):
+        if task_id is not None:
+            kwargs['source'] = KnowledgeEvidenceSource(task_id=task_id, message_id=message_id,
+                                                       chunk_id=chunk_id, source_snapshot=source_snapshot)
+        super().__init__(**kwargs)
+
+    @hybrid_property
+    def task_id(self):
+        return self.source.task_id
+
+    @task_id.expression
+    def task_id(cls):
+        return (select(KnowledgeEvidenceSource.task_id).where(KnowledgeEvidenceSource.id == cls.source_id)
+                .correlate_except(KnowledgeEvidenceSource).scalar_subquery())
+
+    @property
+    def message_id(self):
+        return self.source.message_id
+
+    @property
+    def chunk_id(self):
+        return self.source.chunk_id
+
+    @property
+    def source_snapshot(self):
+        return self.source.source_snapshot
 
 class AssessmentQuestion(Base):
     __tablename__ = 'assessment_questions'
@@ -200,7 +312,8 @@ class AssessmentQuestion(Base):
     id = Column(Integer, primary_key=True)
     task_id = Column(Integer, ForeignKey('study_tasks.id', ondelete='RESTRICT'), nullable=False, index=True)
     position = Column(Integer, nullable=False)
-    question_type = Column(String(24), nullable=False)
+    _question_type = Column('question_type', String(24))
+    task = relationship(StudyTask)
     stem = Column(Text, nullable=False)
     options = Column(JSONB)
     answer = Column(Text, nullable=False)
@@ -209,6 +322,23 @@ class AssessmentQuestion(Base):
     sources = Column(JSONB, nullable=False, default=list)
     __table_args__ = (UniqueConstraint('task_id', 'position'),
         CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer','extended_answer','code')"),)
+
+    @hybrid_property
+    def question_type(self):
+        if self._question_type is not None:
+            return self._question_type
+        return self.task.parameters['question_type']
+
+    @question_type.setter
+    def question_type(self, value):
+        self._question_type = value
+
+    @question_type.expression
+    def question_type(cls):
+        task_type = (select(StudyTask.parameters['question_type'].astext)
+                     .where(StudyTask.id == cls.task_id)
+                     .correlate_except(StudyTask).scalar_subquery())
+        return func.coalesce(cls._question_type, task_type)
 
 class AssessmentAttempt(Base):
     __tablename__ = 'assessment_attempts'
@@ -226,9 +356,7 @@ class ChatAttachment(Base):
     """Files uploaded with a chat question; kept separate from course materials."""
     __tablename__ = 'chat_attachments'
     id = Column(Integer, primary_key=True)
-    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'),
-                             nullable=False, index=True)
-    # Nullable while staged, filled once the message is persisted.
+    staged_conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), index=True)
     message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'),
                         nullable=True, index=True)
     filename = Column(String(255), nullable=False)
@@ -236,18 +364,40 @@ class ChatAttachment(Base):
     checksum = Column(String(64), nullable=False)
     size = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
-    __table_args__ = (CheckConstraint('size > 0', name='ck_chat_attachment_size'),)
+    message = relationship(Message)
+    __table_args__ = (CheckConstraint('size > 0', name='ck_chat_attachment_size'),
+                      CheckConstraint('(staged_conversation_id IS NULL) <> (message_id IS NULL)',
+                                      name='ck_chat_attachment_owner'))
+
+    @property
+    def conversation_id(self):
+        if self.message_id is None:
+            return self.staged_conversation_id
+        return self.message.conversation_id if self.message is not None else None
 
 
 class GrowthInterval(Base):
     __tablename__ = 'growth_intervals'
     course_id = Column(Integer, ForeignKey('courses.id', ondelete='CASCADE'), nullable=True)
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    legacy_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'))
     started_at = Column(DateTime(timezone=True), nullable=False)
     ended_at = Column(DateTime(timezone=True), nullable=False)
-    __table_args__ = (Index('ix_growth_interval_end', 'user_id', 'ended_at'),
-                      CheckConstraint('ended_at > started_at', name='ck_growth_interval_order'))
+    course = relationship(Course)
+    __table_args__ = (Index('ix_growth_interval_course_end', 'course_id', 'ended_at'),
+                      Index('ix_growth_interval_legacy_user_end', 'legacy_user_id', 'ended_at'),
+                      CheckConstraint('ended_at > started_at', name='ck_growth_interval_order'),
+                      CheckConstraint('(legacy_user_id IS NULL) <> (course_id IS NULL)',
+                                      name='ck_growth_interval_owner'))
+
+    @hybrid_property
+    def user_id(self):
+        return self.legacy_user_id if self.course_id is None else self.course.user_id
+
+    @user_id.expression
+    def user_id(cls):
+        owner = select(Course.user_id).where(Course.id == cls.course_id).correlate_except(Course).scalar_subquery()
+        return func.coalesce(cls.legacy_user_id, owner)
 
 
 class GrowthTodo(Base):
