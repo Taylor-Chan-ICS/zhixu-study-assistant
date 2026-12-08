@@ -1,8 +1,8 @@
 --
--- PostgreSQL database schema for Alembic revision 024_merge_growth_textbook.
+-- PostgreSQL database schema for Alembic revision 026_course_plan_key.
 -- For the application, prefer `alembic upgrade head` on an empty database.
 -- If this SQL is used on an empty database, run
--- `alembic stamp 024_merge_growth_textbook` afterward.
+-- `alembic stamp 026_course_plan_key` afterward.
 --
 
 \restrict PWzV8Sjh3MFGgU8gtalBL5J18kSDjvkGweUlMeUsgtLMv3VaLZ85A0wizlCeTyh
@@ -1475,12 +1475,11 @@ CREATE TABLE public.growth_plans (
 CREATE INDEX ix_growth_intervals_course ON public.growth_intervals (user_id, course_id);
 CREATE TABLE public.growth_course_plans (
     course_id integer NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE,
-    user_id integer NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     day date NOT NULL,
     generated_at timestamp with time zone NOT NULL,
     mode character varying(16) NOT NULL,
     items jsonb NOT NULL,
-    PRIMARY KEY (course_id, user_id, day)
+    PRIMARY KEY (course_id, day)
 );
 
 

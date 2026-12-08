@@ -289,14 +289,14 @@ def daily_plan(regenerate: bool = False, course_id: Optional[int] = None, user: 
     clock = now()
     day = clock.astimezone(TZ).date()
     course_id = own_course(db, user, course_id).id
-    key = (course_id, user.id, day)
+    key = (course_id, day)
     lock = True if regenerate else None
     row = db.get(GrowthPlan, key, with_for_update=lock)
     created = False
     if row is None:
         # The unique key serializes generation across browser tabs and server workers.
-        claim = insert(GrowthPlan).values(course_id=course_id, user_id=user.id, day=day, generated_at=clock, mode='pending', items=[])
-        created = db.scalar(claim.on_conflict_do_nothing().returning(GrowthPlan.user_id)) is not None
+        claim = insert(GrowthPlan).values(course_id=course_id, day=day, generated_at=clock, mode='pending', items=[])
+        created = db.scalar(claim.on_conflict_do_nothing().returning(GrowthPlan.course_id)) is not None
         row = db.get(GrowthPlan, key, with_for_update=lock)
     if created or regenerate:
         facts = plan_evidence(db, user.id, course_id, clock)

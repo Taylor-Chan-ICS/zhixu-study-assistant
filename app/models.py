@@ -265,7 +265,6 @@ class GrowthTodo(Base):
 class GrowthPlan(Base):
     __tablename__ = 'growth_course_plans'
     course_id = Column(Integer, ForeignKey('courses.id', ondelete='CASCADE'), primary_key=True)
-    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
     day = Column(Date, primary_key=True)
     generated_at = Column(DateTime(timezone=True), nullable=False)
     mode = Column(String(16), nullable=False)
