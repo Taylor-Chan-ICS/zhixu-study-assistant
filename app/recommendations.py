@@ -43,11 +43,12 @@ def topic_resolver(points):
             if isinstance(label, str) and label.strip():
                 aliases.setdefault(normalized_topic(label), point)
 
-    def resolve(label):
+    def resolve(label, point=None):
         if not isinstance(label, str) or not label.strip() or len(label) > 100:
             return None
         label = label.strip()
-        point = aliases.get(normalized_topic(label))
+        if point is None:
+            point = aliases.get(normalized_topic(label))
         # A catalogue alias can make an otherwise opaque label recognisably ER.
         er_labels = [label] + ([point.name] + (point.aliases or []) if point else [])
         if any(isinstance(name, str) and is_er_topic(name) for name in er_labels):
@@ -97,12 +98,12 @@ def performance_summary(db, user, cid, clock=None):
               and isinstance(row[1].is_correct, bool)]
     points = db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == cid)).all()
     resolve = topic_resolver(points)
+    points_by_id = {point.id: point for point in points}
     topics = {}
     for question, attempt, task in scored:
-        labels = question.knowledge_points if isinstance(question.knowledge_points, list) else []
         per_question = {}
-        for label in labels:
-            identity = resolve(label)
+        for entry in question.topic_entries:
+            identity = resolve(entry.label_snapshot, points_by_id.get(entry.knowledge_point_id))
             if identity is None:
                 continue
             key, title, ids = identity
