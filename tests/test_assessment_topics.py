@@ -1,12 +1,20 @@
 """Exam labels retain their spelling while the question library follows catalogue IDs."""
+from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
+from threading import Event
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app import config, question_topics
+from app.db import engine
+from app.main import classify_question_topics, delete_library_question
 from app.models import AssessmentQuestion, AssessmentQuestionTopic, Course, KnowledgePoint, StudyTask, User
+from app.study_api import PointEdit, edit_point
 
 API = '/api/v1'
 
@@ -69,3 +77,82 @@ def test_assessment_links_and_snapshots_follow_different_lifetimes(client, db, m
     assert exam()['knowledge_points'] == ['乙']
     assert client.delete(f'{API}/my-questions/system/{qid}').status_code == 200
     assert not links()
+
+
+@pytest.mark.parametrize('operation', ['relabel', 'delete'])
+def test_assessment_topic_writes_serialize_with_knowledge_point_merge(monkeypatch, operation):
+    with Session(engine, expire_on_commit=False) as setup:
+        user_id = setup.scalar(select(User.id).where(User.login_name == 'demo_a'))
+        course = Course(user_id=user_id, name=f'topic-lock-{uuid4().hex}')
+        setup.add(course)
+        setup.flush()
+        cid = course.id
+        original = KnowledgePoint(course_id=cid, name='原考点', chapter='一')
+        target = KnowledgePoint(course_id=cid, name='保留考点', chapter='一')
+        task = StudyTask(course_id=cid, kind='quiz', request_id=uuid4().hex, mode='openai',
+                         status='success', result={'question_count': 1})
+        setup.add_all([original, target, task])
+        setup.flush()
+        question = AssessmentQuestion(task_id=task.id, position=1, question_type='short_answer',
+                                      stem='题目', answer='答案', explanation='解析', knowledge_points=[original.name])
+        setup.add(question)
+        setup.commit()
+        old_id, target_id, tid, qid = original.id, target.id, task.id, question.id
+
+    model_called = Event()
+    writer_pid = Queue()
+
+    def classify(*args):
+        model_called.set()
+        return [target_id]
+
+    def write_question():
+        with Session(engine) as db:
+            db.execute(text("SET LOCAL statement_timeout = '10s'"))
+            writer_pid.put(db.scalar(text('SELECT pg_backend_pid()')))
+            user = db.get(User, user_id)
+            if operation == 'relabel':
+                return classify_question_topics('system', qid, user, db)
+            return delete_library_question('system', qid, user, db)
+
+    monkeypatch.setattr(config, 'MODE', 'openai')
+    monkeypatch.setattr(question_topics, 'classify', classify)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with Session(engine) as merging:
+                user = merging.get(User, user_id)
+                merging.get(Course, cid, with_for_update=True)
+                merging.get(AssessmentQuestionTopic, (qid, 1), with_for_update=True)
+                future = pool.submit(write_question)
+                pid = writer_pid.get(timeout=6)
+                if operation == 'relabel':
+                    assert model_called.wait(6), 'AI classification waited for a write lock'
+                with engine.connect() as monitor:
+                    deadline = monotonic() + 6
+                    while not monitor.scalar(text('SELECT cardinality(pg_blocking_pids(:pid))'), {'pid': pid}):
+                        assert not future.done() and monotonic() < deadline, 'The competing write did not wait'
+                        sleep(0.025)
+                # The other transaction should be waiting at the course, before locking either parent.
+                assert merging.get(StudyTask, tid, with_for_update={'nowait': True})
+                assert merging.get(AssessmentQuestion, qid, with_for_update={'nowait': True})
+                edit_point(old_id, PointEdit(name='原考点', chapter='一', description='知识点',
+                                             merge_into=target_id), user, merging)
+            response = future.result(timeout=10)
+
+        with Session(engine) as check:
+            assert check.get(KnowledgePoint, old_id) is None
+            if operation == 'relabel':
+                assert response == {'knowledge_points': ['保留考点']}
+                topic = check.get(AssessmentQuestionTopic, (qid, 1))
+                assert (topic.knowledge_point_id, topic.label_snapshot) == (target_id, '保留考点')
+            else:
+                assert response == {'ok': True}
+                assert check.get(AssessmentQuestionTopic, (qid, 1)) is None
+                assert check.get(StudyTask, tid).result['question_count'] == 0
+    finally:
+        with Session(engine) as cleanup:
+            cleanup.execute(delete(AssessmentQuestion).where(AssessmentQuestion.id == qid))
+            cleanup.execute(delete(StudyTask).where(StudyTask.id == tid))
+            cleanup.execute(delete(KnowledgePoint).where(KnowledgePoint.course_id == cid))
+            cleanup.execute(delete(Course).where(Course.id == cid))
+            cleanup.commit()

@@ -2,9 +2,9 @@ from .models import KnowledgePoint
 from sqlalchemy import select
 
 
-def catalog(db, course_id):
-    return list(db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == course_id)
-                           .order_by(KnowledgePoint.id)))
+def catalog(db, course_id, *, refresh=False):
+    query = select(KnowledgePoint).where(KnowledgePoint.course_id == course_id).order_by(KnowledgePoint.id)
+    return list(db.scalars(query.execution_options(populate_existing=refresh)))
 
 
 def aliases(points):

@@ -732,6 +732,20 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
     return {'items': items, 'total': total, 'page': page, 'page_size': size}
 
 
+def lock_library_assessment_task(db, user, qid):
+    scope = (select(StudyTask).select_from(StudyTask).join(Course)
+             .join(AssessmentQuestion, AssessmentQuestion.task_id == StudyTask.id)
+             .where(AssessmentQuestion.id == qid, Course.user_id == user.id, StudyTask.status == 'success'))
+    # Knowledge point merges also take the course lock before touching assessment topics.
+    course_id = db.scalar(scope.with_only_columns(Course.id).with_for_update(of=Course, key_share=True))
+    if course_id is None:
+        raise HTTPException(404, '题目不存在')
+    task = db.scalar(scope.where(Course.id == course_id).with_for_update(of=StudyTask))
+    if task is None:
+        raise HTTPException(404, '题目不存在')
+    return task
+
+
 @app.delete(API + '/my-questions/{source}/{qid}')
 def delete_library_question(source: Literal['upload', 'system'], qid: int,
                             user: User = Depends(current_user), db: DBSession = Depends(get_db)):
@@ -740,11 +754,7 @@ def delete_library_question(source: Literal['upload', 'system'], qid: int,
         own_bank(db, user, question.bank_id, lock=True)
         question_model, attempt_model = Question, AnswerAttempt
     else:
-        task = db.scalar(select(StudyTask).join(Course).join(AssessmentQuestion, AssessmentQuestion.task_id == StudyTask.id)
-                         .where(AssessmentQuestion.id == qid, Course.user_id == user.id, StudyTask.status == 'success')
-                         .with_for_update(of=StudyTask))
-        if task is None:
-            raise HTTPException(404, '题目不存在')
+        task = lock_library_assessment_task(db, user, qid)
         question_model, attempt_model = AssessmentQuestion, AssessmentAttempt
     if db.scalar(select(question_model.id).where(question_model.id == qid).with_for_update()) is None:
         raise HTTPException(404, '题目不存在')
@@ -780,7 +790,13 @@ def classify_question_topics(source: Literal['upload', 'system'], qid: int,
         ids = question_topics.classify(points, user, question)
     except ai.AIError as exc:
         raise HTTPException(502, str(exc)) from None
-    current = [point for point in question_topics.catalog(db, course_id) if point.id in ids]
+    if not ids:
+        return {'knowledge_points': []}
+    if source == 'system':
+        task = lock_library_assessment_task(db, user, qid)
+        course_id = task.course_id
+    current = [point for point in question_topics.catalog(db, course_id, refresh=source == 'system')
+               if point.id in ids]
     if not current:
         return {'knowledge_points': []}
     if source == 'upload':
