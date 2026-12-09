@@ -12,6 +12,7 @@ DESCRIPTIONS={
     'question_knowledge_points':'导入题目与知识点多对多联系','answer_attempts':'导入题目的历次作答',
     'materials':'课程原始资料元数据','material_chunks':'按来源位置保存的资料文本',
     'study_tasks':'持久化整理或考察任务、状态与覆盖范围','knowledge_evidence':'知识点的原始证据和快照',
+    'assessment_question_topics':'生成题的有序知识点标注及名称快照',
     'assessment_questions':'AI 生成考察题、答案及来源快照','assessment_attempts':'AI 考察题的历次作答',
     'question_bank_imports':'用户级题库导入请求与题库的对应关系',
     'chat_attachments':'暂存或已绑定消息的聊天附件','removed_builtin_materials':'已移除的预置资料',

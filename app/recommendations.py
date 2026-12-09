@@ -37,17 +37,25 @@ def is_er_topic(value):
 
 def topic_resolver(points):
     """Return stable exact-alias topic identities for this course's catalogue."""
+    # Keep loose spelling matches for old recommendations without choosing
+    # an arbitrary knowledge point when several labels normalize to one key.
     aliases = {}
-    for point in sorted(points, key=lambda p: p.id):
+    for point in points:
         for label in [point.name] + (point.aliases or []):
             if isinstance(label, str) and label.strip():
-                aliases.setdefault(normalized_topic(label), point)
+                key = normalized_topic(label)
+                if key in aliases and aliases[key] is not point:
+                    aliases[key] = None
+                else:
+                    aliases[key] = point
+    exact = {point.name: point for point in points}
 
-    def resolve(label):
+    def resolve(label, point=None):
         if not isinstance(label, str) or not label.strip() or len(label) > 100:
             return None
         label = label.strip()
-        point = aliases.get(normalized_topic(label))
+        if point is None:
+            point = exact.get(label) or aliases.get(normalized_topic(label))
         # A catalogue alias can make an otherwise opaque label recognisably ER.
         er_labels = [label] + ([point.name] + (point.aliases or []) if point else [])
         if any(isinstance(name, str) and is_er_topic(name) for name in er_labels):
@@ -97,12 +105,12 @@ def performance_summary(db, user, cid, clock=None):
               and isinstance(row[1].is_correct, bool)]
     points = db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_id == cid)).all()
     resolve = topic_resolver(points)
+    points_by_id = {point.id: point for point in points}
     topics = {}
     for question, attempt, task in scored:
-        labels = question.knowledge_points if isinstance(question.knowledge_points, list) else []
         per_question = {}
-        for label in labels:
-            identity = resolve(label)
+        for annotation in question.topic_entries:
+            identity = resolve(annotation.label_snapshot, points_by_id.get(annotation.knowledge_point_id))
             if identity is None:
                 continue
             key, title, ids = identity

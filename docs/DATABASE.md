@@ -1,6 +1,6 @@
 # 数据库设计与分析
 
-迁移 `028_normalize_study_schema` 的 PostgreSQL 数据库共有 **27 张业务表**，其中 `growth_plans` 保存旧版用户计划。Alembic 另设版本表。表、键、约束和触发器见 [schema.sql](../sql/schema.sql) 与[逐字段数据字典](DATA_DICTIONARY.md)。页面按 Asia/Shanghai 展示时间。
+迁移 `029_assessment_topics` 的 PostgreSQL 数据库共有 **28 张业务表**，其中 `growth_plans` 保存旧版用户计划。Alembic 另设版本表。表、键、约束和触发器见 [schema.sql](../sql/schema.sql) 与[逐字段数据字典](DATA_DICTIONARY.md)。页面按 Asia/Shanghai 展示时间。
 
 ## 陈氏 E-R 概念图
 
@@ -40,6 +40,7 @@
 | knowledge_evidence_sources | 任务产生的证据快照 | id |
 | knowledge_evidence | 知识点与证据来源的关联及关键词 | id |
 | assessment_questions | AI 考察题及参考、依据 | id；(task_id,position) 唯一 |
+| assessment_question_topics | 生成题的有序知识点标注及名称快照 | (question_id,position) |
 | assessment_attempts | AI 考察作答 | id；(question_id,request_id) 唯一 |
 | preset_knowledge_contents | 多门私有课程共享的预置知识点内容 | id |
 | chat_attachments | 上传后暂存于会话，发送后归入消息的附件 | id，storage_key 唯一 |
@@ -81,3 +82,10 @@
 历史正文使用转义通配符的参数化子串匹配。课件检索在当前课程最近 1200 个候选片段中，按英文词和中文重叠二元词的匹配数排序，只返回分数大于零的前 4 条。它不等于语义检索，也不保证覆盖全部课件。普通 B-tree 不保证加速任意子串；小数据顺序扫描正常，不能编造性能提升比例。
 
 旧课程迁移见 [COURSE_MIGRATION.md](COURSE_MIGRATION.md)。备份须同时包含数据库和 .runtime/materials 原文件。测试使用独立名称以 _test 结尾的库和临时上传/预览目录。
+
+
+### 生成题知识点标注
+
+每道题按序号保存零到多条标注。题库筛选、推荐优先采用同课程知识点 ID，试卷与导出按原顺序展示标注时的名称。改名保留快照，合并迁移关联，主动重新标注替换整组。未匹配的旧名称保留原文，正式名称优先于别名，多个知识点共用的别名不强行绑定。
+
+迁移 029 需要暂停旧版读写，在事务内锁表、校验字符串数组、回填并核对每题的有序标签，校验失败回滚。回退至 028 时按序重建 JSONB 数组，空标注还原为 []。旧结构无法保存稳定 ID，回退前应保留备份。接口仍返回 knowledge_points 字符串数组。
