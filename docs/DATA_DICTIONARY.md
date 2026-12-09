@@ -1,6 +1,6 @@
 # 当前数据库数据字典
 
-从执行迁移后的 PostgreSQL 结构读取表定义。共 27 张业务表，其中 growth_plans 保存旧版计划。字段类型、默认值、外键删除行为、唯一约束及 CHECK 如下。
+从执行迁移后的 PostgreSQL 结构读取表定义。共 28 张业务表，其中 growth_plans 保存旧版计划。字段类型、默认值、外键删除行为、唯一约束及 CHECK 如下。
 
 模型中的 Python 默认值可能不等于数据库 DEFAULT；以下默认值只报告数据库实际定义。可空 UNIQUE 只保证非空组合唯一，不能直接当作全表候选键。
 
@@ -39,6 +39,17 @@
 - CHECK：`NOT grading @> jsonb_build_object('score_from_verdict', true) OR is_correct IS NOT NULL AND NOT grading ? 'score'::text`。
 - 索引：`ix_assessment_attempts_question_id`，字段 `question_id`。
 
+## assessment_question_topics：生成题的有序知识点标注及名称快照
+
+| 字段 | PostgreSQL 类型 | 可空 | 键或引用 | 数据库默认值 |
+|---|---|---|---|---|
+| question_id | INTEGER | 否 | PK，FK → assessment_questions.id，删除 CASCADE | — |
+| position | INTEGER | 否 | PK | — |
+| label_snapshot | TEXT | 否 |  | — |
+| knowledge_point_id | INTEGER | 是 | FK → knowledge_points.id，删除 SET NULL | — |
+
+- 序号必须大于 0。索引 `ix_assessment_topic_point` 覆盖 `knowledge_point_id,question_id`。
+
 ## assessment_questions：AI 生成考察题、答案及来源快照
 
 | 字段 | PostgreSQL 类型 | 可空 | 键或引用 | 数据库默认值 |
@@ -53,7 +64,6 @@
 | options | JSONB | 是 |  | — |
 | answer | TEXT | 否 |  | — |
 | explanation | TEXT | 否 |  | — |
-| knowledge_points | JSONB | 否 |  | — |
 | sources | JSONB | 否 |  | — |
 
 - UNIQUE：`task_id,position`。

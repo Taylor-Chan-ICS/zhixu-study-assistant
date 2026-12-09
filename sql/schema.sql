@@ -1,6 +1,6 @@
--- PostgreSQL schema for Alembic revision 028_normalize_study_schema.
+-- PostgreSQL schema for Alembic revision 029_assessment_topics.
 -- Initialize an empty database with Alembic, or import this file and then run
--- alembic stamp 028_normalize_study_schema. See README.md.
+-- alembic stamp 029_assessment_topics. See README.md.
 
 --
 -- PostgreSQL database dump
@@ -365,7 +365,6 @@ CREATE TABLE public.assessment_questions (
     options jsonb,
     answer text NOT NULL,
     explanation text NOT NULL,
-    knowledge_points jsonb NOT NULL,
     sources jsonb NOT NULL,
     CONSTRAINT ck_assessment_questions_question_type CHECK (((question_type)::text = ANY ((ARRAY['single_choice'::character varying, 'multiple_choice'::character varying, 'true_false'::character varying, 'short_answer'::character varying, 'extended_answer'::character varying, 'code'::character varying])::text[])))
 );
@@ -2102,6 +2101,75 @@ ALTER TABLE ONLY public.study_tasks
 
 
 --
+-- Ordered generated question annotations
+
+CREATE TABLE public.assessment_question_topics (
+    question_id integer NOT NULL REFERENCES public.assessment_questions(id) ON DELETE CASCADE,
+    position integer NOT NULL CONSTRAINT ck_assessment_topic_position CHECK (position > 0),
+    label_snapshot text NOT NULL,
+    knowledge_point_id integer REFERENCES public.knowledge_points(id) ON DELETE SET NULL,
+    PRIMARY KEY (question_id, position)
+);
+CREATE INDEX ix_assessment_topic_point ON public.assessment_question_topics (knowledge_point_id, question_id);
+
+CREATE FUNCTION public.assessment_topic_id(cid integer, label text) RETURNS integer
+LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $$
+    SELECT coalesce(
+        (SELECT id FROM knowledge_points WHERE course_id = cid AND name = label),
+        (SELECT min(k.id) FROM knowledge_points k
+         LEFT JOIN preset_knowledge_contents p ON p.id = k.preset_content_id
+         WHERE k.course_id = cid AND jsonb_typeof(coalesce(k.local_aliases, p.aliases)) = 'array'
+           AND coalesce(k.local_aliases, p.aliases) ? label
+         HAVING count(*) = 1)
+    );
+$$;
+
+CREATE FUNCTION public.check_assessment_topic() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
+DECLARE cid integer;
+BEGIN
+    SELECT t.course_id INTO cid FROM assessment_questions q JOIN study_tasks t ON t.id=q.task_id
+    WHERE q.id=NEW.question_id FOR SHARE OF q,t;
+    IF NEW.knowledge_point_id IS NULL THEN
+        IF TG_OP = 'INSERT' OR NEW.label_snapshot IS DISTINCT FROM OLD.label_snapshot THEN
+            NEW.knowledge_point_id := assessment_topic_id(cid, NEW.label_snapshot);
+        END IF;
+    END IF;
+    IF NEW.knowledge_point_id IS NOT NULL THEN
+        PERFORM 1 FROM knowledge_points WHERE id=NEW.knowledge_point_id AND course_id=cid FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Assessment topic belongs to another course' USING ERRCODE='23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_assessment_topic BEFORE INSERT OR UPDATE ON public.assessment_question_topics
+FOR EACH ROW EXECUTE FUNCTION public.check_assessment_topic();
+
+CREATE FUNCTION public.check_assessment_topic_parent() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM assessment_question_topics a JOIN knowledge_points p ON p.id=a.knowledge_point_id
+        JOIN assessment_questions q ON q.id=a.question_id JOIN study_tasks t ON t.id=q.task_id
+        WHERE p.course_id <> t.course_id AND
+          ((TG_TABLE_NAME='study_tasks' AND t.id=NEW.id) OR
+           (TG_TABLE_NAME='assessment_questions' AND q.id=NEW.id) OR
+           (TG_TABLE_NAME='knowledge_points' AND p.id=NEW.id))
+    ) THEN
+        RAISE EXCEPTION 'Moving parent would cross assessment topic course boundaries' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_assessment_topic_task AFTER UPDATE OF course_id ON public.study_tasks
+FOR EACH ROW WHEN (OLD.course_id IS DISTINCT FROM NEW.course_id) EXECUTE FUNCTION public.check_assessment_topic_parent();
+CREATE TRIGGER trg_assessment_topic_question AFTER UPDATE OF task_id ON public.assessment_questions
+FOR EACH ROW WHEN (OLD.task_id IS DISTINCT FROM NEW.task_id) EXECUTE FUNCTION public.check_assessment_topic_parent();
+CREATE TRIGGER trg_assessment_topic_point AFTER UPDATE OF course_id ON public.knowledge_points
+FOR EACH ROW WHEN (OLD.course_id IS DISTINCT FROM NEW.course_id) EXECUTE FUNCTION public.check_assessment_topic_parent();
+
 -- PostgreSQL database dump complete
 --
 

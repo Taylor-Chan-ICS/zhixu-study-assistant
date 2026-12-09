@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Text, Date, DateTime, ForeignKey, UniqueConstraint, CheckConstraint, Index, Boolean
-from sqlalchemy import LargeBinary, func, select
+from sqlalchemy import FetchedValue, LargeBinary, func, select
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import deferred, relationship
 from sqlalchemy.dialects.postgresql import JSONB
@@ -318,7 +318,8 @@ class AssessmentQuestion(Base):
     options = Column(JSONB)
     answer = Column(Text, nullable=False)
     explanation = Column(Text, nullable=False)
-    knowledge_points = Column(JSONB, nullable=False, default=list)
+    topic_entries = relationship("AssessmentQuestionTopic", order_by="AssessmentQuestionTopic.position",
+                                 cascade="all, delete-orphan", passive_deletes=True, lazy="selectin")
     sources = Column(JSONB, nullable=False, default=list)
     __table_args__ = (UniqueConstraint('task_id', 'position'),
         CheckConstraint("question_type IN ('single_choice','multiple_choice','true_false','short_answer','extended_answer','code')"),)
@@ -339,6 +340,29 @@ class AssessmentQuestion(Base):
                      .where(StudyTask.id == cls.task_id)
                      .correlate_except(StudyTask).scalar_subquery())
         return func.coalesce(cls._question_type, task_type)
+
+    @property
+    def knowledge_points(self):
+        """The original ordered annotation labels used by exam and export responses."""
+        return [entry.label_snapshot for entry in self.topic_entries]
+
+    @knowledge_points.setter
+    def knowledge_points(self, labels):
+        self.topic_entries = [AssessmentQuestionTopic(position=i, label_snapshot=label, knowledge_point_id=None)
+                              for i, label in enumerate(labels, 1)]
+
+
+class AssessmentQuestionTopic(Base):
+    __tablename__ = 'assessment_question_topics'
+    question_id = Column(Integer, ForeignKey('assessment_questions.id', ondelete='CASCADE'), primary_key=True)
+    position = Column(Integer, primary_key=True)
+    label_snapshot = Column(Text, nullable=False)
+    # The insert trigger resolves labels within the question's course.
+    knowledge_point_id = Column(Integer, ForeignKey('knowledge_points.id', ondelete='SET NULL'),
+                                server_default=FetchedValue())
+    __table_args__ = (CheckConstraint('position > 0', name='ck_assessment_topic_position'),
+                      Index('ix_assessment_topic_point', 'knowledge_point_id', 'question_id'))
+
 
 class AssessmentAttempt(Base):
     __tablename__ = 'assessment_attempts'

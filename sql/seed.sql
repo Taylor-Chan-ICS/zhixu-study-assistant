@@ -110,7 +110,7 @@ COPY public.study_tasks (id, course_id, kind, status, request_id, parameters, re
 -- Data for Name: assessment_questions; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.assessment_questions (practice_draft, draft_file, id, task_id, "position", question_type, stem, options, answer, explanation, knowledge_points, sources) FROM stdin;
+COPY public.assessment_questions (practice_draft, draft_file, id, task_id, "position", question_type, stem, options, answer, explanation, sources) FROM stdin;
 \.
 
 

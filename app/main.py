@@ -25,7 +25,7 @@ from .drafts import clear_submitted_draft, router as draft_router
 from .db import Session as DatabaseSession, get_db
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
                      MessageReference, Question, QuestionBank, QuestionBankImport, QuestionKnowledgePoint,
-                     AnswerAttempt, AssessmentQuestion, AssessmentAttempt, StudyTask, ChatAttachment, now)
+                     AnswerAttempt, AssessmentQuestion, AssessmentQuestionTopic, AssessmentAttempt, StudyTask, ChatAttachment, now)
 from .schemas import AIAnswer, Login, Register, Preference, NewConversation, SendMessage, Tags, ConfirmImport, Attempt, SearchArgs, QuestionExport, QuestionPDF
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_excerpt, history_excerpt_pattern, history_keyword_plan, history_query, valid_tags
@@ -669,8 +669,12 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
         matching_keys = [name for name, point in lookup.items() if point.id in point_ids]
         uploaded = uploaded.where(Question.id.in_(select(QuestionKnowledgePoint.question_id)
                                                    .where(QuestionKnowledgePoint.knowledge_point_id.in_(point_ids))))
-        generated = generated.where(or_(*(AssessmentQuestion.knowledge_points.contains([name])
-                                          for name in matching_keys)))
+        # Unlinked historical labels can become recognizable after catalogue edits.
+        matching_topics = select(AssessmentQuestionTopic.question_id).where(or_(
+            AssessmentQuestionTopic.knowledge_point_id.in_(point_ids),
+            and_(AssessmentQuestionTopic.knowledge_point_id.is_(None),
+                 AssessmentQuestionTopic.label_snapshot.in_(matching_keys))))
+        generated = generated.where(AssessmentQuestion.id.in_(matching_topics))
     questions = union_all(uploaded, generated).subquery()
     upload_last = select(AnswerAttempt.id, AnswerAttempt.is_correct, AnswerAttempt.grading).where(
         AnswerAttempt.question_id == questions.c.id, AnswerAttempt.user_id == user.id,
@@ -711,11 +715,20 @@ def my_questions(course_id: Optional[int] = None, question_type: Optional[str] =
                           .order_by(KnowledgePoint.id))
         for question_id, name in rows:
             uploaded_points.setdefault(question_id, []).append(name)
-    generated_points = dict(db.execute(select(AssessmentQuestion.id, AssessmentQuestion.knowledge_points)
-                                       .where(AssessmentQuestion.id.in_(generated_ids))).all()) if generated_ids else {}
+    generated_points = {}
+    if generated_ids:
+        by_id = {point.id: point for point in catalog}
+        rows = db.scalars(select(AssessmentQuestionTopic).where(
+            AssessmentQuestionTopic.question_id.in_(generated_ids)).order_by(
+            AssessmentQuestionTopic.question_id, AssessmentQuestionTopic.position))
+        for entry in rows:
+            point = (by_id.get(entry.knowledge_point_id) if entry.knowledge_point_id is not None
+                     else lookup.get(entry.label_snapshot))
+            if point:
+                generated_points.setdefault(entry.question_id, {})[point.name] = None
     for item in items:
         item['knowledge_points'] = (uploaded_points.get(item['id'], []) if item['source'] == 'upload'
-                                    else question_topics.canonical_names(generated_points.get(item['id']) or [], lookup))
+                                    else list(generated_points.get(item['id'], {})))
     return {'items': items, 'total': total, 'page': page, 'page_size': size}
 
 
@@ -778,10 +791,12 @@ def classify_question_topics(source: Literal['upload', 'system'], qid: int,
         db.add_all([QuestionKnowledgePoint(question_id=qid, knowledge_point_id=point.id, source='manual')
                     for point in current if point.id not in existing])
     else:
-        question = db.get(AssessmentQuestion, qid, with_for_update=True)
+        question = db.get(AssessmentQuestion, qid, with_for_update=True, populate_existing=True)
         if question is None:
             raise HTTPException(404, '题目不存在')
-        question.knowledge_points = [point.name for point in current]
+        question.topic_entries = [AssessmentQuestionTopic(position=i, knowledge_point_id=point.id,
+                                                         label_snapshot=point.name)
+                                  for i, point in enumerate(current, 1)]
     db.commit()
     return {'knowledge_points': [point.name for point in current]}
 
