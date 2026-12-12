@@ -1166,7 +1166,7 @@ async function renderBanks(){
   const scoreDisabled=filters.status==='answered'?'':'disabled';
   const rows=r.items.map(q=>{
     const points=(q.knowledge_points||[]).map(name=>esc(name)).join('、');
-    return `<tr><td class="bank-table-stem">${esc(q.stem)}</td>
+    return `<tr><td class="bank-table-stem"><div class="bank-stem-preview" id="bank-stem-${q.source}-${q.id}">${esc(q.stem)}</div><button type="button" class="bank-stem-toggle" data-action="toggle-bank-stem" aria-controls="bank-stem-${q.source}-${q.id}" aria-expanded="false" hidden>展开全文</button></td>
       <td class="bank-table-points" data-bank-topics="${q.source}-${q.id}">${points||'<span class="muted">—</span>'}</td>
       <td>${types[q.question_type]||esc(q.question_type)}</td>
       <td>${q.source==='system'?'系统出题':'用户上传'}</td>
@@ -1192,8 +1192,20 @@ async function renderBanks(){
       </div><button class="btn" type="submit">筛选</button></form></section>`+
       `<div class="question-export-results"><p class="small muted">共 ${r.total} 道题</p>${hasFilters?'<button class="btn secondary" data-export-context="library-filtered">导出筛选结果</button>':''}</div>`+
       table+pagination(r.total,state.page,r.page_size);
+  updateBankStemToggles();
   void fillQuestionTopics(r.items,scope);
 }
+function updateBankStemToggles(){
+  document.querySelectorAll?.('.bank-table-stem').forEach(cell=>{
+    const preview=cell.querySelector('.bank-stem-preview'),button=cell.querySelector('.bank-stem-toggle');
+    if(!preview||!button)return;
+    const mobile=globalThis.matchMedia('(max-width: 800px), (max-width: 1024px) and (hover: none) and (pointer: coarse)').matches;
+    if(!mobile){button.hidden=true;return;}
+    if(button.getAttribute('aria-expanded')==='true'){button.hidden=false;return;}
+    button.hidden=preview.scrollHeight<=preview.clientHeight+1;
+  });
+}
+globalThis.addEventListener('resize',updateBankStemToggles);
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
 function openBank(id){return navigate('questions',{id});}
 async function renderBank(id,filters){
@@ -1359,6 +1371,12 @@ document.addEventListener('click',async e=>{
     if(a==='retry-history')await loadHistory({keepFilters:true});
     if(a==='clear-history'){state.historySearches.delete(historySearchKey());await renderHistory();}
     if(a==='upload')uploadModal();
+    if(a==='toggle-bank-stem'){
+      const expanded=b.getAttribute('aria-expanded')==='true';
+      b.setAttribute('aria-expanded',String(!expanded));
+      b.previousElementSibling.classList.toggle('is-expanded',!expanded);
+      b.textContent=expanded?'展开全文':'收起';
+    }
     if(a==='confirm-import'){if(!state.preview)throw new Error('请重新检查文件');b.disabled=true;await post('/question-banks/confirm',{preview_id:state.preview,name:$('#upload-form').elements.name.value.trim()});if(!sameView(scope))return;await navigate('banks');toast('题库已完整导入');}
     if(a==='open-bank')await openBank(Number(b.dataset.id));
     if(a==='back-bank'){if(state.practiceBankId)await openBank(state.practiceBankId);else await navigate('banks');}
@@ -1371,7 +1389,7 @@ document.addEventListener('click',async e=>{
       b.closest('.draft-attachment').hidden=true;
     }
     if(a==='delete-question'){
-      const stem=b.closest('tr').querySelector('.bank-table-stem').textContent;
+      const stem=b.closest('tr').querySelector('.bank-stem-preview').textContent;
       modal('删除这道题？',`<p>${esc(stem)}</p><p>这道题及其作答记录将一并删除，无法恢复。</p>
         <div class="row"><button class="btn secondary" data-action="close-modal">取消</button>
         <button class="btn danger" data-action="confirm-delete-question" data-source="${b.dataset.source}" data-id="${b.dataset.id}">确认删除</button></div>`);

@@ -65,6 +65,17 @@
 .message-content.stream-preview { white-space: pre-wrap; }
 
 @media screen and (max-width: 800px), screen and (max-width: 1024px) and (hover: none) and (pointer: coarse) {
+  .bank-table-stem .bank-stem-preview:not(.is-expanded) {
+    max-height: min(30vh, 8em);
+    overflow: hidden;
+  }
+  .bank-table-stem .bank-stem-toggle:not([hidden]) {
+    display: block;
+    min-height: 44px;
+    padding: 4px 0;
+    color: var(--accent);
+    font-weight: 600;
+  }
   :root {
     --mobile-edge: clamp(14px, 4vw, 24px);
     --mobile-nav-height: 62px;
