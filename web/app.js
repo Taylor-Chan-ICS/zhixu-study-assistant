@@ -1205,7 +1205,7 @@ function updateBankStemToggles(){
     button.hidden=preview.scrollHeight<=preview.clientHeight+1;
   });
 }
-globalThis.addEventListener('resize',updateBankStemToggles);
+globalThis.addEventListener?.('resize',updateBankStemToggles);
 async function renderUploadedBanks(){const scope=viewRequest('banks');const r=await api(`/question-banks?page=${state.page}`);if(!currentRequest(scope))return;$('#workspace').innerHTML=heading('03','我的题库','','<button class="btn" data-action="upload">＋ 导入题库</button>')+`<div class="results-head"><span>个人题库 · ${r.total} 个</span></div><div class="bank-grid">${r.items.map(b=>`<button class="panel bank" data-action="open-bank" data-id="${b.id}"><div class="bank-icon">▤</div><h3>${esc(b.name)}</h3><p>来源 · ${esc(b.source_filename)}</p><div class="bank-bottom"><span>${b.question_count} 道题 · ${fmt(b.created_at)}</span><span>开始练习 ↗</span></div></button>`).join('')}</div>${!r.items.length?'<div class="empty">暂无题库</div>':''}${pagination(r.total,state.page,20)}<div class="upload-guide"><div><strong>题库模板</strong><p>支持 CSV / JSON · 最大 ${state.health.limits.upload_bytes/1024/1024} MB · 每次最多 ${state.health.limits.questions} 题</p></div><div class="row wrap"><a class="btn secondary" href="/samples/question_bank_template.csv" download>CSV 模板 ↓</a><a class="btn secondary" href="/samples/question_bank_sample.json" download>示例题库 ↓</a></div></div>`;}
 function openBank(id){return navigate('questions',{id});}
 async function renderBank(id,filters){
