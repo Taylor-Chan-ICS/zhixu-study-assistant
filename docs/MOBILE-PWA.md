@@ -56,19 +56,7 @@ PC 和手机都使用既有 `study_session` Cookie、FastAPI API、PostgreSQL、
 
 ## 服务器部署与 HTTPS
 
-2026-12-02 公开探测结果
-
-| 检查 | 观测 |
-| --- | --- |
-| HTTP 到 HTTPS | `http://38.60.206.26/` 返回 308 到同 IP 的 HTTPS |
-| HTTPS 和证书 | 系统信任库验证通过，协商 TLS 1.3，SAN 包含该 IP。Let’s Encrypt YE1 签发，有效期截至 2026-12-07 21:31（北京时间） |
-| 反向代理 | 响应标识为 `nginx/1.24.0 (Ubuntu)` |
-| 资源 | HTTPS 首页、`/static/book-mark.svg`、`/api/v1/health` 返回 200。线上 `/manifest.webmanifest` 与 `/sw.js` 返回 404 |
-| 主机内部 | 未读取 Nginx 实际配置、证书续期任务、CPU、内存、磁盘或 PostgreSQL 连接数 |
-
-现有 IP 证书已覆盖 PWA 的 HTTPS 前提。优先保留这个地址、服务器和证书续期流程。Let’s Encrypt IP 证书有效期约 160 小时，续期后应重新加载 Nginx。若需要长期稳定域名或公网 IP 会变化，可以使用学校已有子域，或另行评估域名购买。当前上线无需改变公网入口。[Let’s Encrypt IP 证书](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) · [Certbot 与 IP 自动续期](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)。
-
-得到上线授权后，在现有 HTTPS 虚拟主机中核对以下反代设置。`127.0.0.1:8000` 按实际 Uvicorn 监听地址替换。
+使用浏览器信任的 HTTPS 地址发布应用。Nginx 将页面、接口和 PWA 入口代理给 Uvicorn。以下示例监听本机 8000 端口，部署时按实际监听地址调整。配置证书续期及续期后的 Nginx 重载。
 
 ```nginx
 location / {
@@ -84,14 +72,14 @@ location / {
 ```
 
 1. 沿用 HTTPS 证书路径、HTTP 跳转和 ACME 验证路径。检查现有续期定时器和续期后的 Nginx reload，查证书到期告警是否可用。保留应用使用的上传大小上限与超时。
-2. 保持 `DATABASE_URL`、`APP_SECRET` 和附件目录指向既有环境，使用 `COOKIE_SECURE=true`。备份数据库和 `.runtime/materials` 等持久化目录。确认生产 Alembic 版本后，按已有上线流程应用主分支所需的迁移。分支基线的迁移头为 `024_merge_growth_textbook`。
+2. 保持 `DATABASE_URL`、`APP_SECRET` 和附件目录指向既有环境，使用 `COOKIE_SECURE=true`。备份数据库和 `.runtime/materials` 等持久化目录。确认生产 Alembic 版本后，按已有上线流程应用主分支所需的迁移。用 `alembic heads` 查看待部署代码所需的迁移版本。
 3. 在同一发行目录发布静态文件和应用代码并重启服务。保证 `/sw.js` 直达 FastAPI，并保留其 JavaScript 类型和 `Cache-Control: no-cache`。`/manifest.webmanifest` 应返回 `application/manifest+json`，图标从 `/static/pwa/` 取得。
-4. 校验 Nginx 接受流式响应的 `X-Accel-Buffering: no`。若配置忽略该头，只为问答发消息和重试路由关闭缓冲。上线前通过 `nginx -t`、GET 入口、健康检查、实际流式请求及小文件预览确认代理路径。[Nginx 代理配置](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)。
+4. 校验 Nginx 接受流式响应的 `X-Accel-Buffering: no`。若配置忽略该头，只为问答发消息和重试路由关闭缓冲。上线前通过 `nginx -t`、GET 入口、健康检查、实际流式请求及小文件预览确认代理路径。发送及重试路由的超时按问答排队和生成时间配置，见[请求处理](API.md#高峰时的请求处理)。[Nginx 代理配置](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)。
 5. 在预发布环境或维护窗口观察现用服务器的 CPU、内存、磁盘余量、连接数及响应延迟。PWA 继续使用原数据库和服务，启动缓存由浏览器保存，移动封面约 82 KiB。实际并发容量和证书续期成功记录仍需主机侧确认。
 
 ## 测试与交接
 
-后端回归使用名称以 `_test` 结尾的独立数据库。用本地运行步骤初始化相应空库后执行以下命令。
+按[测试说明](TESTING.md)初始化名称以 `_test` 结尾的独立数据库，再运行回归。
 
 ```sh
 export TEST_DATABASE_URL=postgresql+psycopg2:///zhixu_pwa_test
@@ -101,9 +89,9 @@ node --test tests/test_frontend.js tests/test_registration_frontend.js
 
 浏览器检查可用 Chromium DevTools 的 Application 面板和设备工具栏。登录后遍历书房、问答、题库与考察、资料、知识整理、学习记忆和成长中心。拖动问答宽表格与代码块，检查纵向仍保留在消息区。等待 worker 激活后断网并重新打开入口，恢复网络后点「重新连接」。用两个独立浏览器会话登录同一账号，可核对历史和新写入记录。
 
-- 回归结果为 454 项后端测试通过、105 项前端测试通过。桌面以 1440 × 900px 对照主分支，校验登录、书房、问答和教材入口。
+- PWA 功能合入时，454 项后端和 105 项前端测试通过。桌面以 1440 × 900 像素验证登录、书房、问答和教材入口。
 - 本地浏览器已实测 360、375、390、430、768px 的八个主要页面。Chrome 检查了 Manifest、图标、安装条件、缓存名单、离线入口和版本切换。WebKit iPhone 模拟检查了引导、会话抽屉和独立模式下隐藏引导的逻辑。
 - 使用本地模型替身与独立 PostgreSQL 验证问答增量显示。连接中断后仍保存最终回答，重放同一请求 ID 沿用同一问答。用同一账号验证了双向问答同步，以及电脑端读取手机生成的考察与作答、上传的资料。已检查 CSV 预览、文件下载、题库导出界面和 SQL 编辑器。
 - 待真机验证 iPhone 和 Android 的系统安装、桌面图标、独立窗口、刘海与底部手势区、输入法与长内容滚动。线上模型、生产反代下的流式时延、证书自动续期和并发容量尚待上线验收。Word/PPT 实际转档需在安装 LibreOffice 的环境复验。
 
-本次改动通过独立分支向 main 发起 PR，由组员审核合并。浏览器截图位于本地 output/playwright/mobile-pwa/。[仓库协作说明](../CONTRIBUTING.md)。
+移动端 PWA 通过 [PR #20](https://github.com/Taylor-Chan-ICS/zhixu-study-assistant/pull/20) 合入主分支。当前版本的回归结果见 [GitHub Actions](https://github.com/Taylor-Chan-ICS/zhixu-study-assistant/actions)。

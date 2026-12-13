@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Build the course handoff diagram and unexecuted AI evaluation template."""
+"""Build the early handoff diagram and the AI evaluation template."""
 import csv
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -35,7 +35,7 @@ def build():
     for x,y,l,a in [(1010,210,'用户','用户编号 / 登录名'),(1600,210,'课程','课程编号 / 名称'),(1270,390,'题库','题库编号 / 文件来源'),(1270,700,'题目','题目编号 / 题干'),(1600,700,'知识点','知识点编号 / 名称'),(1010,950,'作答记录','记录编号 / 用户答案')]:
         entity(x,y,l,a)
     parts.append('<text x="880" y="1060" font-size="13">多对多联系落地为 message_knowledge_points、message_references、question_knowledge_points；作答记录为独立实体，共十一张核心关系表。</text></svg>')
-    (ROOT/'docs/ER.svg').write_text(''.join(parts),encoding='utf-8')
+    (ROOT/'docs/archive/早期开发记录/ER.svg').write_text(''.join(parts),encoding='utf-8')
     cases = [
         ('第三范式是什么？','正式条件与直觉解释','混淆 3NF 与 BCNF'),
         ('举例说明第三范式分解','明确依赖、候选键、拆表','未给依赖就断言范式'),

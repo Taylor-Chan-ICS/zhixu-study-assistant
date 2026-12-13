@@ -6,7 +6,7 @@
   "sources": [
     {
       "source_id": "lab-02",
-      "path": "D:\\大三上\\数据库系统概论\\实验二  DBMS软件安装及数据定义、修改、导入.docx",
+      "path": "实验二  DBMS软件安装及数据定义、修改、导入.docx",
       "sha256": "d8adbd669fce8998cd20b009b783b908ea7d486c81c81dcfacefd7623fc7121f",
       "paragraph_count": 178,
       "table_count": 2,
@@ -32,7 +32,7 @@
     },
     {
       "source_id": "lab-03",
-      "path": "D:\\大三上\\数据库系统概论\\实验三 SQL-查询.docx",
+      "path": "实验三 SQL-查询.docx",
       "sha256": "1e13bb7741882f8b9120039469410c2b8308512e54a3a79f0133267a1639a622",
       "paragraph_count": 44,
       "table_count": 1,
@@ -58,7 +58,7 @@
     },
     {
       "source_id": "lab-04",
-      "path": "D:\\大三上\\数据库系统概论\\实验四 使用SQL实现数据增删改.docx",
+      "path": "实验四 使用SQL实现数据增删改.docx",
       "sha256": "2d0f8b94bb2b6cbd76bf80af2057c9d59843b43656ae9168434013fcc3a2ca98",
       "paragraph_count": 43,
       "table_count": 1,
@@ -84,7 +84,7 @@
     },
     {
       "source_id": "lab-05",
-      "path": "D:\\大三上\\数据库系统概论\\实验五 数据库安全性与完整性.docx",
+      "path": "实验五 数据库安全性与完整性.docx",
       "sha256": "983f7d0fc80ae3202d31f4e9840602985cf6fc72075437c75ba81ac2fba41b07",
       "paragraph_count": 57,
       "table_count": 1,
@@ -160,7 +160,7 @@
     },
     {
       "source_id": "schema-s-c-sc",
-      "path": "D:\\大三上\\数据库系统概论\\s-c-sc.sql",
+      "path": "s-c-sc.sql",
       "sha256": "b9e2360f307d8d0eb97fdea05c5a71677bf3067e4e37fdaacad868b1679e3f8e",
       "line_count": 85,
       "part_count": 1,
@@ -171,13 +171,13 @@
   ],
   "existing_question_banks": [
     {
-      "path": "D:\\大三上\\数据库系统概论\\数据库大作业 2\\数据库大作业\\materials\\待导入题库\\数据库第6版_01至06章_核验题库.json",
+      "path": "数据库第6版_01至06章_核验题库.json",
       "sha256": "f1fdd9643166be7f3b9cbafe6ccc3ff2cefabedf5407badbdea662d3d1e692b0",
       "question_count": 17,
       "action": "仅盘点，未重导入"
     },
     {
-      "path": "D:\\大三上\\数据库系统概论\\数据库大作业 2\\数据库大作业\\materials\\待导入题库\\数据库第6版_07至12章_核验题库.json",
+      "path": "数据库第6版_07至12章_核验题库.json",
       "sha256": "2a7996f4a67b9a32809a4be1e8fe555793915350bd1fb04d2e3c0bc5995b8e6b",
       "question_count": 11,
       "action": "仅盘点，未重导入"

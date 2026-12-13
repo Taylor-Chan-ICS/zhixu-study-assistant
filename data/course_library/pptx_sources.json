@@ -4,7 +4,7 @@
     {
       "source_id": "pptx-7a5797c54846a432",
       "title": "第1章 绪论",
-      "path": "D:\\大三上\\数据库系统概论\\第1章 绪论.pptx",
+      "path": "第1章 绪论.pptx",
       "sha256": "7a5797c54846a432596ddba45a4126b360c02fb6d4eb1897b8c421bfc9ef1b74",
       "kind": "lecture",
       "scope": "database_course",
@@ -891,7 +891,7 @@
     {
       "source_id": "pptx-4122b8ee925e86d9",
       "title": "第2章课堂练习关系代数部分-答案更新",
-      "path": "D:\\大三上\\数据库系统概论\\第2章课堂练习关系代数部分-答案更新.pptx",
+      "path": "第2章课堂练习关系代数部分-答案更新.pptx",
       "sha256": "4122b8ee925e86d9989865e6e7634481d8044db066799a18122a769c16de03cd",
       "kind": "exercise_updated_answer",
       "scope": "database_course",
@@ -1015,7 +1015,7 @@
     {
       "source_id": "pptx-327f54b544178d3a",
       "title": "第2章 关系数据库",
-      "path": "D:\\大三上\\数据库系统概论\\第2章 关系数据库.pptx",
+      "path": "第2章 关系数据库.pptx",
       "sha256": "327f54b544178d3ab9c5f0dda26cd51b4cf3fa77c5f152f58038522dd716eb61",
       "kind": "lecture",
       "scope": "database_course",
@@ -1857,7 +1857,7 @@
     {
       "source_id": "pptx-9e78e1d38abbb465",
       "title": "第2章课堂练习",
-      "path": "D:\\大三上\\数据库系统概论\\第2章课堂练习.pptx",
+      "path": "第2章课堂练习.pptx",
       "sha256": "9e78e1d38abbb46539b66cd1870732cf6b940549f145069cb78be4f745d2b6e4",
       "kind": "exercise",
       "scope": "database_course",
@@ -2026,7 +2026,7 @@
     {
       "source_id": "pptx-c312bce5630e5017",
       "title": "第2章 关系数据库-预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第2章 关系数据库-预习版.pptx",
+      "path": "第2章 关系数据库-预习版.pptx",
       "sha256": "c312bce5630e5017105a07397609d9405dad94067bf4b094869c97af764afd7f",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -2195,7 +2195,7 @@
     {
       "source_id": "pptx-5a060e3d05a75980",
       "title": "第3章 SQL-- Part1",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL-- Part1.pptx",
+      "path": "第3章 SQL-- Part1.pptx",
       "sha256": "5a060e3d05a759808c4b2855c18c0b1ce0626582e1e83f68bf16483d385c90bd",
       "kind": "lecture",
       "scope": "database_course",
@@ -2875,7 +2875,7 @@
     {
       "source_id": "pptx-cfd4baa50090a5b0",
       "title": "第3章 SQL-- Part2",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL-- Part2.pptx",
+      "path": "第3章 SQL-- Part2.pptx",
       "sha256": "cfd4baa50090a5b0299fb30ffa2ba954028dcf18865d3a3f52fef075991c34b3",
       "kind": "lecture",
       "scope": "database_course",
@@ -3384,7 +3384,7 @@
     {
       "source_id": "pptx-bfc7fc6efa69e014",
       "title": "第3章 SQL-- Part3",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL-- Part3.pptx",
+      "path": "第3章 SQL-- Part3.pptx",
       "sha256": "bfc7fc6efa69e0142468c8605d34f9a59da2e3a5ffe5bebc4305510a04778689",
       "kind": "lecture",
       "scope": "database_course",
@@ -3875,7 +3875,7 @@
     {
       "source_id": "pptx-f0b51df79188ad53",
       "title": "第3章 SQL-- 课堂练习-1",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL-- 课堂练习-1.pptx",
+      "path": "第3章 SQL-- 课堂练习-1.pptx",
       "sha256": "f0b51df79188ad53228f30298f7513d016c10dbeed60d1c4659aed1d89a73d7c",
       "kind": "exercise",
       "scope": "database_course",
@@ -4051,7 +4051,7 @@
     {
       "source_id": "pptx-cc854499a548aaf2",
       "title": "第3章 SQL--课堂练习-2",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL--课堂练习-2.pptx",
+      "path": "第3章 SQL--课堂练习-2.pptx",
       "sha256": "cc854499a548aaf2b8267aff04778b2c48c22e502eda5448ea0139c7224b51fd",
       "kind": "exercise",
       "scope": "database_course",
@@ -4191,7 +4191,7 @@
     {
       "source_id": "pptx-a1c931cf959fa6c7",
       "title": "第3章 SQL--课堂练习-3",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL--课堂练习-3.pptx",
+      "path": "第3章 SQL--课堂练习-3.pptx",
       "sha256": "a1c931cf959fa6c77edf15dfe9aaeaafc6c5d1affa946bce936fa57def8ec865",
       "kind": "exercise",
       "scope": "database_course",
@@ -4403,7 +4403,7 @@
     {
       "source_id": "pptx-57f00fad592703d7",
       "title": "第3章 SQL--1（预习版）",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL--1（预习版）.pptx",
+      "path": "第3章 SQL--1（预习版）.pptx",
       "sha256": "57f00fad592703d70d1bdbb4ea635def0edd8fadd42831de265f1e6972022599",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -4545,7 +4545,7 @@
     {
       "source_id": "pptx-2c63780d2ccf017e",
       "title": "第3章 SQL--3（预习版）",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL--3（预习版）.pptx",
+      "path": "第3章 SQL--3（预习版）.pptx",
       "sha256": "2c63780d2ccf017e0a32aa5d6d8d7bf19623d0eb5a19146e5a8046b74c2ed947",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -4696,7 +4696,7 @@
     {
       "source_id": "pptx-ebc824b78aa11400",
       "title": "第3章 SQL--4（预习版）",
-      "path": "D:\\大三上\\数据库系统概论\\第3章 SQL--4（预习版）.pptx",
+      "path": "第3章 SQL--4（预习版）.pptx",
       "sha256": "ebc824b78aa114007a42b86e83a691449157de548b65713f50c8bad03952a43d",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -4901,7 +4901,7 @@
     {
       "source_id": "pptx-6efdb5d0dae20b03",
       "title": "第4章 数据库安全性",
-      "path": "D:\\大三上\\数据库系统概论\\第4章 数据库安全性.pptx",
+      "path": "第4章 数据库安全性.pptx",
       "sha256": "6efdb5d0dae20b032999f40e0a626a3efb87869e3986723832a64e06d5137adb",
       "kind": "lecture",
       "scope": "database_course",
@@ -5734,7 +5734,7 @@
     {
       "source_id": "pptx-4a22612dd64fb67c",
       "title": "第4章 数据库安全性 预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第4章 数据库安全性 预习版.pptx",
+      "path": "第4章 数据库安全性 预习版.pptx",
       "sha256": "4a22612dd64fb67c42de0bb6234e69a6d4f6d00664c56be2e1c5a16038879c12",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -5966,7 +5966,7 @@
     {
       "source_id": "pptx-a8658703465e1a25",
       "title": "第5章 数据库完整性",
-      "path": "D:\\大三上\\数据库系统概论\\第5章 数据库完整性.pptx",
+      "path": "第5章 数据库完整性.pptx",
       "sha256": "a8658703465e1a256ed5c255886d8e493db6d5da0787345442bd431fc076efb2",
       "kind": "lecture",
       "scope": "database_course",
@@ -6565,7 +6565,7 @@
     {
       "source_id": "pptx-719d2d7bb8a048a9",
       "title": "第5章 数据库完整性 预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第5章 数据库完整性 预习版.pptx",
+      "path": "第5章 数据库完整性 预习版.pptx",
       "sha256": "719d2d7bb8a048a93148006529328953265a5df002c144501d965d2979713b17",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -6680,7 +6680,7 @@
     {
       "source_id": "pptx-e6f17f99c1268072",
       "title": "第6章关系数据理论-1",
-      "path": "D:\\大三上\\数据库系统概论\\第6章关系数据理论-1.pptx",
+      "path": "第6章关系数据理论-1.pptx",
       "sha256": "e6f17f99c1268072b6f062613579790b83611914c208b86ef5e05a568c5499a7",
       "kind": "lecture",
       "scope": "database_course",
@@ -7567,7 +7567,7 @@
     {
       "source_id": "pptx-fdb838867c11d770",
       "title": "第6章关系数据理论-2 - 预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第6章关系数据理论-2 - 预习版.pptx",
+      "path": "第6章关系数据理论-2 - 预习版.pptx",
       "sha256": "fdb838867c11d7701c2bdf6e245e2baf05b178ae4086f36226ce72e007ca1c65",
       "kind": "lecture_preview_only",
       "scope": "database_course",
@@ -7979,7 +7979,7 @@
     {
       "source_id": "pptx-79d9462f12b8df91",
       "title": "第6章关系数据理论-1 - 预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第6章关系数据理论-1 - 预习版.pptx",
+      "path": "第6章关系数据理论-1 - 预习版.pptx",
       "sha256": "79d9462f12b8df91df397a63bc5f11f5ae4567f53927e0d18ba0475bda04bd54",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -8022,7 +8022,7 @@
     {
       "source_id": "pptx-5134c658ce19382a",
       "title": "第7章 数据库设计",
-      "path": "D:\\大三上\\数据库系统概论\\第7章 数据库设计.pptx",
+      "path": "第7章 数据库设计.pptx",
       "sha256": "5134c658ce19382ad7255c8d58897e432f361dd1f82feae7aa9b66211ee2faef",
       "kind": "lecture",
       "scope": "database_course",
@@ -9134,7 +9134,7 @@
     {
       "source_id": "pptx-f7e64e599ac9e9d3",
       "title": "第7章 数据库设计 预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第7章 数据库设计 预习版.pptx",
+      "path": "第7章 数据库设计 预习版.pptx",
       "sha256": "f7e64e599ac9e9d3848941e29cf6d2ceb0847e03af421dbc91105aefa781df21",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -9654,7 +9654,7 @@
     {
       "source_id": "pptx-1e2d63e8113f66d1",
       "title": "第8章 数据库编程",
-      "path": "D:\\大三上\\数据库系统概论\\第8章 数据库编程.pptx",
+      "path": "第8章 数据库编程.pptx",
       "sha256": "1e2d63e8113f66d17fd97219bc32bf3c48d19fa32557137c060dad5232ec7b7b",
       "kind": "lecture",
       "scope": "database_course",
@@ -10541,7 +10541,7 @@
     {
       "source_id": "pptx-6636c4642ee3a488",
       "title": "第8章 数据库编程 预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第8章 数据库编程 预习版.pptx",
+      "path": "第8章 数据库编程 预习版.pptx",
       "sha256": "6636c4642ee3a488be90e555d394b7ecab46edce60c33d0d21789e3ae1e20fd2",
       "kind": "lecture_preview_supplement",
       "scope": "database_course",
@@ -10656,7 +10656,7 @@
     {
       "source_id": "pptx-bfb33e2ce1007979",
       "title": "第9章 关系数据库存储管理-预习版",
-      "path": "D:\\大三上\\数据库系统概论\\第9章 关系数据库存储管理-预习版.pptx",
+      "path": "第9章 关系数据库存储管理-预习版.pptx",
       "sha256": "bfb33e2ce100797952003395f716da47be49b1478d14d05937b138dd2a52a3da",
       "kind": "lecture_preview_only",
       "scope": "database_course",
@@ -12355,7 +12355,7 @@
     {
       "source_id": "pptx-83ba68a958ae2f9a",
       "title": "补充 动态Web编程简介",
-      "path": "D:\\大三上\\数据库系统概论\\补充 动态Web编程简介.pptx",
+      "path": "补充 动态Web编程简介.pptx",
       "sha256": "83ba68a958ae2f9a3b52e5c97760ef5c43e2660136f73f8f18756212beac180b",
       "kind": "web_programming_supplement",
       "scope": "application_development",

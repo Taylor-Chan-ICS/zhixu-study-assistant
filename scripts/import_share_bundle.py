@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[1]
 PREFIXES=('.runtime/materials/shared-attachment-',
-          '.runtime/review-20261118/postgres/pgsql/', 'vendor/')
+          '.runtime/review-20261118/postgres/pgsql/', 'vendor/', 'data/course_attachments/')
 MAX_BYTES=600*1024*1024
 
 
@@ -28,7 +28,10 @@ def main():
     args=parser.parse_args()
     copied=reused=total=0
     with ZipFile(args.archive) as archive:
-        manifests=[name for name in archive.namelist() if name.endswith('/分享包文件清单.json')]
+        manifests = [
+            name for name in archive.namelist()
+            if len(PurePosixPath(name).parts) == 2 and PurePosixPath(name).name == '分享包文件清单.json'
+        ]
         if len(manifests)!=1:raise SystemExit('Expected exactly one release file manifest')
         prefix=manifests[0].rsplit('/',1)[0]+'/'
         index=json.loads(archive.read(manifests[0]))
