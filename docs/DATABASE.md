@@ -1,6 +1,6 @@
 # 数据库设计与分析
 
-迁移 `029_assessment_topics` 的 PostgreSQL 数据库共有 **28 张业务表**，其中 `growth_plans` 保存旧版用户计划。Alembic 另设版本表。应用模型位于 `app/models.py`，建库以 Alembic 迁移为准。根目录的同名 SQL 和模型文件保留了早期版本。现行表、键、约束和触发器见 [应用模型](../app/models.py)、[结构 SQL](../sql/schema.sql) 和[数据字典](DATA_DICTIONARY.md)。页面按 Asia/Shanghai 展示时间。
+迁移 `029_assessment_topics` 的 PostgreSQL 数据库共有 **28 张业务表**，其中 `growth_plans` 保存旧版用户计划。Alembic 另设版本表。应用模型位于 `app/models.py`，建库以 Alembic 迁移为准。现行表、键、约束和触发器见 [应用模型](../app/models.py)、[结构 SQL](../sql/schema.sql) 和[数据字典](DATA_DICTIONARY.md)。页面按 Asia/Shanghai 展示时间。
 
 ## 陈氏 E-R 概念图
 
@@ -15,7 +15,7 @@
 
 标签与引用以关系表存储。`message_knowledge_points`、`question_knowledge_points` 中的 `source` 对应图上的联系属性，当前的关联和字段见数据字典。
 
-生成脚本：[draw_chen.py](../scripts/draw_chen.py)。旧 [ER.svg](ER.svg) 为首版历史图；[ER-courses.svg](ER-courses.svg) 为表结构概览，均不作为本版陈氏图使用。
+生成脚本：[draw_chen.py](../scripts/draw_chen.py)。旧 [ER.svg](archive/早期开发记录/ER.svg) 为首版历史图；[ER-courses.svg](archive/早期开发记录/ER-courses.svg) 为表结构概览，均不作为本版陈氏图使用。
 
 ## 关系模式与键
 
@@ -89,7 +89,7 @@
 
 消息按会话、时间和编号索引。会话和题库按课程索引。知识点关联有反向索引，作答按用户、题目和时间索引，任务队列按状态和创建时间索引。
 
-历史正文使用转义通配符的参数化子串匹配。课件检索在当前课程最近 1200 个候选片段中，按英文词和中文重叠二元词的匹配数排序，只返回分数大于零的前 4 条。它不等于语义检索，也不保证覆盖全部课件。普通 B-tree 不保证加速任意子串；小数据顺序扫描正常，不能编造性能提升比例。
+历史正文使用转义通配符的参数化匹配，并结合课程术语别名。课件检索遍历当前课程的片段，按字面相关度去重和排序，选择分数大于零的前 4 段，资料上下文最多 14000 字符。[历史检索与材料接口](API.md)
 
 旧课程迁移见 [COURSE_MIGRATION.md](COURSE_MIGRATION.md)。备份须同时包含数据库和 .runtime/materials 原文件。测试使用独立名称以 _test 结尾的库和临时上传/预览目录。
 

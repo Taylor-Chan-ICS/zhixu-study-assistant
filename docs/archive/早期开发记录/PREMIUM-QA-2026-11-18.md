@@ -1,5 +1,7 @@
 # 知序新版界面与功能验收（2026-11-18）
 
+> 历史记录。文中的功能范围、文件结构和测试数据对应记载日期。现行说明见[项目首页](../../../README.md)。
+
 目标：围绕课程作业要求，提升真实 AI 接入、回答可读性、可核验来源和高品质应用体验。最高分是设计与验收目标，不预先宣称成绩或模型正确率。
 
 ## 需求和检查
@@ -9,7 +11,7 @@
 | 登录和应用布局 | 有效/错误密码、退出、重新登录、刷新恢复身份实际通过 | 1440×1000 与 390×844，输入/错误正常 | 浏览器操作＋后端身份回归 |
 | 课程侧栏与导航 | 实际创建验收课程、改名、切换 | 手机抽屉可开关并随页面选择关闭 | 浏览器操作＋持久化回归 |
 | AI 状态 | 真实检查成功；受控模拟502失败后撤销模拟，实际重查成功 | 区分 mock/未验证/已验证/失败，含实际时间/耗时 | 实际 `/models` 请求＋18项前端回归 |
-| 问答与追问 | 真实三轮问答、同一依赖例子追问、刷新后记录可读 | 等待提示正常，生成期间切页提示等待 | [AI 接入](AI-INTEGRATION.md)＋浏览器 |
+| 问答与追问 | 真实三轮问答、同一依赖例子追问、刷新后记录可读 | 等待提示正常，生成期间切页提示等待 | [AI 接入](../../AI-INTEGRATION.md)＋浏览器 |
 | Markdown/SQL | 真实表格；受控长 SQL/HTML 文本检查渲染，代码/回答复制已用剪贴板核对，HTML未执行 | 主体无横向溢出，代码与表格在各自区域滚动 | 受控文本只在浏览器暂存，不算真实模型输出 |
 | 历史及引用 | 关键词“栈”匹配一条；上周、清空条件、原消息定位、课件/历史引用已实际操作 | 来源可打开，手机原文弹窗在视口内 | 时间边界和多知识点 OR/维度 AND 另由后端回归核验 |
 | 资料与知识整理 | 实际上传自编 MD、观察完成、展开原文、修正知识名称/分组，来源保留 | 空/完成/原文状态可读 | 解析失败/恢复/合并由自动回归核验 |
@@ -32,14 +34,14 @@
 
 | 场景 | 截图 |
 |---|---|
-| 登录 | [premium-login.png](screenshots/premium-login.png) |
-| 实际8002演示首页 | [premium-desktop-home.png](screenshots/premium-desktop-home.png) |
-| 真实连接成功 | [premium-ai-verified.png](screenshots/premium-ai-verified.png) |
-| 桌面真实连续追问 | [premium-live-followup.png](screenshots/premium-live-followup.png) |
-| 手机真实连续追问 | [premium-mobile-followup.png](screenshots/premium-mobile-followup.png) |
-| 真实课件原文 | [premium-real-source.png](screenshots/premium-real-source.png) |
-| 提交前隐藏答案 | [premium-quiz-before.png](screenshots/premium-quiz-before.png) |
-| 提交后解析及来源 | [premium-quiz-reviewed.png](screenshots/premium-quiz-reviewed.png) |
+| 登录 | premium-login.png |
+| 实际8002演示首页 | premium-desktop-home.png |
+| 真实连接成功 | premium-ai-verified.png |
+| 桌面真实连续追问 | premium-live-followup.png |
+| 手机真实连续追问 | premium-mobile-followup.png |
+| 真实课件原文 | premium-real-source.png |
+| 提交前隐藏答案 | premium-quiz-before.png |
+| 提交后解析及来源 | premium-quiz-reviewed.png |
 
 ## 证据边界
 

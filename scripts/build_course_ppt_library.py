@@ -70,7 +70,7 @@ def read_pptx(path: Path) -> dict:
     chapter = int(chapter_match.group(1)) if chapter_match else None
     return {
         'title': path.stem,
-        'path': str(path.resolve()),
+        'path': path.name,
         'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
         'size_bytes': path.stat().st_size,
         'chapter': chapter,
@@ -232,7 +232,7 @@ def build(root: Path, output: Path) -> dict:
     }
     output.mkdir(parents=True, exist_ok=True)
     write_json(output / 'pptx_sources.json', {'schema_version': 1, 'sources': sources, 'summary': summary})
-    write_json(output / 'pptx_inventory.json', {'schema_version': 1, 'root': str(root.resolve()), 'files': inventory, 'summary': summary})
+    write_json(output / 'pptx_inventory.json', {'schema_version': 1, 'root': '.', 'files': inventory, 'summary': summary})
     return summary
 
 

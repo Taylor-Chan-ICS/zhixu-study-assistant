@@ -2,7 +2,7 @@
 
 本次使用 **100,000 条合成消息**，对现有索引 `ix_message_time` 做移除／恢复对照。单会话第二页查询的 PostgreSQL 执行时间中位数由 **0.519 ms** 变为 **0.154 ms**；课程历史组合筛选未显示收益。本实验用于说明现有索引与访问路径的关系，未增加索引、修改应用表结构或证明生产环境容量。
 
-原始证据：[逐次结果与实际执行计划](performance-results-20261118.json)；复现脚本：[benchmark_queries.py](../scripts/benchmark_queries.py)。JSON 保存查询 SQL、绑定参数、每次测量、结果编号摘要和索引恢复验证。
+复现脚本保存查询 SQL、绑定参数、逐次结果、记录编号摘要、执行计划与索引恢复验证。[benchmark_queries.py](../scripts/benchmark_queries.py)
 
 ## 环境与方法
 
@@ -60,13 +60,12 @@
 
 ## Windows 复现
 
-在项目根目录打开新的 PowerShell 终端，先安装锁定依赖并准备独立 PostgreSQL 实例。以下使用本次已有实例和仅用于本地隔离测试的 `review` 角色；其他机器需按自己的测试实例修改主机、端口、角色或连接凭据，**数据库名必须保持 `study_assistant_perf_test`**。
+在项目根目录打开新的 PowerShell 终端，先安装锁定依赖并准备独立 PostgreSQL 实例。将 PostgreSQL 的 bin 目录加入 PATH，并按测试实例调整以下主机、端口、角色与凭据。数据库名固定为 `study_assistant_perf_test`。
 
 首次运行时创建空的专用库；已存在且包含本脚本相同规模的合成数据时跳过建库。不要对真实学习库执行本节命令。
 
 ```powershell
-$perfPgBin = 'C:\Users\17850\AppData\Local\Temp\codex-db-review-20261118\pgsql\bin'
-& "$perfPgBin\createdb.exe" -h 127.0.0.1 -p 55432 -U review study_assistant_perf_test
+createdb.exe -h 127.0.0.1 -p 55432 -U review study_assistant_perf_test
 ```
 
 显式指定专用库。迁移入口会导入应用配置，因此以下仅在该迁移进程中禁用 dotenv 加载，避免读取本机 `.env`；同时使用合成测试密钥，避免依赖应用运行时密钥文件。此操作不修改配置文件。
@@ -74,14 +73,14 @@ $perfPgBin = 'C:\Users\17850\AppData\Local\Temp\codex-db-review-20261118\pgsql\b
 ```powershell
 $env:DATABASE_URL = 'postgresql+psycopg2://review@127.0.0.1:55432/study_assistant_perf_test'
 $env:AI_MODE = 'mock'
-$env:DEEPSEEK_API_KEY = ''
+$env:OPENAI_API_KEY = ''
 $env:STUDY_WORKER = 'false'
 $env:APP_SECRET = 'benchmark-local-only'
 .\.venv-win\Scripts\python.exe -c "import dotenv,runpy,sys; dotenv.load_dotenv=lambda *a,**k: False; sys.argv=['alembic','upgrade','005']; runpy.run_module('alembic',run_name='__main__')"
 .\.venv-win\Scripts\python.exe scripts/benchmark_queries.py --database-url $env:DATABASE_URL --rows 100000 --repeats 9 --output .runtime/performance-results-local.json
 ```
 
-用新的终端运行上面的命令，并在完成后关闭该终端，避免将测试连接环境变量用于启动正式应用。命令固定使用本报告的迁移版本 `005`；项目后续若增加迁移，需先核对结构差异。原始报告写入 `docs/performance-results-20261118.json`；复现命令另写 `.runtime/performance-results-local.json`，以保留本次证据。
+用新的终端运行上面的命令，并在完成后关闭该终端，避免将测试连接环境变量用于启动正式应用。命令固定使用本报告的迁移版本 `005`；项目后续若增加迁移，需先核对结构差异。复现结果写入 `.runtime/performance-results-local.json`。
 
 脚本仅接受 PostgreSQL 且数据库名严格等于 `study_assistant_perf_test`，在创建连接前检查。它不导入应用配置或读取 `.env`。已有数据时，脚本核对合成用户名称和表行数，规模不符则停止；这一保护不能替代使用独立测试实例和连接地址。
 

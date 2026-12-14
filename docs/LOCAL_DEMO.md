@@ -1,6 +1,6 @@
-# Windows 新版独立演示
+# Windows 独立演示
 
-双击项目根目录 **启动新版演示.cmd**，等待终端显示启动完成后，打开 <http://127.0.0.1:8002>。
+首次克隆请按[同学运行说明](../先看这里_同学运行说明.md)使用 **双击启动_同学版.cmd**。已有 Python 环境且要使用独立开发演示库时，双击 **启动新版演示.cmd**。等待终端显示启动完成后，打开 <http://127.0.0.1:8002>。
 
 - 演示账号：`demo_a` 或 `demo_b`，密码：`StudyDemo123!`。
 - 可在登录页点击“注册账号”自主创建新账号；注册后默认进入私有《数据库系统概论》，也可添加其他课程，数据按账号隔离。
@@ -11,11 +11,11 @@
 
 ## 环境与隔离
 
-本机演示入口使用 `.venv-win` 和随仓库提供的便携 PostgreSQL `vendor/postgresql/pgsql`，也兼容旧版的 `.runtime/review-20261118/postgres/pgsql`。首次从 GitHub 克隆后，按[同学运行说明](../先看这里_同学运行说明.md)双击同学版启动脚本，由脚本创建 Python 环境和本机数据库。
+两个入口均可使用 `.venv-win` 和 `vendor/postgresql/pgsql` 中的便携 PostgreSQL。同学版可自动配置 Python 环境，仓库安装默认使用 `ZhiXuGitDemo` 与数据库端口 `55436`。本页下文适用于 `启动新版演示.cmd` 所调用的开发演示脚本。
 
-入口仅为子进程设置数据库地址，不修改真实 `.env`。它使用独立集群 `%LOCALAPPDATA%\ZhiXuDemo\postgres-data`、本机端口 `55433`、账户 `zhixu_demo` 和数据库 `study_assistant_demo`，只监听 `127.0.0.1`。它不会连接原配置中的学习库，也不会更改验收用 `55432` 服务。启动前核对服务的数据目录，端口被其他数据库占用时会退出。
+入口仅为子进程设置数据库地址，不修改真实 `.env`。它使用独立集群 `%LOCALAPPDATA%\ZhiXuDemo\postgres-data`、本机端口 `55433`、账户 `zhixu_demo` 和数据库 `study_assistant_demo`，只监听 `127.0.0.1`。其他入口使用各自的数据库配置。启动前核对服务的数据目录，端口被其他数据库占用时会退出。
 
-集群仅用于本机演示，采用本机信任认证。数据库持久化在上述数据目录，课程上传文件仍位于项目 `.runtime/materials`。完整备份需同时备份两处。不要删除这些目录来“重新启动”。
+集群仅用于本机演示，采用本机信任认证。数据库持久化在上述数据目录，课程上传文件仍位于项目 `.runtime/materials`。完整备份需同时备份两处。
 
 seed 的 JSON 导出写入 `.runtime/local-demo-seed/data`，不改项目 `data/history_seed.json` 等已归档材料。迁移只作用于此入口固定的专用演示库。
 

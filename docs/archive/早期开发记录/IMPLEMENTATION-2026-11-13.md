@@ -1,5 +1,7 @@
 # 课程学习闭环实施记录
 
+> 历史记录。文中的功能范围、文件结构和测试数据对应记载日期。现行说明见[项目首页](../../../README.md)。
+
 日期：2026-11-13。对应 PLAN.md 的自建课程、课件梳理、学习记忆、历史考察和贯通验证五个阶段，已完成本机首版。
 
 ## 交付功能
@@ -47,6 +49,6 @@
 - 当前业务表17张，版本迁移到005。真实 .env 未修改，未提交、推送或发布。
 - 原文件和本地备份位于 .runtime，未设公开静态访问。恢复需数据库与原文件同时备份，不能重跑 seed 覆盖学习记录。
 
-截图见 [课程考察与作答](screenshots/course-assessment.png)。
+截图见 课程考察与作答。
 
 实现参考：[pypdf文本提取](https://pypdf.readthedocs.io/en/5.9.0/user/extract-text.html)、[DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)。
