@@ -295,3 +295,25 @@ def test_http_quota_type_overrides_retryable_status(monkeypatch):
     with ai.model_scope(FLASH), pytest.raises(ai.AIError, match='DeepSeek 账户余额') as exc:
         ai.completion([], False)
     assert len(calls) == 1 and 'private' not in str(exc.value)
+
+
+def test_pro_extends_read_only_without_changing_other_models(monkeypatch):
+    limits = []
+
+    def handler(request):
+        limits.append(request.extensions['timeout'])
+        return httpx.Response(200, json=completed({'content': 'ok'}))
+
+    connect(monkeypatch, handler)
+    monkeypatch.setattr(config, 'AI_TIMEOUT', 35.0)
+    monkeypatch.setattr(config, 'DEEPSEEK_PRO_READ_TIMEOUT', 100)
+    for model in (PRO, FLASH, 'gpt-6.2-astra'):
+        with ai.model_scope(model):
+            ai.completion([], False)
+    with ai.model_scope(PRO):
+        ai.completion([], False, read_timeout=150)
+    assert [t['read'] for t in limits] == [100, 35, 35, 150]
+    assert all(t['connect'] == t['write'] == t['pool'] == 35 for t in limits)
+    assert ai_status.configuration(NS(ai_model=PRO))['timeout_seconds'] == 100
+    monkeypatch.setattr(config, 'AI_TIMEOUT', 120.0)
+    assert config.ai_read_timeout(PRO) == 120

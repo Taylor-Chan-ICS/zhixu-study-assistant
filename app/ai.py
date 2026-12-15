@@ -430,10 +430,10 @@ def _request(messages, tools_enabled, read_timeout, model, name, base, key):
     request = dict(headers={'Authorization': 'Bearer ' + key}, json=payload)
     url = base + '/responses'
     timeout = config.AI_TIMEOUT
-    attempts = 2
-    if read_timeout is not None:
-        timeout = httpx.Timeout(timeout, read=max(timeout, read_timeout))
-        attempts = 3
+    read_budget = max(config.ai_read_timeout(model), read_timeout or 0)
+    if read_timeout is not None or read_budget != timeout:
+        timeout = httpx.Timeout(timeout, read=read_budget)
+    attempts = 3 if read_timeout is not None else 2
     with httpx.Client(timeout=timeout) as client:
         for attempt in range(attempts):
             can_retry = attempt + 1 < attempts

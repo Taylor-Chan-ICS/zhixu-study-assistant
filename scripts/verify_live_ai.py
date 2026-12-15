@@ -150,7 +150,7 @@ def main():
         assert final['items'][0].get('answer') and final['items'][0].get('sources')
         report.update(status='passed',verified=['provider_auth_and_model','material_extraction_and_grounded_answer','same_conversation_followup','real_history_tool_and_citations','chen_diagram_svg','history_quiz_and_answer_visibility','attempt_persistence','grading','growth_plan'])
         save()
-        print(json.dumps({'status':report['status'],'model':config.MODEL,'course_id':cid,'steps':len(report['steps']),'evidence':str(folder/'live-ai-acceptance.json')},ensure_ascii=False))
+        print(json.dumps({'status':report['status'],'model':report['model'],'course_id':cid,'steps':len(report['steps']),'evidence':str(folder/'live-ai-acceptance.json')},ensure_ascii=False))
 
 
 if __name__=='__main__':
