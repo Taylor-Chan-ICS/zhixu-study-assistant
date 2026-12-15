@@ -6,19 +6,40 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / '.env')
 DATABASE_URL = os.getenv('DATABASE_URL', 'postgresql+psycopg2:///study_assistant')
-MODEL = 'gpt-6.2-astra'
 BASE_URL = 'https://api.openai.com/v1'
 API_KEY = os.getenv('OPENAI_API_KEY', '').strip()
+DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
+DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY', '').strip()
 AI_MODE = os.getenv('AI_MODE', 'auto')
-# Existing installs used this value to explicitly request online generation.
-if AI_MODE == 'deepseek':
-    AI_MODE = 'openai'
-if AI_MODE not in ('auto', 'mock', 'openai'):
-    raise RuntimeError('AI_MODE must be auto, mock, or openai')
-MODE = 'openai' if AI_MODE == 'openai' or (AI_MODE == 'auto' and API_KEY) else 'mock'
+if AI_MODE not in ('auto', 'mock', 'openai', 'deepseek'):
+    raise RuntimeError('AI_MODE must be auto, mock, openai, or deepseek')
+# The mode chooses the default. Both configured providers remain selectable online.
+MODE = AI_MODE
+if MODE == 'auto':
+    MODE = 'openai' if API_KEY else 'deepseek' if DEEPSEEK_API_KEY else 'mock'
+elif MODE == 'deepseek' and not DEEPSEEK_API_KEY and API_KEY:
+    MODE = 'openai'  # Compatibility with older OpenAI-only installations.
+MODEL = 'deepseek-flash' if MODE == 'deepseek' else 'gpt-6.2-astra'
+
+
+def bounded_int(name, default, maximum):
+    value = int(os.getenv(name, str(default)))
+    if not 1 <= value <= maximum:
+        raise RuntimeError(f'{name} must be between 1 and {maximum}')
+    return value
+
+
+# One Uvicorn process hosts HTTP requests and the study worker.
+AI_GLOBAL_CONCURRENCY = bounded_int('AI_GLOBAL_CONCURRENCY', 10, 25)
+AI_CONCURRENCY = {
+    'openai': bounded_int('OPENAI_CONCURRENCY', 8, 25),
+    'deepseek': bounded_int('DEEPSEEK_CONCURRENCY', 3, 25),
+}
+AI_QUEUE_LIMIT = bounded_int('AI_QUEUE_LIMIT', 12, 24)
+AI_QUEUE_TIMEOUT = bounded_int('AI_QUEUE_TIMEOUT', 30, 120)
 AI_TIMEOUT = float(os.getenv('AI_TIMEOUT', '35'))
 AI_MAX_TOKENS = int(os.getenv('AI_MAX_TOKENS', '4096'))
-GENERATION_LEASE = max(300, int(AI_TIMEOUT * 6 + 30))
+GENERATION_LEASE = max(300, int(AI_TIMEOUT * 8 + AI_QUEUE_TIMEOUT * 4 + 30))
 if not 256 <= AI_MAX_TOKENS <= 16384:
     raise RuntimeError('AI_MAX_TOKENS must be between 256 and 16384')
 MAX_UPLOAD_BYTES = int(os.getenv('MAX_UPLOAD_BYTES', str(5 * 1024 * 1024)))

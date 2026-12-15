@@ -1,4 +1,4 @@
-"""OpenAI Responses adapter and bounded tools. The model never receives database credentials."""
+"""OpenAI and DeepSeek Responses adapter and bounded tools. The model never receives database credentials."""
 import base64
 import json
 import heapq
@@ -17,7 +17,8 @@ from .chat_stream import preview_sink, provider_response
 from .history import TZ, last_week, history_keyword_plan, history_query, match_tags
 from .schemas import SearchArgs, AIAnswer
 from .models import KnowledgePoint, Message, Course, Material, MaterialChunk, ChatAttachment
-from .model_catalog import effective_model
+from .model_catalog import NAMES, PROVIDERS, connection, effective_model
+from .ai_queue import Busy, generations
 from .preferences import ANSWER_STYLES
 from .chen import diagram_from_trace as chen_from_trace
 from .diagrams import diagram_from_trace, validate_diagram
@@ -243,7 +244,15 @@ def bounded_records(records, budget, text_field='content', max_text=4500):
 
 
 def message_size(messages):
-    return len(json_text(messages))
+    # Images already have byte and count limits. Base64 is not prompt text.
+    text_messages = []
+    for message in messages:
+        parts = message.get('content')
+        if isinstance(parts, list):
+            message = dict(message, content=[{'type': 'input_image'} if part.get('type') == 'input_image'
+                                             else part for part in parts])
+        text_messages.append(message)
+    return len(json_text(text_messages))
 
 
 def run_search(db, user, conv, question, raw, trace, allowed, char_budget=HISTORY_RESULT_MAX_CHARS):
@@ -326,7 +335,7 @@ def mock_answer(db, user, conv, question, context, trace, allowed):
         content = brief + detail
     return AIAnswer(content=content, knowledge_point_ids=ids)
 
-def response_message(body, tools_enabled):
+def response_message(body, tools_enabled, name='OpenAI'):
     """Keep replayable reasoning and call items in memory for this turn only."""
     if body.get('status') == 'incomplete':
         reason = (body.get('incomplete_details') or {}).get('reason')
@@ -335,12 +344,12 @@ def response_message(body, tools_enabled):
         raise AIError('模型未完成回答，请调整问题后重试。')
     output = body.get('output')
     if body.get('status') != 'completed' or not isinstance(output, list):
-        raise AIError('OpenAI 未返回完整的回答。')
+        raise AIError(f'{name} 未返回完整的回答。')
     texts, calls = [], []
     for item in output:
         kind = item['type']
         if item.get('status') not in (None, 'completed'):
-            raise AIError('OpenAI 返回了未完成的内容。')
+            raise AIError(f'{name} 返回了未完成的内容。')
         if kind == 'reasoning':
             continue
         if kind == 'function_call' and tools_enabled:
@@ -350,33 +359,58 @@ def response_message(body, tools_enabled):
                 if part['type'] == 'refusal':
                     raise AIError('模型未能回答这个问题，请调整问题后重试。')
                 if part['type'] != 'output_text' or not isinstance(part['text'], str):
-                    raise AIError('OpenAI 返回了无法读取的内容。')
+                    raise AIError(f'{name} 返回了无法读取的内容。')
                 if item.get('phase') != 'commentary':
                     texts.append(part['text'])
         else:
-            raise AIError('OpenAI 返回了未请求的输出类型。')
+            raise AIError(f'{name} 返回了未请求的输出类型。')
     if calls:
         return {'tool_calls': calls, 'output': output}
     if not texts:
-        raise AIError('OpenAI 没有返回回答正文。')
+        raise AIError(f'{name} 没有返回回答正文。')
     return {'content': ''.join(texts)}
 
 
 def completion(messages, tools_enabled, *, read_timeout=None):
-    if not config.API_KEY:
-        raise AIError('尚未配置 OPENAI_API_KEY，请配置后重启服务。')
     model = _request_model.get() or config.MODEL
-    payload = {'model': model, 'input': messages, 'store': False,
-               'reasoning': {'effort': 'low'}, 'max_output_tokens': config.AI_MAX_TOKENS,
-               'text': {'format': {'type': 'json_object'}}}
+    provider = PROVIDERS[model]
+    base, key = connection(provider)
+    name = NAMES[provider]
+    if not key:
+        raise AIError(f'尚未配置 {name} API 密钥，请联系管理员或切换模型。')
+    if model == 'deepseek-v4-pro' and any(
+        isinstance(item.get('content'), list) and any(part.get('type') == 'input_image' for part in item['content'])
+        for item in messages
+    ):
+        raise AIError('DeepSeek V4 Pro 不支持图片，请切换到 DeepSeek V4.1 Flash 或支持图片的 GPT 模型。')
+    try:
+        with generations.slot(provider):
+            return _request(messages, tools_enabled, read_timeout, model, name, base, key)
+    except Busy:
+        raise AIError(f'{name} 请求排队已满或等待超时，请稍后重试或切换模型。') from None
+
+
+def _request(messages, tools_enabled, read_timeout, model, name, base, key):
+    deepseek = PROVIDERS[model] == 'deepseek'
+    if deepseek:
+        # V4 Pro treats developer instructions as user messages. Keep the
+        # assistant's rules separate from untrusted course and history data.
+        messages = [dict(item, role='system') if item.get('role') == 'developer' else item
+                    for item in messages]
+    payload = {'model': model, 'input': messages,
+               'reasoning': {'effort': 'none' if model == 'deepseek-flash' else 'low'},
+               'max_output_tokens': config.AI_MAX_TOKENS, 'text': {'format': {'type': 'json_object'}}}
     if tools_enabled:
         payload['tools'] = [TOOL]
-        payload['include'] = ['reasoning.encrypted_content']
+    if not deepseek:
+        payload['store'] = False
+        if tools_enabled:
+            payload['include'] = ['reasoning.encrypted_content']
     preview = preview_sink.get()
     if preview:
         payload['stream'] = True
-    request = dict(headers={'Authorization': 'Bearer ' + config.API_KEY}, json=payload)
-    url = config.BASE_URL + '/responses'
+    request = dict(headers={'Authorization': 'Bearer ' + key}, json=payload)
+    url = base + '/responses'
     timeout = config.AI_TIMEOUT
     attempts = 2
     if read_timeout is not None:
@@ -395,7 +429,12 @@ def completion(messages, tools_enabled, *, read_timeout=None):
                     status = response.status_code
                     if status == 200:
                         body = provider_response(response, preview) if preview else response.json()
-                        result = response_message(body, tools_enabled)
+                        result = response_message(body, tools_enabled, name)
+                        if 'content' in result and not result['content'].strip():
+                            # JSON mode can return only whitespace even with a completed status.
+                            if attempt == 0 and can_retry:
+                                continue
+                            raise AIError(f'{name} 未返回有效正文，请调整问题后重试。')
                         if preview and result.get('tool_calls'):
                             preview('')
                         return result
@@ -405,8 +444,8 @@ def completion(messages, tools_enabled, *, read_timeout=None):
                         code = response.json()['error']['code']
                     except (KeyError, TypeError, ValueError):
                         code = None
-                    if code == 'insufficient_quota':
-                        raise AIError('OpenAI 项目额度不足，请检查 API 账单或项目用量限制。')
+                    if code == 'insufficient_quota' or status == 402:
+                        raise AIError(f'{name} 账户余额或额度不足，请联系管理员。')
                     if status in (429, 500, 502, 503, 504) and can_retry:
                         try:
                             delay = max(0.25, float(response.headers.get('Retry-After', '0.5')))
@@ -418,20 +457,22 @@ def completion(messages, tools_enabled, *, read_timeout=None):
                     reasons = {
                         400: '请求参数不被支持，请检查接口配置。',
                         401: 'API 密钥无效或已过期，请在本机更新配置并重启。',
-                        402: '账户额度不足，请检查服务商余额后重试。',
                         403: '当前账户没有访问权限，请检查项目权限与区域限制。',
                         404: f'模型或接口不可用，请确认当前项目可访问 {model}。',
+                        408: '请求超时，请稍后重试。',
+                        413: '请求过大，请缩小资料或附件范围。',
+                        504: '服务响应超时，请稍后重试。',
                         422: '模型请求格式不被支持，请检查接入配置。',
                         429: '服务请求过于频繁，请稍后重试。',
                     }
                     reason = reasons.get(status, '模型服务暂时不可用，请稍后重试。')
-                    raise AIError(f'OpenAI 请求失败（HTTP {status}）：{reason}')
-            except (httpx.TimeoutException, httpx.TransportError):
+                    raise AIError(f'{name} 请求失败（HTTP {status}）：{reason}')
+            except httpx.HTTPError:
                 if not can_retry:
-                    raise AIError('OpenAI 连接失败或超时，请稍后重试。') from None
+                    raise AIError(f'{name} 连接失败或超时，请稍后重试。') from None
                 time.sleep(0.5 * 2 ** attempt)
             except (AttributeError, ValueError, KeyError, IndexError, TypeError):
-                raise AIError('OpenAI 返回格式异常。') from None
+                raise AIError(f'{name} 返回格式异常。') from None
 
 
 def generate(db, user, conv, question, context):

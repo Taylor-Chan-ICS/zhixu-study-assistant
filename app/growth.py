@@ -302,7 +302,7 @@ def daily_plan(regenerate: bool = False, course_id: Optional[int] = None, user: 
         if row.items:
             facts['previous_suggestions'] = [item['title'] for item in row.items]
         mode = 'offline'
-        if config.MODE == 'openai':
+        if config.MODE != 'mock':
             try:
                 with ai.model_scope(user.ai_model):
                     plan = study.json_model(

@@ -89,7 +89,7 @@ def test_unavailable_model_does_not_partially_save_style(client, monkeypatch):
     assert current['answer_style'] == 'basic' and current['ai_model'] == config.MODEL
 
 
-@pytest.mark.parametrize('model_id', ['gpt-4.1', 'deepseek-v4-pro', 'invented-model'])
+@pytest.mark.parametrize('model_id', ['gpt-4.1', 'deepseek-reasoner', 'invented-model'])
 def test_unknown_model_is_rejected_before_any_provider_call(client, monkeypatch, model_id):
     monkeypatch.setattr(model_catalog.httpx, 'Client', lambda **kwargs: pytest.fail('Unsupported model must be rejected locally'))
     assert client.patch(A + '/me/preferences', json={'ai_model': model_id}).status_code == 422

@@ -6,6 +6,8 @@ import re
 
 from starlette.responses import JSONResponse
 
+from .ai_queue import chat_ticket, generations
+
 CHAT_POST = re.compile(r'/api/v1/(?:conversations/[^/]+/messages|messages/[^/]+/retry)/?')
 
 
@@ -57,7 +59,8 @@ class ApiAdmission:
             lane = self.login
         # Status checks require the same cookie and ticket, and no DB connection.
         if scope['method'] == 'GET' and scope['path'] == '/api/v1/chat-queue':
-            response = JSONResponse({'queued': self.queue_key(scope) in self.queued},
+            ticket = self.queue_key(scope)
+            response = JSONResponse({'queued': ticket in self.queued or generations.queued(ticket)},
                                     headers={'Cache-Control': 'no-store'})
             return await response(scope, receive, send)
 
@@ -98,7 +101,9 @@ class ApiAdmission:
                 release()
             await send(message)
 
+        token = chat_ticket.set(key)
         try:
             await self.app(scope, receive, send_response)
         finally:
+            chat_ticket.reset(token)
             release()

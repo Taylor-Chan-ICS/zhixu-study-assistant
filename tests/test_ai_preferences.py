@@ -46,7 +46,7 @@ def test_style_and_astra_reach_wire_for_legacy_account(monkeypatch, style):
 
     controlled_http(monkeypatch, handler)
     monkeypatch.setattr(ai, 'course_materials', lambda *args: [])
-    user = NS(id=1, answer_style=style, ai_model='deepseek-v4-pro')
+    user = NS(id=1, answer_style=style, ai_model='deepseek-reasoner')
     answer, _, _ = ai.generate(CatalogDB(), user, NS(id=2, course_id=3), NS(id=4, content='解释事务'), [])
     assert answer.content == '条件明确的课程解释。' and len(seen) == 1
 
@@ -109,7 +109,8 @@ def test_new_tasks_snapshot_selection_and_replay_preserves_task(db):
     assert newer.parameters['ai_model'] == 'gpt-5.6-luna'
 
 
-def test_quiz_worker_uses_model_snapshot_after_account_switch(db, monkeypatch):
+@pytest.mark.parametrize('model', ['gpt-6.2-sol', 'deepseek-flash', 'deepseek-v4-pro'])
+def test_quiz_worker_uses_model_snapshot_after_account_switch(db, monkeypatch, model):
     user = db.scalar(select(User).where(User.login_name == 'demo_a'))
     course = Course(user_id=user.id, name='模型任务验收', description='受控测试')
     db.add(course)
@@ -121,7 +122,9 @@ def test_quiz_worker_uses_model_snapshot_after_account_switch(db, monkeypatch):
     chunk = MaterialChunk(material_id=material.id, position=0, location='第 1 段', content='事务具有原子性与持久性。')
     db.add(chunk)
     db.flush()
-    user.ai_model = 'gpt-6.2-sol'
+    user.ai_model = model
+    deep = model.startswith('deepseek-')
+    monkeypatch.setattr(config, 'DEEPSEEK_API_KEY', 'test-deepseek')
     monkeypatch.setattr(config, 'MODE', 'openai')
     task = study.create_task(db, course.id, 'quiz', uuid.uuid4().hex, {'basis': 'materials', 'count': 1})
     user.ai_model = 'gpt-5.6-luna'
@@ -130,6 +133,7 @@ def test_quiz_worker_uses_model_snapshot_after_account_switch(db, monkeypatch):
 
     def handler(request):
         payload = json.loads(request.content)
+        assert request.url.host == ('api.deepseek.com' if deep else 'api.openai.com')
         models.append(payload['model'])
         return response(json.dumps({'title': '受控考察', 'questions': [{
             'question_type': 'short_answer', 'stem': '什么是事务的原子性？', 'options': None,
@@ -138,12 +142,13 @@ def test_quiz_worker_uses_model_snapshot_after_account_switch(db, monkeypatch):
         }]}, ensure_ascii=False))
 
     controlled_http(monkeypatch, handler)
-    claimed = study.claim(db, task.id)
+    assert study.claim(db, task.id, deepseek=not deep) is None
+    claimed = study.claim(db, task.id, deepseek=deep)
     study.process_task(db, claimed)
     db.expire_all()
     completed = db.get(StudyTask, task.id)
-    assert completed.status == 'success' and completed.parameters['ai_model'] == 'gpt-6.2-sol'
-    assert models == ['gpt-6.2-sol']
+    assert completed.status == 'success' and completed.parameters['ai_model'] == model
+    assert models == [model]
     assert db.scalar(select(AssessmentQuestion).where(AssessmentQuestion.task_id == task.id)) is not None
 
 
@@ -151,10 +156,10 @@ def test_quiz_worker_uses_model_snapshot_after_account_switch(db, monkeypatch):
 def test_retry_legacy_task_adopts_astra_and_keeps_scope(client, db, monkeypatch):
     user = db.scalar(select(User).where(User.login_name == 'demo_a'))
     course = db.scalar(select(Course).where(Course.user_id == user.id).order_by(Course.id))
-    params = {'basis': 'history', 'count': 2, 'ai_model': 'deepseek-v4-pro'}
+    params = {'basis': 'history', 'count': 2, 'ai_model': 'deepseek-reasoner'}
     task = StudyTask(course_id=course.id, kind='quiz', mode='deepseek', status='failed',
                      request_id=uuid.uuid4().hex, parameters=params, result={'batches': [1]}, progress=30)
-    user.ai_model = 'deepseek-flash'
+    user.ai_model = 'deepseek-chat'
     db.add(task)
     db.commit()
     monkeypatch.setattr(config, 'MODE', 'openai')
