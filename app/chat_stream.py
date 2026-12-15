@@ -64,7 +64,9 @@ def provider_response(response, preview):
         elif kind in ('response.completed', 'response.incomplete', 'response.failed'):
             return event['response']
         elif kind == 'error':
-            raise httpx.ReadError('Provider stream reported an error')
+            # An authenticated SSE response can still reject a generation.
+            # Do not retry a billing failure as a broken connection.
+            return {'status': 'failed', 'error': event.get('error') or event}
     raise httpx.ReadError('Provider stream ended before completion')
 
 
