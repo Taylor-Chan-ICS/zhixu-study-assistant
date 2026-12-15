@@ -21,7 +21,7 @@ def configuration(user):
         'any_configured': bool(config.API_KEY or config.DEEPSEEK_API_KEY),
         'default_model': config.MODEL,
         'endpoint_host': urlparse(base).hostname or '',
-        'key_configured': bool(key), 'timeout_seconds': config.AI_TIMEOUT,
+        'key_configured': bool(key), 'timeout_seconds': config.ai_read_timeout(model),
         'status': 'demo' if config.MODE == 'mock' else 'not_checked' if key else 'not_configured',
         'notice': '离线示例不会调用在线模型。' if config.MODE == 'mock' else '连接状态尚未检查；配置密钥不代表服务已连通。',
     }

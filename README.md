@@ -55,6 +55,7 @@ sh scripts/run.sh
 | `DEEPSEEK_CONCURRENCY` | 3 | 两个 DeepSeek 模型合计名额 |
 | `AI_QUEUE_LIMIT` | 12 | 每家最多等待的请求数 |
 | `AI_QUEUE_TIMEOUT` | 30 | 每轮生成最长排队秒数 |
+| `DEEPSEEK_PRO_READ_TIMEOUT` | 100 | Pro 等待响应数据的秒数，可设 1 至 180，实际取与 `AI_TIMEOUT` 的较大值。连接超时及其他型号保持原设置 |
 
 同一家按排队顺序处理。有空余名额的服务商按队首到达时间共享总额度。排队期间不占生成名额。调整配置后重启进程，先观察超时、限流和内存，再小幅调整。
 

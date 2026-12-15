@@ -39,7 +39,18 @@ AI_QUEUE_LIMIT = bounded_int('AI_QUEUE_LIMIT', 12, 24)
 AI_QUEUE_TIMEOUT = bounded_int('AI_QUEUE_TIMEOUT', 30, 120)
 AI_TIMEOUT = float(os.getenv('AI_TIMEOUT', '35'))
 AI_MAX_TOKENS = int(os.getenv('AI_MAX_TOKENS', '4096'))
-GENERATION_LEASE = max(300, int(AI_TIMEOUT * 8 + AI_QUEUE_TIMEOUT * 4 + 30))
+DEEPSEEK_PRO_READ_TIMEOUT = bounded_int('DEEPSEEK_PRO_READ_TIMEOUT', 100, 180)
+
+
+def ai_read_timeout(model):
+    if model == 'deepseek-v4-pro':
+        return max(AI_TIMEOUT, DEEPSEEK_PRO_READ_TIMEOUT)
+    return AI_TIMEOUT
+
+
+# A request still waiting on the slower model must not be reclaimed as abandoned.
+_lease_timeout = ai_read_timeout('deepseek-v4-pro') if DEEPSEEK_API_KEY and MODE != 'mock' else AI_TIMEOUT
+GENERATION_LEASE = max(300, int(_lease_timeout * 8 + AI_QUEUE_TIMEOUT * 4 + 30))
 if not 256 <= AI_MAX_TOKENS <= 16384:
     raise RuntimeError('AI_MAX_TOKENS must be between 256 and 16384')
 MAX_UPLOAD_BYTES = int(os.getenv('MAX_UPLOAD_BYTES', str(5 * 1024 * 1024)))
