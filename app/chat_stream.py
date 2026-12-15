@@ -64,8 +64,8 @@ def provider_response(response, preview):
         elif kind in ('response.completed', 'response.incomplete', 'response.failed'):
             return event['response']
         elif kind == 'error':
-            raise httpx.ReadError('OpenAI stream reported an error')
-    raise httpx.ReadError('OpenAI stream ended before completion')
+            raise httpx.ReadError('Provider stream reported an error')
+    raise httpx.ReadError('Provider stream ended before completion')
 
 
 def response(generate, state):

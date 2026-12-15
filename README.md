@@ -36,7 +36,27 @@ sh scripts/run.sh
 
 ### 接入在线模型
 
-将自有 OpenAI 项目密钥填入部署端 **.env** 的 **OPENAI_API_KEY**，保留 **AI_MODE=auto**，然后重启应用。有密钥时使用在线模式，无密钥时使用离线示例。也可通过 **openai** 或 **mock** 显式选择模式。默认模型及可选模型见[回答偏好与模型选择](docs/ANSWER-PREFERENCES.md)。
+在服务端环境变量或受限的 `.env` 中配置 `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` 中的一项或两项，重启 Web 和学习任务进程。不要把密钥发给浏览器、写入日志或提交到仓库。`AI_MODE=auto` 优先沿用 OpenAI，仅配置 DeepSeek 时默认使用 Flash，均未配置时使用离线示例。`mock` 强制离线。`openai` 和 `deepseek` 设置默认服务商，已有的账号选择优先。
+
+在桌面端顶部或手机端的「AI 设置」选择模型。系统只列出各家 `/models` 已确认且适配过的模型。检查连接只验证所选模型的目录权限，不生成回答。选择决定将问题、必要的课程片段及相关上下文发给哪家服务商，调用失败不会自动改投另一家。队列中的学习任务保留创建时的模型，再次手动提交失败任务时使用当前选择。
+
+[DeepSeek Responses API](https://api-docs.deepseek.com/zh-cn/guides/responses_api/) 使用 `https://api.deepseek.com/responses`。Flash（`deepseek-flash`）支持文字和图片，Pro（`deepseek-v4-pro`）用于文字。两者均支持历史检索工具和 JSON 输出。推理项只用于本轮工具调用，不写入会话或发送给网页。
+
+管理员可在已配置环境中运行 `python -m scripts.verify_live_ai --confirm-live --smoke --model deepseek-flash`，用合成问题检查目录鉴权、流式输出和 JSON 答案。该命令消耗少量 API 额度，不连接数据库。完整验收（不加 `--smoke`）只用于独立的 `_test` 测试库。
+
+### AI 并发设置
+
+每个 Web 进程内，所有问答、批改、学习任务和计划生成共用以下限制。多个进程的总容量会随进程数增加。原有 HTTP 入口限制仍生效。同时启用两家时，后台学习任务按服务商分别由一个线程领取，继续使用原有行锁和租约。
+
+| 环境变量 | 默认值 | 用途 |
+| --- | ---: | --- |
+| `AI_GLOBAL_CONCURRENCY` | 10 | 同时生成的总数 |
+| `OPENAI_CONCURRENCY` | 8 | OpenAI 名额 |
+| `DEEPSEEK_CONCURRENCY` | 3 | 两个 DeepSeek 模型合计名额 |
+| `AI_QUEUE_LIMIT` | 12 | 每家最多等待的请求数 |
+| `AI_QUEUE_TIMEOUT` | 30 | 每轮生成最长排队秒数 |
+
+同一家按排队顺序处理。有空余名额的服务商按队首到达时间共享总额度。排队期间不占生成名额。调整配置后重启进程，先观察超时、限流和内存，再小幅调整。
 
 ## 功能与文档
 

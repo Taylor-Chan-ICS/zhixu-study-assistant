@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import uuid
+from types import SimpleNamespace
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional, List
@@ -30,7 +31,7 @@ from .schemas import AIAnswer, Login, Register, Preference, NewConversation, Sen
 from .security import current_user, signer, verify_password, hash_password
 from .history import history_excerpt, history_excerpt_pattern, history_keyword_plan, history_query, valid_tags
 from .courses import own_course, ensure_default_course, uses_preset_catalog
-from .model_catalog import effective_model, validate_model_selection
+from .model_catalog import effective_model, model_mode, validate_model_selection
 
 from contextlib import asynccontextmanager
 
@@ -338,8 +339,9 @@ def generation_result(db, q):
     a = db.scalar(select(Message).where(Message.reply_to_id == q.id, Message.role == 'assistant'))
     return {'question': message_data(db, q), 'answer': message_data(db, a) if a else None}
 
-def do_generate(db, user, c, q):
+def do_generate(db, user, c, q, model=None):
     token = q.generation_token
+    model = model or effective_model(user.ai_model)
     try:
         context = list(reversed(db.scalars(select(Message).where(Message.conversation_id == c.id,
                     Message.id <= q.id, Message.status.in_(['success', 'pending'])).order_by(Message.created_at.desc(), Message.id.desc()).limit(16)).all()))
@@ -369,7 +371,9 @@ def do_generate(db, user, c, q):
             answer = AIAnswer(content='已根据本课程历史创建考察。题目生成后，可以点击下方入口逐题作答并查看解析。')
             trace, allowed = [{'tool': 'assessment', 'task_id': task['id']}], set()
         else:
-            answer, trace, allowed = ai.generate(db, user, c, q, context)
+            # Keep the accepted model even if another tab changes the account mid-stream.
+            learner = SimpleNamespace(id=user.id, answer_style=user.answer_style, ai_model=model)
+            answer, trace, allowed = ai.generate(db, learner, c, q, context)
         db.scalar(select(Course).where(Course.id == c.course_id).with_for_update())
         current = db.scalar(select(Message).where(Message.id == q.id).with_for_update().execution_options(populate_existing=True))
         if current.status != 'pending' or current.generation_token != token:
@@ -393,7 +397,7 @@ def do_generate(db, user, c, q):
         if answer.diagram is not None:
             trace.append(diagrams.diagram_record(answer.diagram))
         a = Message(conversation_id=c.id, role='assistant', content=answer.content, status='success', reply_to_id=q.id,
-                    mode=config.MODE, tool_trace=trace)
+                    mode=model_mode(model), tool_trace=trace)
         db.add(a)
         db.flush()
         # Preserve manually assigned tags if any arrived during generation.
@@ -425,6 +429,7 @@ def reply_to_message(request, db, user, conversation, question):
     if request.headers.get('accept') != chat_stream.MIME:
         return do_generate(db, user, conversation, question)
     user_id, cid, mid, token = user.id, conversation.id, question.id, question.generation_token
+    model = effective_model(user.ai_model)
 
     def generate():
         # A stream has its own session. FastAPI closes request dependencies
@@ -435,7 +440,7 @@ def reply_to_message(request, db, user, conversation, question):
                 raise HTTPException(404, '问题已不存在')
             if saved.generation_token != token:
                 return generation_result(session, saved)
-            return do_generate(session, session.get(User, user_id), session.get(Conversation, cid), saved)
+            return do_generate(session, session.get(User, user_id), session.get(Conversation, cid), saved, model)
 
     return chat_stream.response(generate, request.state)
 
@@ -470,7 +475,7 @@ def send_message(cid: int, body: SendMessage, request: Request, user: User = Dep
         raise HTTPException(409, '此会话仍有正在生成的回答，请先等待或重试原问题')
     staged = staged_attachments(db, cid, body.attachment_ids)
     q = Message(conversation_id=cid, role='user', content=body.content, status='pending', request_id=body.request_id,
-                generation_token=uuid.uuid4().hex, mode=config.MODE)
+                generation_token=uuid.uuid4().hex, mode=model_mode(user.ai_model))
     db.add(q)
     if staged:
         db.flush()
@@ -550,7 +555,7 @@ def retry_message(mid: int, request: Request, user: User = Depends(current_user)
         raise HTTPException(409, '回答正在生成，请稍后刷新')
     if db.scalar(select(Message.id).where(Message.conversation_id == c.id, Message.status == 'pending', Message.id != q.id)):
         raise HTTPException(409, '此会话有另一个问题正在生成，请稍后重试')
-    q.mode = config.MODE
+    q.mode = model_mode(user.ai_model)
     q.status, q.error, q.generation_token, q.updated_at = 'pending', None, uuid.uuid4().hex, now()
     db.commit()
     return reply_to_message(request, db, user, c, q)

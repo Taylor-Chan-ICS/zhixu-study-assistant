@@ -15,7 +15,7 @@ from .courses import uses_preset_catalog
 from .course_defaults import DEFAULT_KNOWLEDGE_POINTS
 from .db import Session
 from .material_categories import CLASSIFICATION_PROMPT, Classification, infer_category
-from .model_catalog import effective_model
+from .model_catalog import effective_model, model_mode
 from .recommendations import normalized_topic, topic_resolver
 from .models import (User, Course, Conversation, Message, KnowledgePoint, MessageKnowledgePoint,
     Material, MaterialChunk, StudyTask, KnowledgeEvidence, KnowledgeEvidenceSource, AssessmentQuestion, now)
@@ -182,7 +182,8 @@ def create_task(db, course_id, kind, request_id, parameters=None, material_id=No
         return old
     parameters['ai_model'] = effective_model(db.get(User, course.user_id).ai_model)
     row = StudyTask(course_id=course_id, material_id=material_id, kind=kind, request_id=request_id,
-                    parameters=parameters, result={}, progress=0, status='pending', mode=config.MODE)
+                    parameters=parameters, result={}, progress=0, status='pending',
+                    mode=model_mode(parameters['ai_model']))
     db.add(row)
     db.flush()
     return row
@@ -229,8 +230,10 @@ def chunk_sources(db, task):
     return [{'id':f'c{c.id}', 'chunk_id':c.id, 'material_id':m.id, 'filename':m.filename, 'location':c.location, 'content':c.content} for c,m in rows]
 
 
-def claim(db, task_id=None):
+def claim(db, task_id=None, *, deepseek=None):
     q = select(StudyTask).where(or_(StudyTask.status == 'pending', and_(StudyTask.status=='running', StudyTask.updated_at < now()-timedelta(seconds=LEASE))))
+    if deepseek is not None:
+        q = q.where(StudyTask.mode == 'deepseek' if deepseek else StudyTask.mode != 'deepseek')
     if task_id is not None:
         q=q.where(StudyTask.id==task_id)
     task=db.scalar(q.order_by((StudyTask.kind == 'book_outline').desc(), (StudyTask.kind == 'book_notes'), StudyTask.id).limit(1)
@@ -311,7 +314,7 @@ def resume_material_knowledge(db, course_id):
     """Requeue text-only jobs if their course changes its textbook selection."""
     db.flush()
     book = material_knowledge_book(db, course_id)
-    tasks = update(StudyTask).where(
+    tasks = select(StudyTask).where(
         StudyTask.course_id == course_id, StudyTask.kind == 'material', StudyTask.status == 'success',
         StudyTask.result['knowledge_deferred'].as_boolean().is_(True),
     )
@@ -319,7 +322,9 @@ def resume_material_knowledge(db, course_id):
         if not material_knowledge_allowed(book, book[0].id):
             return
         tasks = tasks.where(StudyTask.material_id == book[0].id)
-    db.execute(tasks.values(status='pending', mode=config.MODE, progress=0, result={}, updated_at=now()))
+    for task in db.scalars(tasks.with_for_update()):
+        task.mode = model_mode((task.parameters or {}).get('ai_model'))
+        task.status, task.progress, task.result, task.updated_at = 'pending', 0, {}, now()
 
 
 def defer_material_knowledge(db, task):
@@ -444,7 +449,7 @@ def classify_material(db, task):
     active = material and material.classification_request_id == request_id
     if active and infer_category(task.parameters['filename'], display_name=material.display_name) == 'textbook':
         decision, source = 'textbook', 'rule'
-    elif active and task.mode == config.MODE == 'openai':
+    elif active and task.mode != 'mock' and task.mode == model_mode(task.parameters.get('ai_model')):
         payload = {'course': db.get(Course, course_id).name, 'filename': task.parameters['filename']}
         if material.display_name:
             payload['display_name'] = material.display_name
@@ -606,7 +611,7 @@ def organize_book_notes(db, task):
     task_id, token = task.id, task.token
     if uses_preset_catalog(db, task.course_id):
         raise ai.AIError(PRESET_NOTES_NOTICE)
-    if config.MODE != 'openai':
+    if config.MODE == 'mock':
         raise ai.AIError('在线 AI 可用后可重试教材整理。')
     selection = course_textbook(db, task.course_id, task.material_id)
     if selection is None or Path(selection[1]).suffix.lower() != '.pdf':
@@ -679,7 +684,7 @@ def _process_task(db, task):
             return organize_book_notes(db, task)
         if task.kind == 'memory':
             raise ai.AIError(RETIRED_MEMORY)
-        if task.mode != config.MODE:
+        if task.mode != model_mode((task.parameters or {}).get('ai_model')):
             raise ai.AIError('任务使用的模型模式已改变，请重试以采用当前模式。')
         if task.kind=='material':
             existing=db.scalar(select(MaterialChunk.id).where(MaterialChunk.material_id==task.material_id).limit(1))
@@ -780,18 +785,22 @@ def _process_task(db, task):
 
 def start_worker():
     stopped=threading.Event()
-    def loop():
+    def loop(deepseek):
         while not stopped.is_set():
             try:
                 with Session() as db:
-                    if index_legacy_book_notes(db):
+                    if not deepseek and index_legacy_book_notes(db):
                         continue
-                    task=claim(db)
+                    task=claim(db, deepseek=deepseek)
                     if task:process_task(db,task)
                     else:stopped.wait(2)
             except Exception as exc:
                 logging.getLogger(__name__).error('Study worker: %s',type(exc).__name__)
                 stopped.wait(3)
-    thread=threading.Thread(target=loop,name='study-worker',daemon=True)
-    thread.start()
+    # Only split the existing DB queue on dual-provider installations. A long
+    # quiz or textbook request then cannot serialize both providers' jobs.
+    split = config.MODE != 'mock' and config.API_KEY and config.DEEPSEEK_API_KEY
+    for lane in ((False, True) if split else (None,)):
+        name = 'study-deepseek' if lane else 'study-worker'
+        threading.Thread(target=loop, args=(lane,), name=name, daemon=True).start()
     return stopped

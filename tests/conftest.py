@@ -8,6 +8,7 @@ os.environ['DATABASE_URL'] = test_url
 os.environ['AI_MODE'] = 'mock'
 os.environ['STUDY_WORKER'] = 'false'
 os.environ['OPENAI_API_KEY'] = ''
+os.environ['DEEPSEEK_API_KEY'] = ''
 
 import pytest
 from sqlalchemy.orm import Session

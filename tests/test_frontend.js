@@ -1591,3 +1591,42 @@ test('filtered export loads matches across all pages and selects them by default
   await started;
   assert.equal(h.run("Array.from(questionExport.selected).join(',')"),'upload:1,system:1');
 });
+
+test('AI settings group verified providers, switch status and explain text-only models',async()=>{
+  const h=harness();
+  h.run("state.user={id:1,ai_model:'gpt-6.2-astra'}");
+  const catalog={models:[
+    {...modelCatalog.models[0],provider:'OpenAI',mode:'openai'},
+    {id:'deepseek-flash',label:'DeepSeek V4.1 Flash',provider:'DeepSeek',mode:'deepseek',supports_images:true},
+    {id:'deepseek-v4-pro',label:'DeepSeek V4 Pro',provider:'DeepSeek',mode:'deepseek',supports_images:false}
+  ]};
+  await openAiPanel(h,{...aiConfiguration,status:'verified'},catalog);
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/<optgroup label="OpenAI">/);
+  assert.match(html,/<optgroup label="DeepSeek">/);
+  assert.match(html,/DeepSeek V4.1 Flash/);
+  const saving=h.dispatch('change',{target:{id:'ai-model-select',value:'deepseek-v4-pro'}});
+  assert.deepEqual(JSON.parse(h.requests.at(-1).options.body),{ai_model:'deepseek-v4-pro'});
+  h.requests.at(-1).resolve({ai_model:'deepseek-v4-pro'});
+  await saving;
+  assert.equal(h.run('state.aiStatus.provider'),'DeepSeek');
+  assert.equal(h.run('state.aiStatus.mode'),'deepseek');
+  assert.equal(h.run('state.aiStatus.status'),'not_checked');
+  assert.match(h.node('#modal-content').innerHTML,/仅支持文字/);
+  assert.match(h.node('#modal-content').innerHTML,/data-action="ai-check"/);
+});
+
+test('a missing current key does not hide the other provider',async()=>{
+  const h=harness();
+  h.run("state.user={id:1,ai_model:'deepseek-flash'}");
+  const opening=h.run('openAiInfo()');
+  h.requests[0].resolve({...aiConfiguration,provider:'DeepSeek',model:'deepseek-flash',mode:'deepseek',
+    status:'not_configured',key_configured:false,any_configured:true});
+  await Promise.resolve();
+  h.requests[1].resolve({...modelCatalog,notice:'部分模型暂不可用 <test>'});
+  await opening;
+  const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/GPT-6\.2 Astra/);
+  assert.match(html,/部分模型暂不可用 &lt;test&gt;/);
+  assert.doesNotMatch(html,/id="ai-model-select"[^>]* disabled|data-action="ai-check"/);
+});

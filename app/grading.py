@@ -109,7 +109,7 @@ def grade(user, question, answer, attachment=None, *, offline=False):
     meta, part = attachment or (None, None)
     result = {'attachment': meta} if meta else {}
     if offline:
-        return None, dict(result, feedback='离线模式已保存作答，未调用 GPT 批改。')
+        return None, dict(result, feedback='离线模式已保存作答，未调用 AI 批改。')
     if not question.answer or not question.answer.strip():
         return None, dict(result, feedback='题目缺少参考答案，无法可靠评分。')
     expected = question.answer.strip()
@@ -129,7 +129,7 @@ def grade(user, question, answer, attachment=None, *, offline=False):
         correct = chosen == reference
         return correct, {**result, OBJECTIVE_SCORE: True, 'feedback': '按参考答案判定。'}
     if config.MODE == 'mock':
-        return None, dict(result, feedback='离线模式已保存作答，未调用 GPT 批改。')
+        return None, dict(result, feedback='离线模式已保存作答，未调用 AI 批改。')
     content = [{'type': 'input_text', 'text': json.dumps({
         '题目': question.stem[:12000], '选项': question.options, '参考答案': expected[:12000],
         '评分线索': (question.explanation or '')[:6000], '学生回答': answer,
@@ -150,6 +150,8 @@ def grade(user, question, answer, attachment=None, *, offline=False):
         with ai.model_scope(getattr(user, 'ai_model', None)):
             output = ai.completion(messages, False)
         graded = Grade.model_validate_json(output['content'])
-    except (ai.AIError, KeyError, TypeError, ValueError):
-        return None, dict(result, feedback='GPT 未完成批改，作答已保存，可重新提交。')
+    except ai.AIError as exc:
+        return None, dict(result, feedback=f'作答已保存，AI 未完成批改。{exc}')
+    except (KeyError, TypeError, ValueError):
+        return None, dict(result, feedback='AI 未完成批改，作答已保存，可重新提交。')
     return None, dict(result, **graded.model_dump())

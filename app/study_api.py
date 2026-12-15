@@ -20,7 +20,7 @@ from .security import current_user
 from .course_defaults import DEFAULT_COURSE_NAME
 from .courses import add_preset_points, own_course, share_preset_contents, uses_preset_catalog
 from .history import valid_tags
-from .model_catalog import effective_model
+from .model_catalog import effective_model, model_mode
 from .material_categories import CategoryChoice, infer_category
 from .schemas import Input, Attempt, SearchArgs
 from .models import (User, Course, Conversation, Message, Material, MaterialChunk, RemovedBuiltinMaterial,
@@ -158,7 +158,7 @@ def notebook_textbook_outline(db, cid, *, preset, available):
         'status': task.status if task else 'ready',
         'error': task.error if task else None,
         'entries': entries,
-        'chapter_notes_enabled': bool(chapters and config.MODE == 'openai'),
+        'chapter_notes_enabled': bool(chapters and config.MODE != 'mock'),
         'chapters': chapters,
         'original_url': f'/api/v1/materials/{material.id}/original?inline=true' if is_pdf else None,
         'last_page': last_page,
@@ -218,7 +218,7 @@ def assign_material_category(db, material, category, parameters):
         return
     fallback = infer_category(filename, parameters.get('source_kind'), material.display_name)
     material.category, material.category_source = fallback, 'rule'
-    if category == 'auto' and fallback != 'textbook' and config.MODE == 'openai':
+    if category == 'auto' and fallback != 'textbook' and config.MODE != 'mock':
         request_id = 'classify-' + uuid.uuid4().hex
         study.create_task(db, material.course_id, 'classify', request_id,
                           {'filename': filename, 'attachment_only': bool(parameters.get('attachment_only'))},
@@ -391,7 +391,7 @@ def request_textbook_outline(mid: int, user: User = Depends(current_user), db: D
     if task is None:
         task = study.create_task(db, cid, 'book_outline', request_id, material_id=mid)
     elif task.status == 'failed':
-        task.mode, task.status, task.progress, task.error, task.result = config.MODE, 'pending', 0, None, {}
+        task.mode, task.status, task.progress, task.error, task.result = model_mode(user.ai_model), 'pending', 0, None, {}
         task.parameters = {'ai_model': effective_model(user.ai_model)}
         task.updated_at = now()
     db.commit()
@@ -410,7 +410,7 @@ def request_textbook_notes(mid: int, retry_failed: bool = True, user: User = Dep
         raise HTTPException(409, '请选择有可用 PDF 原件的上传教材')
     if not outline or outline.status != 'success' or not outline.result.get('entries'):
         raise HTTPException(409, '请先读取教材目录')
-    if config.MODE != 'openai':
+    if config.MODE == 'mock':
         raise HTTPException(409, '请连接在线 AI 后整理教材')
     existing = book_notes_tasks(db, selection[0])
     for index in range(len(outline.result['entries'])):
@@ -419,7 +419,7 @@ def request_textbook_notes(mid: int, retry_failed: bool = True, user: User = Dep
             study.create_task(db, cid, 'book_notes', f'book-notes-{mid}-{index}',
                               parameters={'chapter_index': index}, material_id=mid)
         elif task.status == 'failed' and retry_failed:
-            task.mode, task.status, task.error, task.token = config.MODE, 'pending', None, None
+            task.mode, task.status, task.error, task.token = model_mode(user.ai_model), 'pending', None, None
             task.parameters = {**task.parameters, 'ai_model': effective_model(user.ai_model)}
             task.updated_at = now()
     db.commit()
@@ -579,8 +579,9 @@ def retry_task(tid:int,user:User=Depends(current_user),db:DBSession=Depends(get_
     if t.status=='running' and t.updated_at>now()-timedelta(seconds=study.LEASE):
         raise HTTPException(409,'任务仍在处理，请稍后刷新')
     if t.status=='success':return task_data(t)
-    if t.mode!=config.MODE:
-        t.mode=config.MODE;t.result={};t.progress=0
+    if t.mode != model_mode(user.ai_model) or (t.parameters or {}).get('ai_model') != effective_model(user.ai_model):
+        t.mode = model_mode(user.ai_model)
+        t.result, t.progress = {}, 0
         t.parameters = {**(t.parameters or {}), 'ai_model': effective_model(user.ai_model)}
     t.status,t.token,t.error,t.updated_at='pending',None,None,now();db.commit()
     return task_data(t)

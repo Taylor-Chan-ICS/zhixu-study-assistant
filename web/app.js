@@ -169,7 +169,7 @@ async function postChat(path,data){
       const {queued}=await api('/chat-queue',{headers});
       if(finished)return;
       const label=$('.thinking strong');
-      if(label)label.textContent=queued?'正在排队，最长等待 2 分钟…':'正在回答…';
+      if(label)label.textContent=queued?'正在排队，等待模型响应…':'正在回答…';
       if(queued)timer=setTimeout(checkQueue,5000);
     }catch{/* A status check must not interrupt the answer. */}
   }
@@ -223,9 +223,17 @@ function aiInfoCurrent(panel){return !!panel&&state.aiInfo===panel&&panel.modalE
 function modelSettingsHTML(panel){
   const models=panel.models||[],selected=state.user?.ai_model||panel.data?.model||'',active=models.find(model=>model.id===selected);
   const disabled=panel.loading||panel.modelsLoading||panel.checking||!!state.preferencePending||state.busy||!models.length||(models.length===1&&!!active);
-  let options=models.map(model=>`<option value="${esc(model.id)}" ${model.id===selected?'selected':''}>${esc(model.label||model.id)}</option>`).join('');
+  const groups=new Map();
+  for(const model of models){
+    const provider=model.provider||'';
+    if(!groups.has(provider))groups.set(provider,[]);
+    groups.get(provider).push(`<option value="${esc(model.id)}" ${model.id===selected?'selected':''}>${esc(model.label||model.id)}</option>`);
+  }
+  let options=Array.from(groups,([provider,items])=>provider&&groups.size>1?
+    `<optgroup label="${esc(provider)}">${items.join('')}</optgroup>`:items.join('')).join('');
   if(!active)options=`<option value="${esc(selected)}" selected disabled>${esc(panel.modelsLoading?'加载模型中…':selected?selected+'（当前模型）':'暂无可选模型')}</option>`+options;
-  const message=panel.modelsError||(!models.length&&!panel.modelsLoading&&panel.modelsNotice)||'';
+  const help=active?.supports_images===false?'该模型仅支持文字。图片答疑和扫描页整理可选 DeepSeek V4.1 Flash。':'';
+  const message=panel.modelsError||[!panel.modelsLoading&&panel.modelsNotice,help].filter(Boolean).join(' ');
   const feedback=message?`<p id="ai-model-help" class="${panel.modelsError?'ai-check-error':'small muted'}" role="${panel.modelsError?'alert':'status'}">${esc(message)}</p>`:'';
   return `<section class="ai-model-settings"><label for="ai-model-select">在线模型</label><select id="ai-model-select" ${message?'aria-describedby="ai-model-help"':''} ${disabled?'disabled':''}>${options}</select>${feedback}${panel.modelsError?'<button type="button" class="btn quiet" data-action="ai-models">重试</button>':''}${state.preferencePending?'<p class="small muted" role="status">保存中…</p>':''}</section>`;
 }
@@ -234,7 +242,7 @@ function aiInfoHTML(panel){
   const reported=['demo','not_checked','not_configured','verified'].includes(info?.status)?info.status:'not_checked';
   const status=panel.loading?'loading':panel.checking?'checking':panel.error?'failed':reported;
   const labels={loading:'加载中',checking:'检查中',demo:'离线示例',not_checked:'未检查',not_configured:'缺少 API 密钥',verified:'已连接',failed:info?'连接失败':'加载失败'};
-  const online=info?.mode==='openai';
+  const online=['openai','deepseek'].includes(info?.mode);
   const configured=online&&info.key_configured;
   const verifiedAt=status==='verified'&&info.checked_at&&Number.isFinite(Date.parse(info.checked_at))?fmt(info.checked_at):'';
   const verifiedLatency=status==='verified'&&Number.isFinite(info.latency_ms)?Math.round(info.latency_ms)+' ms':'';
@@ -248,8 +256,8 @@ function aiInfoHTML(panel){
       <span class="ai-status-pill ${status}" role="status">${labels[status]}</span>
     </div>
     ${error}
-    ${status==='not_configured'?'<p class="small muted">在 .env 填写 OPENAI_API_KEY 后重启。</p>':''}
-    ${configured?modelSettingsHTML(panel):''}
+    ${status==='not_configured'?'<p class="small muted">请管理员在服务器 .env 或服务环境中配置 OPENAI_API_KEY 或 DEEPSEEK_API_KEY 后重启。</p>':''}
+    ${online&&(info.any_configured||configured)?modelSettingsHTML(panel):''}
     ${action?`<div class="ai-check-actions">${action}${metadata?`<span class="ai-check-meta">${esc(metadata)}</span>`:''}</div>`:''}
   </div>`;
 }
@@ -266,9 +274,9 @@ async function openAiInfo(){
 }
 async function loadAiModels(panel=state.aiInfo){
   if(!panel||!aiInfoCurrent(panel)||panel.modelsLoading||state.preferencePending)return;
-  if(panel.data?.mode==='mock'||!panel.data?.key_configured)return;
+  if(panel.data?.mode==='mock'||!(panel.data?.any_configured||panel.data?.key_configured))return;
   panel.modelsLoading=true;panel.modelsError='';renderAiInfo(panel);
-  try{const catalog=await api('/ai/models');if(!aiInfoCurrent(panel))return;panel.models=Array.isArray(catalog.models)?catalog.models.filter(model=>typeof model.id==='string'):[];panel.modelsNotice=panel.models.length?'':'暂无可选模型';}
+  try{const catalog=await api('/ai/models');if(!aiInfoCurrent(panel))return;panel.models=Array.isArray(catalog.models)?catalog.models.filter(model=>typeof model.id==='string'):[];panel.modelsNotice=catalog.notice||(panel.models.length?'':'暂无可选模型');}
   catch(err){if(!aiInfoCurrent(panel))return;panel.models=[];panel.modelsError=err.message;}
   finally{panel.modelsLoading=false;renderAiInfo(panel);}
 }
@@ -301,7 +309,11 @@ async function savePreference(field,value,control){
     if(state.user!==user||state.preferencePending!==operation)return;
     if(result.answer_style)user.answer_style=result.answer_style;if(result.ai_model)user.ai_model=result.ai_model;
     if(field==='ai_model'){
-      const changed={...(state.aiStatus||panel?.data),model:user.ai_model,status:'not_checked',checked_at:null,latency_ms:null};
+      const selected=panel.models.find(model=>model.id===user.ai_model);
+      const info=state.aiStatus||panel.data;
+      const changed={...info,model:user.ai_model,provider:selected?.provider||info.provider,
+        mode:selected?.mode||info.mode,key_configured:true,endpoint_host:null,
+        status:'not_checked',checked_at:null,latency_ms:null};
       state.aiStatus=changed;if(panel){panel.data=changed;panel.error='';}updateModelBadge();
     }
     toast(field==='ai_model'?'模型已保存':'回答方式已保存');
@@ -1132,7 +1144,7 @@ async function submitPracticeAnswer(form,path,answer){
 const questionTopicRequests = new Map();
 const questionStatuses={answered:'已完成',draft:'已作答未提交',unanswered:'未完成'};
 async function fillQuestionTopics(items, scope){
-  if(state.health?.ai_mode!=='openai'||!state.points?.length)return;
+  if(!['openai','deepseek'].includes(state.health?.ai_mode)||!state.points?.length)return;
   for(const question of items){
     if(!currentRequest(scope))return;
     if(question.knowledge_points?.length)continue;

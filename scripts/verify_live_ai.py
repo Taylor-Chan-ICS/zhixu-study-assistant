@@ -11,7 +11,8 @@ from pathlib import Path
 
 import httpx
 from sqlalchemy.engine import make_url
-from app import config, study
+from app import ai, config, study
+from app.model_catalog import NAMES, PROVIDERS, validate_model_selection
 from app.db import Session
 
 SOURCE = '''# 自编范式验收材料（非教材原文）
@@ -35,24 +36,57 @@ def process(tid):
             raise RuntimeError('Acceptance task failed: ' + str(task.error))
 
 
+def smoke(model):
+    """Run the production adapter on synthetic data without opening any DB session."""
+    from app.chat_stream import preview_sink
+    from fastapi import HTTPException
+    preview = []
+    try:
+        validate_model_selection(model)
+        token = preview_sink.set(preview.append)
+        try:
+            with ai.model_scope(model):
+                result = ai.completion([
+                    {'role': 'developer', 'content': 'Return JSON only, e.g. {"content":"4"}. Do not use tools.'},
+                    {'role': 'user', 'content': 'What is 3+4? Give only the digit in content.'},
+                ], True)
+        finally:
+            preview_sink.reset(token)
+        if ai.parse_answer(result, None).content.strip() != '7':
+            raise ValueError
+    except HTTPException as exc:
+        raise SystemExit(f'{model}: catalogue check failed ({exc.status_code})') from None
+    except ai.AIError as exc:
+        raise SystemExit(f'{model}: {exc}') from None
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit(f'{model}: invalid answer') from None
+    print(json.dumps({'model': model, 'catalogue': True, 'stream_completed': True,
+                      'preview': any(preview), 'json_answer': True}))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--confirm-live', action='store_true', help='acknowledge this run uses real model credits')
+    parser.add_argument('--model', choices=sorted(PROVIDERS), default=config.MODEL)
+    parser.add_argument('--smoke', action='store_true', help='one synthetic streaming answer, no database access')
     parser.add_argument('--base-url', default='http://127.0.0.1:8001')
     parser.add_argument('--resume', action='store_true', help='reuse the saved course and successful steps, retrying failed questions')
     args = parser.parse_args()
     if not args.confirm_live:
         parser.error('--confirm-live is required; this check can consume API credits')
+    model = args.model
+    if config.MODE == 'mock':
+        parser.error('Live verification requires online mode')
+    if args.smoke:
+        return smoke(model)
     if not (make_url(config.DATABASE_URL).database or '').endswith('_test'):
         raise RuntimeError('Use only an isolated database ending in _test, also used by the local server')
-    if config.MODE != 'openai' or not config.API_KEY:
-        raise RuntimeError('Live verification requires configured OpenAI, not mock')
     if not args.base_url.startswith('http://127.0.0.1:'):
         raise RuntimeError('Only the explicit local acceptance server is supported')
-    folder = config.RUNTIME / ('live-ai-' + config.MODEL)
+    folder = config.RUNTIME / ('live-ai-' + model)
     folder.mkdir(exist_ok=True, parents=True)
     report = {'executed_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-              'provider': 'OpenAI', 'model': config.MODEL, 'database_kind': 'isolated_test',
+              'provider': NAMES[PROVIDERS[model]], 'model': model, 'database_kind': 'isolated_test',
               'source': 'self-authored acceptance material, not a textbook quotation', 'steps': [],
               'quality_claim': 'small integration acceptance only; not the 24-case human quality evaluation'}
     if args.resume:
@@ -69,12 +103,15 @@ def main():
             started=time.monotonic();r=client.request(method,path,**kwargs);r.raise_for_status();data=r.json()
             report['steps'].append({'method':method,'path':path,'seconds':round(time.monotonic()-started,3),'response':data});save()
             return data
-        checked=call('POST','/ai/check');assert checked['status']=='verified' and checked['provider']=='OpenAI' and checked['model']==config.MODEL
+        call('PATCH', '/me/preferences', json={'ai_model': model})
+        checked = call('POST', '/ai/check')
+        assert checked['status'] == 'verified' and checked['provider'] == NAMES[PROVIDERS[model]]
+        assert checked['model'] == model
         if args.resume:
             cid=report['course_id']
             material=next(s['response'] for s in report['steps'] if s['path']==f'/courses/{cid}/materials')
         else:
-            course=call('POST','/courses',json={'name':'GPT-6.2 Astra 真实接入验收','description':'独立测试库的自编验收材料；非真实学习记录'})
+            course=call('POST','/courses',json={'name':model + ' 真实接入验收','description':'独立测试库的自编验收材料；非真实学习记录'})
             report['course_id']=cid=course['id'];save()
             material=call('POST',f'/courses/{cid}/materials',files={'file':('范式验收材料.md',SOURCE.encode(),'text/markdown')})
             process(material['task']['id'])
@@ -99,16 +136,19 @@ def main():
         assert diagram['answer']['diagram']
         svg = client.get(f"/messages/{diagram['answer']['id']}/diagram.svg")
         assert svg.status_code == 200 and 'image/svg+xml' in svg.headers['content-type']
-        quiz=call('POST',f'/courses/{cid}/assessments',json={'request_id':uuid.uuid4().hex,'basis':'history','count':2,'difficulty':'基础'})
+        quiz=call('POST',f'/courses/{cid}/assessments',json={'request_id':uuid.uuid4().hex,'basis':'history','count':2,'difficulty':'基础','question_type':'short_answer'})
         process(quiz['id'])
         questions=call('GET',f"/assessments/{quiz['id']}/questions")
         assert questions['items'] and all('answer' not in q for q in questions['items'])
         q=questions['items'][0]
         answer='A' if q['question_type']=='single_choice' else '正确' if q['question_type']=='true_false' else '按超键与主属性的正式判据判断，并通过交集决定子模式验证无损。'
-        call('POST',f"/assessment-questions/{q['id']}/attempts",json={'submitted_answer':answer,'request_id':uuid.uuid4().hex})
+        attempt = call('POST',f"/assessment-questions/{q['id']}/attempts",json={'submitted_answer':answer,'request_id':uuid.uuid4().hex})
+        assert isinstance(attempt['grading'].get('score'), int)
+        plan = call('POST', f'/growth/plan?course_id={cid}&regenerate=true')
+        assert plan['mode'] == 'ai' and plan['items']
         final=call('GET',f"/assessments/{quiz['id']}/questions")
         assert final['items'][0].get('answer') and final['items'][0].get('sources')
-        report.update(status='passed',verified=['provider_auth_and_model','material_extraction_and_grounded_answer','same_conversation_followup','real_history_tool_and_citations','chen_diagram_svg','history_quiz_and_answer_visibility','attempt_persistence'])
+        report.update(status='passed',verified=['provider_auth_and_model','material_extraction_and_grounded_answer','same_conversation_followup','real_history_tool_and_citations','chen_diagram_svg','history_quiz_and_answer_visibility','attempt_persistence','grading','growth_plan'])
         save()
         print(json.dumps({'status':report['status'],'model':config.MODEL,'course_id':cid,'steps':len(report['steps']),'evidence':str(folder/'live-ai-acceptance.json')},ensure_ascii=False))
 
