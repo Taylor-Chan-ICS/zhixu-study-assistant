@@ -257,6 +257,7 @@ function aiInfoHTML(panel){
     </div>
     ${error}
     ${status==='not_configured'?'<p class="small muted">请管理员在服务器 .env 或服务环境中配置 OPENAI_API_KEY 或 DEEPSEEK_API_KEY 后重启。</p>':''}
+    ${status==='verified'?'<p class="small muted">已验证密钥和模型列表，未检查账户余额或实际生成能力。</p>':''}
     ${online&&(info.any_configured||configured)?modelSettingsHTML(panel):''}
     ${action?`<div class="ai-check-actions">${action}${metadata?`<span class="ai-check-meta">${esc(metadata)}</span>`:''}</div>`:''}
   </div>`;

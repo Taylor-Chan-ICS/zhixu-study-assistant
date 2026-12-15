@@ -335,8 +335,26 @@ def mock_answer(db, user, conv, question, context, trace, allowed):
         content = brief + detail
     return AIAnswer(content=content, knowledge_point_ids=ids)
 
+def provider_error_codes(error):
+    if not isinstance(error, dict):
+        return set()
+    return {v for v in (error.get('code'), error.get('type')) if isinstance(v, str)}
+
+
+QUOTA_CODES = {'insufficient_quota', 'credit_balance_exhausted', 'insufficient_balance',
+               'billing_hard_limit_reached', 'balance_not_enough'}
+
+
 def response_message(body, tools_enabled, name='OpenAI'):
     """Keep replayable reasoning and call items in memory for this turn only."""
+    # Some providers send errors inside an HTTP 200 stream. Never expose raw messages.
+    codes = provider_error_codes(body.get('error'))
+    if codes & QUOTA_CODES:
+        raise AIError(f'{name} 账户余额或额度不足，请切换模型或联系管理员。')
+    if codes & {'rate_limit_exceeded', 'rate_limit_error', 'too_many_requests'}:
+        raise AIError(f'{name} 服务请求过于频繁，请稍后重试或切换模型。')
+    if body.get('status') == 'failed':
+        raise AIError(f'{name} 生成失败，请稍后重试或切换模型。')
     if body.get('status') == 'incomplete':
         reason = (body.get('incomplete_details') or {}).get('reason')
         if reason == 'max_output_tokens':
@@ -441,11 +459,11 @@ def _request(messages, tools_enabled, read_timeout, model, name, base, key):
                     if preview:
                         response.read()
                     try:
-                        code = response.json()['error']['code']
+                        codes = provider_error_codes(response.json()['error'])
                     except (KeyError, TypeError, ValueError):
-                        code = None
-                    if code == 'insufficient_quota' or status == 402:
-                        raise AIError(f'{name} 账户余额或额度不足，请联系管理员。')
+                        codes = set()
+                    if codes & QUOTA_CODES or status == 402:
+                        raise AIError(f'{name} 账户余额或额度不足，请切换模型或联系管理员。')
                     if status in (429, 500, 502, 503, 504) and can_retry:
                         try:
                             delay = max(0.25, float(response.headers.get('Retry-After', '0.5')))

@@ -257,3 +257,41 @@ def test_deepseek_online_flows_in_isolated_db(client, db, monkeypatch):
         assert 'fixture' not in reply.text
     plan = client.post(api+'/growth/plan?regenerate=true')
     assert plan.json()['mode'] == 'ai', plan.text
+
+
+@pytest.mark.parametrize('model, event, expected', [
+    ('gpt-6.2-astra', {'type': 'error', 'error': {'type': 'insufficient_quota',
+                                                'code': 'credit_balance_exhausted'}}, 'OpenAI 账户余额'),
+    (FLASH, {'type': 'error', 'code': 'rate_limit_exceeded'}, 'DeepSeek 服务请求过于频繁'),
+    (PRO, {'type': 'response.failed', 'response': {'status': 'failed',
+                                                   'error': {'code': 'insufficient_balance'}}}, 'DeepSeek 账户余额'),
+    (FLASH, {'type': 'error', 'code': 'unknown'}, 'DeepSeek 生成失败'),
+])
+def test_stream_error_is_not_retried_as_network_failure(monkeypatch, model, event, expected):
+    calls = []
+    def handler(request):
+        calls.append(request.url.host)
+        return httpx.Response(200, text='data: ' + json.dumps(dict(event, message='private')) + '\n\n')
+
+    connect(monkeypatch, handler)
+    shown = []
+    token = ai.preview_sink.set(shown.append)
+    try:
+        with ai.model_scope(model), pytest.raises(ai.AIError, match=expected) as exc:
+            ai.completion([], True)
+    finally:
+        ai.preview_sink.reset(token)
+    assert len(calls) == 1 and not any(shown)
+    assert 'private' not in str(exc.value)
+
+
+def test_http_quota_type_overrides_retryable_status(monkeypatch):
+    calls = []
+    def handler(request):
+        calls.append(request.url.host)
+        return httpx.Response(429, json={'error': {'type': 'insufficient_quota', 'message': 'private'}})
+
+    connect(monkeypatch, handler)
+    with ai.model_scope(FLASH), pytest.raises(ai.AIError, match='DeepSeek 账户余额') as exc:
+        ai.completion([], False)
+    assert len(calls) == 1 and 'private' not in str(exc.value)

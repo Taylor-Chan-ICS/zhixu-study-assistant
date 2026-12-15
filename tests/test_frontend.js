@@ -819,6 +819,7 @@ test('connection check calls diagnostics once and shows actual verification time
   await h.run('checkAiConnection()');assert.equal(h.requests.length,3);
   h.requests[2].resolve({...aiConfiguration,status:'verified',checked_at:'2026-11-18T14:06:41Z',latency_ms:504,notice:'已验证真实鉴权和模型可用性。此检查不生成回答，不代表回答质量评测通过。'});await p;
   const html=h.node('#modal-content').innerHTML;
+  assert.match(html,/已验证密钥和模型列表，未检查账户余额/);
   assert.match(html,/已连接/);assert.match(html,/11\/18 22:06 · 504 ms/);
   assert.doesNotMatch(html,/不代表回答质量评测通过/);assert.match(html,/检查连接/);
   assert.match(h.node('.topbar [data-action="ai-info"]').className,/verified/);
